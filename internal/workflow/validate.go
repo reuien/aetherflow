@@ -1,0 +1,159 @@
+package workflow
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// ErrInvalidDefinition identifies a semantically invalid workflow definition.
+var ErrInvalidDefinition = errors.New("invalid workflow definition")
+
+// ValidationCode is a stable machine-readable validation category.
+type ValidationCode string
+
+const (
+	CodeRequired            ValidationCode = "required"
+	CodeDuplicate           ValidationCode = "duplicate"
+	CodeUnsupported         ValidationCode = "unsupported"
+	CodeInvalid             ValidationCode = "invalid"
+	CodeUnknownDependency   ValidationCode = "unknown_dependency"
+	CodeDuplicateDependency ValidationCode = "duplicate_dependency"
+)
+
+// ValidationError describes one semantic problem in a workflow definition.
+type ValidationError struct {
+	Code   ValidationCode
+	NodeID string
+	Field  string
+	Value  string
+}
+
+func (validationError ValidationError) Error() string {
+	location := validationError.Field
+	if validationError.NodeID != "" {
+		location = fmt.Sprintf("node %q field %s", validationError.NodeID, validationError.Field)
+	}
+	if validationError.Value != "" {
+		return fmt.Sprintf("%s: %s (%q)", location, validationError.Code, validationError.Value)
+	}
+	return fmt.Sprintf("%s: %s", location, validationError.Code)
+}
+
+// ValidationErrors contains all semantic problems in deterministic order.
+type ValidationErrors []ValidationError
+
+func (validationErrors ValidationErrors) Error() string {
+	messages := make([]string, 0, len(validationErrors))
+	for _, validationError := range validationErrors {
+		messages = append(messages, validationError.Error())
+	}
+	return fmt.Sprintf("%s: %s", ErrInvalidDefinition, strings.Join(messages, "; "))
+}
+
+func (validationErrors ValidationErrors) Is(target error) bool {
+	return target == ErrInvalidDefinition
+}
+
+// Validate checks whether a parsed definition is safe to pass to the DAG compiler.
+func Validate(definition Definition) error {
+	validationErrors := make(ValidationErrors, 0)
+	if definition.Name == "" {
+		validationErrors = append(validationErrors, ValidationError{Code: CodeRequired, Field: "name"})
+	}
+	if len(definition.Nodes) == 0 {
+		validationErrors = append(validationErrors, ValidationError{Code: CodeRequired, Field: "nodes"})
+	}
+
+	knownNodeIDs := make(map[string]struct{}, len(definition.Nodes))
+	for _, node := range definition.Nodes {
+		if node.ID != "" {
+			knownNodeIDs[node.ID] = struct{}{}
+		}
+	}
+
+	seenNodeIDs := make(map[string]struct{}, len(definition.Nodes))
+	for index, node := range definition.Nodes {
+		if node.ID == "" {
+			validationErrors = append(validationErrors, ValidationError{
+				Code:  CodeRequired,
+				Field: "nodes[" + strconv.Itoa(index) + "].id",
+			})
+		} else if _, exists := seenNodeIDs[node.ID]; exists {
+			validationErrors = append(validationErrors, ValidationError{
+				Code:   CodeDuplicate,
+				NodeID: node.ID,
+				Field:  "id",
+				Value:  node.ID,
+			})
+		} else {
+			seenNodeIDs[node.ID] = struct{}{}
+		}
+
+		if !isSupportedNodeType(node.Type) {
+			validationErrors = append(validationErrors, ValidationError{
+				Code:   CodeUnsupported,
+				NodeID: node.ID,
+				Field:  "type",
+				Value:  string(node.Type),
+			})
+		}
+
+		seenDependencies := make(map[string]struct{}, len(node.DependsOn))
+		for _, dependency := range node.DependsOn {
+			if _, exists := seenDependencies[dependency]; exists {
+				validationErrors = append(validationErrors, ValidationError{
+					Code:   CodeDuplicateDependency,
+					NodeID: node.ID,
+					Field:  "depends_on",
+					Value:  dependency,
+				})
+				continue
+			}
+			seenDependencies[dependency] = struct{}{}
+			if _, exists := knownNodeIDs[dependency]; !exists {
+				validationErrors = append(validationErrors, ValidationError{
+					Code:   CodeUnknownDependency,
+					NodeID: node.ID,
+					Field:  "depends_on",
+					Value:  dependency,
+				})
+			}
+		}
+
+		if node.Timeout < 0 {
+			validationErrors = append(validationErrors, ValidationError{Code: CodeInvalid, NodeID: node.ID, Field: "timeout"})
+		}
+		if node.Retry.MaxAttempts < 0 {
+			validationErrors = append(validationErrors, ValidationError{Code: CodeInvalid, NodeID: node.ID, Field: "retry.max_attempts"})
+		}
+		if node.Retry.Backoff < 0 {
+			validationErrors = append(validationErrors, ValidationError{Code: CodeInvalid, NodeID: node.ID, Field: "retry.backoff"})
+		}
+		if node.Type == NodeTypeTool && node.Tool == "" {
+			validationErrors = append(validationErrors, ValidationError{Code: CodeRequired, NodeID: node.ID, Field: toolField(index, node.ID)})
+		}
+	}
+
+	if len(validationErrors) > 0 {
+		return validationErrors
+	}
+	return nil
+}
+
+func isSupportedNodeType(nodeType NodeType) bool {
+	switch nodeType {
+	case NodeTypeLLM, NodeTypeHTTP, NodeTypeTool, NodeTypeMCP, NodeTypeCode, NodeTypeCondition, NodeTypeAggregate:
+		return true
+	default:
+		return false
+	}
+}
+
+func toolField(index int, nodeID string) string {
+	if nodeID == "" {
+		return "nodes[" + strconv.Itoa(index) + "].tool"
+	}
+	return "tool"
+}

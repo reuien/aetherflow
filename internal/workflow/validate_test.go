@@ -1,0 +1,102 @@
+package workflow
+
+import (
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestValidateAcceptsValidDefinition(t *testing.T) {
+	t.Parallel()
+
+	definition := validDefinition()
+	if err := Validate(definition); err != nil {
+		t.Fatalf("Validate() error = %v, want nil", err)
+	}
+}
+
+func TestValidateReturnsDeterministicErrors(t *testing.T) {
+	t.Parallel()
+
+	definition := Definition{
+		Nodes: []Node{
+			{
+				ID:        "duplicate",
+				Type:      NodeType("unknown"),
+				DependsOn: []string{"missing", "missing"},
+				Timeout:   -time.Second,
+				Retry: RetryPolicy{
+					MaxAttempts: -1,
+					Backoff:     -time.Millisecond,
+				},
+			},
+			{ID: "duplicate", Type: NodeTypeLLM},
+			{Type: NodeTypeTool},
+		},
+	}
+
+	err := Validate(definition)
+	var validationErrors ValidationErrors
+	if !errors.As(err, &validationErrors) {
+		t.Fatalf("Validate() error type = %T, want ValidationErrors", err)
+	}
+
+	want := []ValidationError{
+		{Code: CodeRequired, Field: "name"},
+		{Code: CodeUnsupported, NodeID: "duplicate", Field: "type", Value: "unknown"},
+		{Code: CodeUnknownDependency, NodeID: "duplicate", Field: "depends_on", Value: "missing"},
+		{Code: CodeDuplicateDependency, NodeID: "duplicate", Field: "depends_on", Value: "missing"},
+		{Code: CodeInvalid, NodeID: "duplicate", Field: "timeout"},
+		{Code: CodeInvalid, NodeID: "duplicate", Field: "retry.max_attempts"},
+		{Code: CodeInvalid, NodeID: "duplicate", Field: "retry.backoff"},
+		{Code: CodeDuplicate, NodeID: "duplicate", Field: "id", Value: "duplicate"},
+		{Code: CodeRequired, Field: "nodes[2].id"},
+		{Code: CodeRequired, Field: "nodes[2].tool"},
+	}
+
+	if !reflect.DeepEqual([]ValidationError(validationErrors), want) {
+		t.Fatalf("Validate() errors:\n got: %#v\nwant: %#v", validationErrors, want)
+	}
+}
+
+func TestValidateRejectsEmptyNodeList(t *testing.T) {
+	t.Parallel()
+
+	err := Validate(Definition{Name: "empty"})
+	var validationErrors ValidationErrors
+	if !errors.As(err, &validationErrors) {
+		t.Fatalf("Validate() error type = %T, want ValidationErrors", err)
+	}
+	if len(validationErrors) != 1 || validationErrors[0].Field != "nodes" || validationErrors[0].Code != CodeRequired {
+		t.Fatalf("Validate() errors = %#v, want required nodes error", validationErrors)
+	}
+}
+
+func TestValidationErrorsSupportErrorsIs(t *testing.T) {
+	t.Parallel()
+
+	err := Validate(Definition{Name: "invalid", Nodes: []Node{{ID: "node", Type: NodeType("bad")}}})
+	if !errors.Is(err, ErrInvalidDefinition) {
+		t.Fatalf("errors.Is(%v, ErrInvalidDefinition) = false, want true", err)
+	}
+}
+
+func validDefinition() Definition {
+	return Definition{
+		Name: "research-workflow",
+		Nodes: []Node{
+			{ID: "search", Type: NodeTypeTool, Tool: "web_search"},
+			{
+				ID:        "summarize",
+				Type:      NodeTypeLLM,
+				DependsOn: []string{"search"},
+				Timeout:   30 * time.Second,
+				Retry: RetryPolicy{
+					MaxAttempts: 3,
+					Backoff:     500 * time.Millisecond,
+				},
+			},
+		},
+	}
+}
