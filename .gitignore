@@ -1,0 +1,60 @@
+# Go
+/bin/
+/dist/
+/build/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.out
+coverage.html
+vendor/
+
+# Frontend dependencies and build output
+node_modules/
+.pnpm-store/
+.yarn/
+.vite/
+.nuxt/
+.output/
+coverage/
+*.tsbuildinfo
+
+# Environment and local configuration
+.env
+.env.*
+!.env.example
+*.local
+
+# Logs and runtime files
+*.log
+logs/
+tmp/
+temp/
+*.pid
+*.seed
+
+# Editors and operating systems
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# AI assistant metadata and generated artifacts
+.codex/
+.claude/
+.cursor/
+.aider*
+.continue/
+.windsurf/
+ai-artifacts/
+generated/
+
+# Local architecture, plans, and explanatory documents
+docs/
