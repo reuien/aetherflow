@@ -1,0 +1,16 @@
+name: research-workflow
+input:
+  query: string
+nodes:
+  - id: search
+    type: tool
+    tool: web_search
+  - id: summarize
+    type: llm
+    model: default
+    depends_on:
+      - search
+    timeout: 30s
+    retry:
+      max_attempts: 3
+      backoff: 500ms
