@@ -14,10 +14,41 @@ var (
 	ErrExecutorRegistered = errors.New("executor already registered")
 )
 
+type retryableError struct {
+	err error
+}
+
+func (retryable retryableError) Error() string {
+	return retryable.err.Error()
+}
+
+func (retryable retryableError) Unwrap() error {
+	return retryable.err
+}
+
+func (retryable retryableError) Retryable() bool {
+	return true
+}
+
+// Retryable marks an error as safe for policy-controlled retry.
+func Retryable(err error) error {
+	if err == nil {
+		return nil
+	}
+	return retryableError{err: err}
+}
+
+// IsRetryable reports whether an error explicitly permits retry.
+func IsRetryable(err error) bool {
+	var retryable interface{ Retryable() bool }
+	return errors.As(err, &retryable) && retryable.Retryable()
+}
+
 // Request contains the immutable node definition and resolved inputs for one attempt.
 type Request struct {
-	Node   workflow.Node
-	Inputs map[string]any
+	Node              workflow.Node
+	WorkflowInput     map[string]any
+	DependencyOutputs map[string]any
 }
 
 // Usage records provider-neutral resource consumption.

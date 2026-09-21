@@ -56,3 +56,19 @@ func TestRegistryReportsMissingExecutor(t *testing.T) {
 		t.Fatalf("Execute() error = %v, want ErrExecutorNotFound", err)
 	}
 }
+
+func TestRetryableErrorsAreExplicit(t *testing.T) {
+	t.Parallel()
+
+	permanent := errors.New("permanent")
+	if IsRetryable(permanent) {
+		t.Fatal("plain error marked retryable")
+	}
+	retryable := Retryable(permanent)
+	if !IsRetryable(retryable) {
+		t.Fatal("Retryable() error not marked retryable")
+	}
+	if !errors.Is(retryable, permanent) {
+		t.Fatal("Retryable() did not preserve wrapped error")
+	}
+}
