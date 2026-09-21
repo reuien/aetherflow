@@ -156,6 +156,27 @@ func TestSchedulerCancellationConvergesRun(t *testing.T) {
 	}
 }
 
+func TestSchedulerEnforcesNodeTimeout(t *testing.T) {
+	t.Parallel()
+
+	graph := mustCompile(t, workflow.Definition{Name: "timeout", Nodes: []workflow.Node{{
+		ID: "node", Type: workflow.NodeTypeLLM, Timeout: 10 * time.Millisecond,
+	}}})
+	registry := executor.NewRegistry()
+	register(t, registry, workflow.NodeTypeLLM, func(ctx context.Context, _ executor.Request) (executor.Result, error) {
+		<-ctx.Done()
+		return executor.Result{}, ctx.Err()
+	})
+
+	result, err := mustScheduler(t, registry, Config{MaxParallelism: 1, QueueCapacity: 1}).Run(context.Background(), graph, nil)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Run() error = %v, want deadline exceeded", err)
+	}
+	if result.State.Status != workflowruntime.RunFailed || result.State.Nodes["node"].Status != workflowruntime.NodeFailed {
+		t.Fatalf("timeout result = %+v", result.State)
+	}
+}
+
 func mustCompile(t *testing.T, definition workflow.Definition) *dag.Graph {
 	t.Helper()
 	graph, err := dag.Compile(definition)

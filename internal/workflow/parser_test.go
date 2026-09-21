@@ -61,6 +61,41 @@ func TestParseRejectsUnsupportedFormat(t *testing.T) {
 	}
 }
 
+func TestParseHTTPAndLLMConfiguration(t *testing.T) {
+	t.Parallel()
+
+	definition, err := Parse([]byte(`
+name: adapters
+nodes:
+  - id: fetch
+    type: http
+    method: POST
+    url: https://example.com/search
+    headers:
+      X-Source: aetherflow
+    body:
+      limit: 5
+  - id: answer
+    type: llm
+    model: strong
+    system_prompt: Be concise.
+    prompt: Summarize the evidence.
+    depends_on: [fetch]
+`), FormatYAML)
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if definition.Nodes[0].Method != "POST" || definition.Nodes[0].URL != "https://example.com/search" {
+		t.Fatalf("HTTP node = %+v", definition.Nodes[0])
+	}
+	if definition.Nodes[0].Headers["X-Source"] != "aetherflow" || definition.Nodes[0].Body["limit"] != 5 {
+		t.Fatalf("HTTP configuration = %+v", definition.Nodes[0])
+	}
+	if definition.Nodes[1].Model != "strong" || definition.Nodes[1].SystemPrompt != "Be concise." || definition.Nodes[1].Prompt != "Summarize the evidence." {
+		t.Fatalf("LLM node = %+v", definition.Nodes[1])
+	}
+}
+
 func parseFixture(t *testing.T, name string) Definition {
 	t.Helper()
 

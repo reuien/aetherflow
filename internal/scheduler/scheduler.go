@@ -207,6 +207,11 @@ func (scheduler *Scheduler) dispatch(
 	future, err := pool.Submit(ctx, Task{
 		ID: nodeID,
 		Execute: func(taskContext context.Context) (executor.Result, error) {
+			if node.Timeout > 0 {
+				var cancel context.CancelFunc
+				taskContext, cancel = context.WithTimeout(taskContext, node.Timeout)
+				defer cancel()
+			}
 			resolvedInput.Node = node
 			return scheduler.registry.Execute(taskContext, resolvedInput)
 		},

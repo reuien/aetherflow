@@ -47,7 +47,35 @@ func (graph *Graph) TopologicalOrder() []string {
 
 func cloneNode(node workflow.Node) workflow.Node {
 	node.DependsOn = cloneStrings(node.DependsOn)
+	if node.Headers != nil {
+		headers := make(map[string]string, len(node.Headers))
+		for key, value := range node.Headers {
+			headers[key] = value
+		}
+		node.Headers = headers
+	}
+	node.Body = cloneMap(node.Body)
 	return node
+}
+
+func cloneMap(values map[string]any) map[string]any {
+	if values == nil {
+		return nil
+	}
+	cloned := make(map[string]any, len(values))
+	for key, value := range values {
+		switch typed := value.(type) {
+		case map[string]any:
+			cloned[key] = cloneMap(typed)
+		case []any:
+			items := make([]any, len(typed))
+			copy(items, typed)
+			cloned[key] = items
+		default:
+			cloned[key] = value
+		}
+	}
+	return cloned
 }
 
 func cloneStrings(values []string) []string {

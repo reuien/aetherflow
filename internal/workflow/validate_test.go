@@ -82,6 +82,19 @@ func TestValidationErrorsSupportErrorsIs(t *testing.T) {
 	}
 }
 
+func TestValidateRequiresHTTPURL(t *testing.T) {
+	t.Parallel()
+
+	err := Validate(Definition{Name: "http", Nodes: []Node{{ID: "request", Type: NodeTypeHTTP}}})
+	var validationErrors ValidationErrors
+	if !errors.As(err, &validationErrors) {
+		t.Fatalf("Validate() error type = %T, want ValidationErrors", err)
+	}
+	if len(validationErrors) != 1 || validationErrors[0].NodeID != "request" || validationErrors[0].Field != "url" {
+		t.Fatalf("Validate() errors = %#v, want required HTTP URL", validationErrors)
+	}
+}
+
 func validDefinition() Definition {
 	return Definition{
 		Name: "research-workflow",

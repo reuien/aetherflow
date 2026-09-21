@@ -134,6 +134,9 @@ func Validate(definition Definition) error {
 		if node.Type == NodeTypeTool && node.Tool == "" {
 			validationErrors = append(validationErrors, ValidationError{Code: CodeRequired, NodeID: node.ID, Field: toolField(index, node.ID)})
 		}
+		if node.Type == NodeTypeHTTP && node.URL == "" {
+			validationErrors = append(validationErrors, ValidationError{Code: CodeRequired, NodeID: node.ID, Field: "url"})
+		}
 	}
 
 	if len(validationErrors) > 0 {

@@ -64,13 +64,19 @@ type definitionDocument struct {
 }
 
 type nodeDocument struct {
-	ID        string        `json:"id" yaml:"id"`
-	Type      NodeType      `json:"type" yaml:"type"`
-	DependsOn []string      `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
-	Tool      string        `json:"tool,omitempty" yaml:"tool,omitempty"`
-	Model     string        `json:"model,omitempty" yaml:"model,omitempty"`
-	Timeout   string        `json:"timeout,omitempty" yaml:"timeout,omitempty"`
-	Retry     retryDocument `json:"retry,omitempty" yaml:"retry,omitempty"`
+	ID           string            `json:"id" yaml:"id"`
+	Type         NodeType          `json:"type" yaml:"type"`
+	DependsOn    []string          `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`
+	Tool         string            `json:"tool,omitempty" yaml:"tool,omitempty"`
+	Model        string            `json:"model,omitempty" yaml:"model,omitempty"`
+	Method       string            `json:"method,omitempty" yaml:"method,omitempty"`
+	URL          string            `json:"url,omitempty" yaml:"url,omitempty"`
+	Headers      map[string]string `json:"headers,omitempty" yaml:"headers,omitempty"`
+	Body         map[string]any    `json:"body,omitempty" yaml:"body,omitempty"`
+	SystemPrompt string            `json:"system_prompt,omitempty" yaml:"system_prompt,omitempty"`
+	Prompt       string            `json:"prompt,omitempty" yaml:"prompt,omitempty"`
+	Timeout      string            `json:"timeout,omitempty" yaml:"timeout,omitempty"`
+	Retry        retryDocument     `json:"retry,omitempty" yaml:"retry,omitempty"`
 }
 
 type retryDocument struct {
@@ -96,12 +102,18 @@ func (document definitionDocument) definition() (Definition, error) {
 		}
 
 		definition.Nodes = append(definition.Nodes, Node{
-			ID:        rawNode.ID,
-			Type:      rawNode.Type,
-			DependsOn: rawNode.DependsOn,
-			Tool:      rawNode.Tool,
-			Model:     rawNode.Model,
-			Timeout:   timeout,
+			ID:           rawNode.ID,
+			Type:         rawNode.Type,
+			DependsOn:    rawNode.DependsOn,
+			Tool:         rawNode.Tool,
+			Model:        rawNode.Model,
+			Method:       rawNode.Method,
+			URL:          rawNode.URL,
+			Headers:      rawNode.Headers,
+			Body:         rawNode.Body,
+			SystemPrompt: rawNode.SystemPrompt,
+			Prompt:       rawNode.Prompt,
+			Timeout:      timeout,
 			Retry: RetryPolicy{
 				MaxAttempts: rawNode.Retry.MaxAttempts,
 				Backoff:     backoff,
