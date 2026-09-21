@@ -53,8 +53,10 @@ type Request struct {
 
 // Usage records provider-neutral resource consumption.
 type Usage struct {
-	InputTokens  int64
-	OutputTokens int64
+	InputTokens       int64
+	OutputTokens      int64
+	CachedInputTokens int64
+	ReasoningTokens   int64
 }
 
 // Result is the provider-neutral outcome of a successful node attempt.
