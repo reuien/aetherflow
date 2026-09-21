@@ -41,21 +41,21 @@ const (
 
 // Attempt is the immutable outcome view of one node execution attempt.
 type Attempt struct {
-	Number int
-	Status NodeStatus
+	Number int        `json:"number"`
+	Status NodeStatus `json:"status"`
 }
 
 // NodeSnapshot is an isolated view of a node's current runtime state.
 type NodeSnapshot struct {
-	Status   NodeStatus
-	Attempts []Attempt
+	Status   NodeStatus `json:"status"`
+	Attempts []Attempt  `json:"attempts"`
 }
 
 // Snapshot is an isolated, versioned view of a workflow run.
 type Snapshot struct {
-	Status  RunStatus
-	Version uint64
-	Nodes   map[string]NodeSnapshot
+	Status  RunStatus               `json:"status"`
+	Version uint64                  `json:"version"`
+	Nodes   map[string]NodeSnapshot `json:"nodes"`
 }
 
 // State owns mutable runtime state. Mutations are serialized and readers receive snapshots.

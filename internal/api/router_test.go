@@ -1,0 +1,163 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/reuien/aetherflow/internal/dag"
+	"github.com/reuien/aetherflow/internal/runservice"
+	workflowruntime "github.com/reuien/aetherflow/internal/runtime"
+	"github.com/reuien/aetherflow/internal/scheduler"
+)
+
+func TestRunAPI_SubmitGetAndIdempotency(t *testing.T) {
+	t.Parallel()
+
+	service := newAPIService(t, runservice.RunnerFunc(func(context.Context, *dag.Graph, map[string]any) (scheduler.RunResult, error) {
+		return scheduler.RunResult{State: workflowruntime.Snapshot{Status: workflowruntime.RunSuccess}, Outputs: map[string]any{"answer": "done"}}, nil
+	}))
+	handler := newTestHandler(t, service, &bytes.Buffer{})
+	body := `{"workflow":{"name":"api-test","nodes":[{"id":"answer","type":"llm"}]},"input":{"prompt":"hello"}}`
+
+	first := performRequest(handler, http.MethodPost, "/v1/runs", body, "same-key")
+	if first.Code != http.StatusAccepted {
+		t.Fatalf("POST status = %d body=%s", first.Code, first.Body.String())
+	}
+	var submitted submitResponse
+	decodeResponse(t, first, &submitted)
+
+	second := performRequest(handler, http.MethodPost, "/v1/runs", body, "same-key")
+	if second.Code != http.StatusOK {
+		t.Fatalf("duplicate POST status = %d body=%s", second.Code, second.Body.String())
+	}
+	var duplicate submitResponse
+	decodeResponse(t, second, &duplicate)
+	if duplicate.Run.ID != submitted.Run.ID || duplicate.Created {
+		t.Fatalf("duplicate response = %+v, first = %+v", duplicate, submitted)
+	}
+
+	waitForAPIStatus(t, handler, submitted.Run.ID, workflowruntime.RunSuccess)
+}
+
+func TestRunAPI_RequiresIdempotencyKey(t *testing.T) {
+	t.Parallel()
+	service := newAPIService(t, runservice.RunnerFunc(func(context.Context, *dag.Graph, map[string]any) (scheduler.RunResult, error) {
+		return scheduler.RunResult{}, nil
+	}))
+	handler := newTestHandler(t, service, &bytes.Buffer{})
+	response := performRequest(handler, http.MethodPost, "/v1/runs", `{"workflow":{}}`, "")
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", response.Code)
+	}
+}
+
+func TestRunAPI_CancelsRun(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{})
+	service := newAPIService(t, runservice.RunnerFunc(func(ctx context.Context, _ *dag.Graph, _ map[string]any) (scheduler.RunResult, error) {
+		close(started)
+		<-ctx.Done()
+		return scheduler.RunResult{State: workflowruntime.Snapshot{Status: workflowruntime.RunCancelled}}, ctx.Err()
+	}))
+	handler := newTestHandler(t, service, &bytes.Buffer{})
+	response := performRequest(handler, http.MethodPost, "/v1/runs", `{"workflow":{"name":"cancel","nodes":[{"id":"node","type":"llm"}]}}`, "cancel-key")
+	var submitted submitResponse
+	decodeResponse(t, response, &submitted)
+	<-started
+
+	cancelled := performRequest(handler, http.MethodDelete, "/v1/runs/"+submitted.Run.ID, "", "")
+	if cancelled.Code != http.StatusAccepted {
+		t.Fatalf("DELETE status = %d body=%s", cancelled.Code, cancelled.Body.String())
+	}
+	waitForAPIStatus(t, handler, submitted.Run.ID, workflowruntime.RunCancelled)
+}
+
+func TestRunAPI_EmitsJSONAccessLog(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	service := newAPIService(t, runservice.RunnerFunc(func(context.Context, *dag.Graph, map[string]any) (scheduler.RunResult, error) {
+		return scheduler.RunResult{}, nil
+	}))
+	handler := newTestHandler(t, service, &logs)
+	response := performRequest(handler, http.MethodGet, "/healthz", "", "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("health status = %d", response.Code)
+	}
+	line := strings.TrimSpace(logs.String())
+	var entry map[string]any
+	if err := json.Unmarshal([]byte(line), &entry); err != nil {
+		t.Fatalf("access log is not JSON: %q: %v", line, err)
+	}
+	if entry["method"] != http.MethodGet || entry["path"] != "/healthz" {
+		t.Fatalf("access log = %+v", entry)
+	}
+}
+
+func newAPIService(t *testing.T, runner runservice.Runner) *runservice.Service {
+	t.Helper()
+	var sequence atomic.Int64
+	service, err := runservice.New(context.Background(), runner, runservice.Config{
+		MaxRecords: 10, MaxConcurrent: 2,
+		IDGenerator: func() string { return "api-run-" + string(rune('0'+sequence.Add(1))) },
+		Logger:      slog.New(slog.NewTextHandler(discardWriter{}, nil)),
+	})
+	if err != nil {
+		t.Fatalf("runservice.New() error = %v", err)
+	}
+	t.Cleanup(service.Close)
+	return service
+}
+
+func newTestHandler(t *testing.T, service *runservice.Service, logs *bytes.Buffer) http.Handler {
+	t.Helper()
+	handler, err := New(service, Config{MaxRequestBytes: 1 << 20, Logger: slog.New(slog.NewJSONHandler(logs, nil))})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	return handler
+}
+
+func performRequest(handler http.Handler, method, path, body, idempotencyKey string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	if idempotencyKey != "" {
+		request.Header.Set("Idempotency-Key", idempotencyKey)
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	return response
+}
+
+func decodeResponse(t *testing.T, response *httptest.ResponseRecorder, target any) {
+	t.Helper()
+	if err := json.Unmarshal(response.Body.Bytes(), target); err != nil {
+		t.Fatalf("decode response %q: %v", response.Body.String(), err)
+	}
+}
+
+func waitForAPIStatus(t *testing.T, handler http.Handler, runID string, status workflowruntime.RunStatus) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		response := performRequest(handler, http.MethodGet, "/v1/runs/"+runID, "", "")
+		var record runservice.Record
+		decodeResponse(t, response, &record)
+		if record.Status == status {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("run %s did not reach %s", runID, status)
+}
+
+type discardWriter struct{}
+
+func (discardWriter) Write(content []byte) (int, error) { return len(content), nil }

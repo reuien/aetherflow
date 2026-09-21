@@ -1,0 +1,93 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/reuien/aetherflow/internal/api"
+	"github.com/reuien/aetherflow/internal/executor"
+	"github.com/reuien/aetherflow/internal/runservice"
+	"github.com/reuien/aetherflow/internal/scheduler"
+	"github.com/reuien/aetherflow/internal/workflow"
+)
+
+// Run assembles the single-process runtime and blocks until shutdown or server failure.
+func Run(ctx context.Context, config Config, logger *slog.Logger) error {
+	if ctx == nil || logger == nil {
+		return errors.New("app: context and logger are required")
+	}
+
+	client := &http.Client{Timeout: 2 * time.Minute}
+	registry := executor.NewRegistry()
+	httpExecutor, err := executor.NewHTTPExecutor(executor.HTTPConfig{Client: client, MaxResponseBytes: config.MaxResponseBytes})
+	if err != nil {
+		return err
+	}
+	if err := registry.Register(workflow.NodeTypeHTTP, httpExecutor); err != nil {
+		return err
+	}
+	if config.DeepSeekAPIKey != "" {
+		deepSeekExecutor, err := executor.NewDeepSeekExecutor(executor.DeepSeekConfig{
+			Client: client, Endpoint: config.DeepSeekEndpoint, APIKey: config.DeepSeekAPIKey,
+			DefaultModel: config.DeepSeekModel, MaxResponseBytes: config.MaxResponseBytes,
+		})
+		if err != nil {
+			return err
+		}
+		if err := registry.Register(workflow.NodeTypeLLM, deepSeekExecutor); err != nil {
+			return err
+		}
+	} else {
+		logger.Warn("DeepSeek executor disabled", "reason", "DEEPSEEK_API_KEY is empty")
+	}
+
+	runScheduler, err := scheduler.New(registry, scheduler.Config{MaxParallelism: config.MaxParallelism, QueueCapacity: config.QueueCapacity})
+	if err != nil {
+		return err
+	}
+	runService, err := runservice.New(ctx, runScheduler, runservice.Config{
+		MaxRecords: config.MaxRuns, MaxConcurrent: config.MaxConcurrentRuns, Logger: logger,
+	})
+	if err != nil {
+		return err
+	}
+	defer runService.Close()
+
+	handler, err := api.New(runService, api.Config{MaxRequestBytes: config.MaxRequestBytes, Logger: logger})
+	if err != nil {
+		return err
+	}
+	server := &http.Server{
+		Addr:              config.Address,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	serverErrors := make(chan error, 1)
+	go func() {
+		logger.Info("AetherFlow API listening", "address", config.Address)
+		serverErrors <- server.ListenAndServe()
+	}()
+
+	select {
+	case err := <-serverErrors:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		shutdownContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownContext); err != nil {
+			return err
+		}
+		logger.Info("AetherFlow API stopped")
+		return nil
+	}
+}
