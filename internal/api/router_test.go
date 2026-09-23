@@ -64,6 +64,17 @@ func TestRunAPI_RequiresIdempotencyKey(t *testing.T) {
 	}
 }
 
+func TestRunAPI_ReturnsServiceUnavailableForPersistenceFailure(t *testing.T) {
+	t.Parallel()
+	handler := newErrorTestHandler(t, runservice.ErrPersistence)
+	response := performRequest(handler, http.MethodGet, "/v1/runs/unavailable", "", "")
+	var responseError errorResponse
+	decodeResponse(t, response, &responseError)
+	if response.Code != http.StatusServiceUnavailable || responseError.Code != errorCodeServiceUnavailable {
+		t.Fatalf("response = status %d, body %+v", response.Code, responseError)
+	}
+}
+
 func TestRunAPI_RejectsInvalidWorkflowInput(t *testing.T) {
 	t.Parallel()
 	service := newAPIService(t, runservice.RunnerFunc(func(context.Context, *dag.Graph, map[string]any) (scheduler.RunResult, error) {
@@ -200,6 +211,30 @@ func newTestHandler(t *testing.T, service *runservice.Service, logs *bytes.Buffe
 	}
 	return handler
 }
+
+func newErrorTestHandler(t *testing.T, serviceError error) http.Handler {
+	t.Helper()
+	handler, err := New(errorRunService{err: serviceError}, Config{
+		MaxRequestBytes: 1 << 20,
+		Logger:          slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return handler
+}
+
+type errorRunService struct{ err error }
+
+func (service errorRunService) Submit(runservice.SubmitRequest) (runservice.Record, bool, error) {
+	return runservice.Record{}, false, service.err
+}
+
+func (service errorRunService) Get(string) (runservice.Record, error) {
+	return runservice.Record{}, service.err
+}
+
+func (service errorRunService) Cancel(string) error { return service.err }
 
 func performRequest(handler http.Handler, method, path, body, idempotencyKey string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(method, path, strings.NewReader(body))

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,6 +18,7 @@ import (
 )
 
 type RunRepository struct {
+	pool    *pgxpool.Pool
 	queries *postgresql.Queries
 }
 
@@ -26,7 +28,7 @@ func NewRunRepository(pool *pgxpool.Pool) (*RunRepository, error) {
 	if pool == nil {
 		return nil, errors.New("postgres: pool is required")
 	}
-	return &RunRepository{queries: postgresql.New(pool)}, nil
+	return &RunRepository{pool: pool, queries: postgresql.New(pool)}, nil
 }
 
 func (repository *RunRepository) Create(ctx context.Context, run runservice.PersistedRun) (runservice.PersistedRun, bool, error) {
@@ -64,30 +66,122 @@ func (repository *RunRepository) Get(ctx context.Context, runID string) (runserv
 	return decodeRun(row)
 }
 
+func (repository *RunRepository) GetByIdempotencyKey(ctx context.Context, key string) (runservice.PersistedRun, error) {
+	row, err := repository.queries.GetRunByIdempotencyKey(ctx, key)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return runservice.PersistedRun{}, runservice.ErrRunNotFound
+	}
+	if err != nil {
+		return runservice.PersistedRun{}, fmt.Errorf("postgres: get run by idempotency key: %w", err)
+	}
+	return decodeRun(row)
+}
+
 func (repository *RunRepository) Update(ctx context.Context, record runservice.Record, expectedVersion int64) (runservice.PersistedRun, error) {
+	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return runservice.PersistedRun{}, fmt.Errorf("postgres: begin run update: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	queries := repository.queries.WithTx(tx)
+	nodes, err := queries.ListRunNodes(ctx, record.ID)
+	if err != nil {
+		return runservice.PersistedRun{}, fmt.Errorf("postgres: list node snapshots: %w", err)
+	}
+	nodeVersions := make(map[string]int64, len(nodes))
+	for _, node := range nodes {
+		nodeVersions[node.NodeID] = node.Version
+	}
+
 	state, outputs, usage, nodeUsage, err := encodeRecordPayloads(record)
 	if err != nil {
 		return runservice.PersistedRun{}, err
 	}
-	row, err := repository.queries.UpdateRunState(ctx, postgresql.UpdateRunStateParams{
+	row, err := queries.UpdateRunState(ctx, postgresql.UpdateRunStateParams{
 		NewStatus: string(record.Status), State: state, Outputs: outputs, Usage: usage,
 		NodeUsage: nodeUsage, Error: record.Error, StartedAt: nullableTime(record.StartedAt),
 		CompletedAt: nullableTime(record.CompletedAt), ID: record.ID, ExpectedVersion: expectedVersion,
 	})
-	if err == nil {
-		return decodeRun(row)
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return runservice.PersistedRun{}, fmt.Errorf("postgres: update run: %w", err)
 	}
-	existing, getErr := repository.Get(ctx, record.ID)
-	if getErr != nil {
-		return runservice.PersistedRun{}, getErr
+	if errors.Is(err, pgx.ErrNoRows) {
+		existingRow, getErr := queries.GetRun(ctx, record.ID)
+		if errors.Is(getErr, pgx.ErrNoRows) {
+			return runservice.PersistedRun{}, runservice.ErrRunNotFound
+		}
+		if getErr != nil {
+			return runservice.PersistedRun{}, fmt.Errorf("postgres: get run after rejected update: %w", getErr)
+		}
+		existing, getErr := decodeRun(existingRow)
+		if getErr != nil {
+			return runservice.PersistedRun{}, getErr
+		}
+		if existing.Version != expectedVersion {
+			return runservice.PersistedRun{}, runservice.ErrVersionConflict
+		}
+		return runservice.PersistedRun{}, runservice.ErrTransitionRejected
 	}
-	if existing.Version != expectedVersion {
-		return runservice.PersistedRun{}, runservice.ErrVersionConflict
+	if err := saveNodeSnapshots(ctx, queries, record, nodeVersions); err != nil {
+		return runservice.PersistedRun{}, err
 	}
-	return runservice.PersistedRun{}, runservice.ErrTransitionRejected
+	if err := tx.Commit(ctx); err != nil {
+		return runservice.PersistedRun{}, fmt.Errorf("postgres: commit run update: %w", err)
+	}
+	return decodeRun(row)
+}
+
+func (repository *RunRepository) ListRecoverable(ctx context.Context, limit int) ([]runservice.PersistedRun, error) {
+	if limit <= 0 || int64(limit) > int64(^uint32(0)>>1) {
+		return nil, errors.New("postgres: recovery limit must fit a positive int32")
+	}
+	rows, err := repository.queries.ListRecoverableRuns(ctx, int32(limit))
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list recoverable runs: %w", err)
+	}
+	runs := make([]runservice.PersistedRun, 0, len(rows))
+	for _, row := range rows {
+		run, err := decodeRun(row)
+		if err != nil {
+			return nil, err
+		}
+		runs = append(runs, run)
+	}
+	return runs, nil
+}
+
+func saveNodeSnapshots(ctx context.Context, queries *postgresql.Queries, record runservice.Record, versions map[string]int64) error {
+	nodeIDs := make([]string, 0, len(record.State.Nodes))
+	for nodeID := range record.State.Nodes {
+		nodeIDs = append(nodeIDs, nodeID)
+	}
+	sort.Strings(nodeIDs)
+	for _, nodeID := range nodeIDs {
+		node := record.State.Nodes[nodeID]
+		attempts, err := json.Marshal(node.Attempts)
+		if err != nil {
+			return fmt.Errorf("postgres: encode node %q attempts: %w", nodeID, err)
+		}
+		output, err := json.Marshal(record.Outputs[nodeID])
+		if err != nil {
+			return fmt.Errorf("postgres: encode node %q output: %w", nodeID, err)
+		}
+		usage, err := json.Marshal(record.NodeUsage[nodeID])
+		if err != nil {
+			return fmt.Errorf("postgres: encode node %q usage: %w", nodeID, err)
+		}
+		_, err = queries.UpsertNodeSnapshot(ctx, postgresql.UpsertNodeSnapshotParams{
+			RunID: record.ID, NodeID: nodeID, Status: string(node.Status), Attempts: attempts,
+			Output: output, Usage: usage, ExpectedVersion: versions[nodeID],
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("postgres: node %q: %w", nodeID, runservice.ErrVersionConflict)
+		}
+		if err != nil {
+			return fmt.Errorf("postgres: save node %q: %w", nodeID, err)
+		}
+	}
+	return nil
 }
 
 func createRunParams(run runservice.PersistedRun) (postgresql.CreateRunParams, error) {

@@ -26,5 +26,7 @@ type PersistedRun struct {
 type Repository interface {
 	Create(context.Context, PersistedRun) (PersistedRun, bool, error)
 	Get(context.Context, string) (PersistedRun, error)
+	GetByIdempotencyKey(context.Context, string) (PersistedRun, error)
 	Update(context.Context, Record, int64) (PersistedRun, error)
+	ListRecoverable(context.Context, int) ([]PersistedRun, error)
 }

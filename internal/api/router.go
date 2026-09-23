@@ -56,6 +56,7 @@ const (
 	errorCodeIdempotencyRequired = "idempotency_key_required"
 	errorCodeIdempotencyConflict = "idempotency_conflict"
 	errorCodeRunTerminal         = "run_already_terminal"
+	errorCodeServiceUnavailable  = "service_unavailable"
 )
 
 const overviewPage = `<!doctype html>
@@ -203,6 +204,8 @@ func (handler *Handler) writeServiceError(writer http.ResponseWriter, err error)
 		writeError(writer, http.StatusConflict, errorCodeIdempotencyConflict, err)
 	case errors.Is(err, runservice.ErrRunTerminal):
 		writeError(writer, http.StatusConflict, errorCodeRunTerminal, err)
+	case errors.Is(err, runservice.ErrPersistence):
+		writeError(writer, http.StatusServiceUnavailable, errorCodeServiceUnavailable, runservice.ErrPersistence)
 	case errors.Is(err, runservice.ErrIdempotencyRequired):
 		writeError(writer, http.StatusBadRequest, errorCodeIdempotencyRequired, err)
 	case errors.Is(err, workflow.ErrInvalidInput):

@@ -1,6 +1,7 @@
 package runservice
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -26,6 +27,7 @@ var (
 	ErrIdempotencyRequired = errors.New("idempotency key is required")
 	ErrIdempotencyConflict = errors.New("idempotency key reused with different request")
 	ErrRunTerminal         = errors.New("run is already terminal")
+	ErrPersistence         = errors.New("run persistence unavailable")
 )
 
 var fallbackIDSequence atomic.Uint64
@@ -41,10 +43,12 @@ func (runner RunnerFunc) Run(ctx context.Context, graph *dag.Graph, input map[st
 }
 
 type Config struct {
-	MaxRecords    int
-	MaxConcurrent int
-	IDGenerator   func() string
-	Logger        *slog.Logger
+	MaxRecords         int
+	MaxConcurrent      int
+	PersistenceTimeout time.Duration
+	IDGenerator        func() string
+	Logger             *slog.Logger
+	Repository         Repository
 }
 
 type SubmitRequest struct {
@@ -68,19 +72,23 @@ type Record struct {
 }
 
 type storedRecord struct {
-	record      Record
-	cancel      context.CancelFunc
-	idempotency string
-	fingerprint [sha256.Size]byte
+	transitionMu sync.Mutex
+	record       Record
+	cancel       context.CancelFunc
+	idempotency  string
+	fingerprint  [sha256.Size]byte
+	version      int64
 }
 
 type Service struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	runner Runner
-	config Config
-	sem    chan struct{}
+	ctx        context.Context
+	cancel     context.CancelFunc
+	runner     Runner
+	config     Config
+	sem        chan struct{}
+	repository Repository
 
+	submitMu    sync.Mutex
 	mu          sync.RWMutex
 	records     map[string]*storedRecord
 	idempotency map[string]string
@@ -102,15 +110,27 @@ func New(parent context.Context, runner Runner, config Config) (*Service, error)
 	if config.Logger == nil {
 		config.Logger = slog.Default()
 	}
+	if config.PersistenceTimeout <= 0 {
+		config.PersistenceTimeout = 5 * time.Second
+	}
 	ctx, cancel := context.WithCancel(parent)
-	return &Service{
+	service := &Service{
 		ctx: ctx, cancel: cancel, runner: runner, config: config,
 		sem: make(chan struct{}, config.MaxConcurrent), records: make(map[string]*storedRecord),
-		idempotency: make(map[string]string), order: make([]string, 0, config.MaxRecords),
-	}, nil
+		idempotency: make(map[string]string), order: make([]string, 0, config.MaxRecords), repository: config.Repository,
+	}
+	if err := service.recover(); err != nil {
+		cancel()
+		service.wg.Wait()
+		return nil, err
+	}
+	return service, nil
 }
 
 func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
+	service.submitMu.Lock()
+	defer service.submitMu.Unlock()
+
 	if request.IdempotencyKey == "" {
 		return Record{}, false, ErrIdempotencyRequired
 	}
@@ -124,48 +144,81 @@ func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
 	if record, found, err := service.findIdempotent(request.IdempotencyKey, fingerprint); found || err != nil {
 		return record, false, err
 	}
+	if service.repository != nil {
+		persistenceCtx, cancelPersistence := service.persistenceContext()
+		existing, lookupErr := service.repository.GetByIdempotencyKey(persistenceCtx, request.IdempotencyKey)
+		cancelPersistence()
+		switch {
+		case lookupErr == nil:
+			if !bytes.Equal(existing.RequestFingerprint, fingerprint[:]) {
+				return Record{}, false, ErrIdempotencyConflict
+			}
+			return cloneRecord(existing.Record), false, nil
+		case !errors.Is(lookupErr, ErrRunNotFound):
+			return Record{}, false, persistenceError(lookupErr)
+		}
+	}
 	graph, err := dag.Compile(request.Definition)
 	if err != nil {
 		return Record{}, false, err
 	}
 
 	service.mu.Lock()
-	defer service.mu.Unlock()
-	if runID, exists := service.idempotency[request.IdempotencyKey]; exists {
-		stored := service.records[runID]
-		if stored.fingerprint != fingerprint {
-			return Record{}, false, ErrIdempotencyConflict
-		}
-		return cloneRecord(stored.record), false, nil
-	}
 	if len(service.records) >= service.config.MaxRecords && !service.evictOldestTerminalLocked() {
+		service.mu.Unlock()
 		return Record{}, false, ErrCapacity
 	}
+	service.mu.Unlock()
 
 	runID := service.config.IDGenerator()
-	runCtx, cancel := context.WithCancel(service.ctx)
 	now := time.Now().UTC()
-	stored := &storedRecord{
-		record: Record{
-			ID:        runID,
-			Workflow:  request.Definition.Name,
-			Status:    workflowruntime.RunPending,
-			State:     workflowruntime.Snapshot{Status: workflowruntime.RunPending},
-			CreatedAt: now,
-			Outputs:   map[string]any{},
-			NodeUsage: map[string]executor.Usage{},
-		},
-		cancel: cancel, idempotency: request.IdempotencyKey, fingerprint: fingerprint,
+	record := Record{
+		ID: runID, Workflow: request.Definition.Name, Status: workflowruntime.RunPending,
+		State: workflowruntime.Snapshot{Status: workflowruntime.RunPending, Nodes: pendingNodeSnapshots(request.Definition)}, CreatedAt: now,
+		Outputs: map[string]any{}, NodeUsage: map[string]executor.Usage{},
 	}
+	version := int64(0)
+	if service.repository != nil {
+		persistenceCtx, cancelPersistence := service.persistenceContext()
+		persisted, created, err := service.repository.Create(persistenceCtx, PersistedRun{
+			Record: record, Definition: request.Definition, Input: cloneMap(request.Input),
+			IdempotencyKey: request.IdempotencyKey, RequestFingerprint: append([]byte(nil), fingerprint[:]...),
+		})
+		cancelPersistence()
+		if err != nil {
+			return Record{}, false, persistenceError(err)
+		}
+		if !created {
+			return cloneRecord(persisted.Record), false, nil
+		}
+		record = persisted.Record
+		version = persisted.Version
+	}
+
+	runCtx, cancel := context.WithCancel(service.ctx)
+	stored := &storedRecord{
+		record: record, cancel: cancel, idempotency: request.IdempotencyKey,
+		fingerprint: fingerprint, version: version,
+	}
+	service.mu.Lock()
 	service.records[runID] = stored
 	service.idempotency[request.IdempotencyKey] = runID
 	service.order = append(service.order, runID)
-	service.wg.Add(1)
-	go service.execute(runCtx, stored, graph, cloneMap(request.Input))
-	return cloneRecord(stored.record), true, nil
+	service.mu.Unlock()
+	service.startExecution(runCtx, stored, graph, cloneMap(request.Input))
+	return cloneRecord(record), true, nil
 }
 
 func (service *Service) Get(runID string) (Record, error) {
+	if service.repository != nil {
+		persistenceCtx, cancelPersistence := service.persistenceContext()
+		defer cancelPersistence()
+		run, err := service.repository.Get(persistenceCtx, runID)
+		if err != nil {
+			return Record{}, persistenceError(err)
+		}
+		return cloneRecord(run.Record), nil
+	}
 	service.mu.RLock()
 	defer service.mu.RUnlock()
 	stored, exists := service.records[runID]
@@ -176,16 +229,28 @@ func (service *Service) Get(runID string) (Record, error) {
 }
 
 func (service *Service) Cancel(runID string) error {
-	service.mu.Lock()
-	defer service.mu.Unlock()
+	service.mu.RLock()
 	stored, exists := service.records[runID]
 	if !exists {
+		service.mu.RUnlock()
 		return ErrRunNotFound
 	}
-	if isTerminal(stored.record.Status) {
+	status := stored.record.Status
+	cancel := stored.cancel
+	service.mu.RUnlock()
+	if isTerminal(status) {
 		return ErrRunTerminal
 	}
-	stored.cancel()
+	if status == workflowruntime.RunWaiting {
+		completed := time.Now().UTC()
+		return service.updateRecord(stored, func(record *Record) {
+			record.Status = workflowruntime.RunCancelled
+			record.State.Status = workflowruntime.RunCancelled
+			record.CompletedAt = &completed
+			record.Error = "cancelled while waiting"
+		})
+	}
+	cancel()
 	return nil
 }
 
@@ -194,6 +259,94 @@ func (service *Service) Close() {
 		service.cancel()
 		service.wg.Wait()
 	})
+}
+
+func (service *Service) startExecution(ctx context.Context, stored *storedRecord, graph *dag.Graph, input map[string]any) {
+	service.wg.Add(1)
+	go service.execute(ctx, stored, graph, input)
+}
+
+func (service *Service) updateRecord(stored *storedRecord, change func(*Record)) error {
+	stored.transitionMu.Lock()
+	defer stored.transitionMu.Unlock()
+
+	service.mu.RLock()
+	next := cloneRecord(stored.record)
+	expectedVersion := stored.version
+	service.mu.RUnlock()
+	change(&next)
+
+	if service.repository != nil {
+		persistenceCtx, cancelPersistence := service.persistenceContext()
+		persisted, err := service.repository.Update(persistenceCtx, next, expectedVersion)
+		cancelPersistence()
+		if err != nil {
+			return err
+		}
+		next = persisted.Record
+		expectedVersion = persisted.Version
+	}
+
+	service.mu.Lock()
+	stored.record = next
+	stored.version = expectedVersion
+	service.mu.Unlock()
+	return nil
+}
+
+func (service *Service) persistenceContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(service.ctx), service.config.PersistenceTimeout)
+}
+
+func (service *Service) recover() error {
+	if service.repository == nil {
+		return nil
+	}
+	persistenceCtx, cancelPersistence := service.persistenceContext()
+	runs, err := service.repository.ListRecoverable(persistenceCtx, service.config.MaxRecords+1)
+	cancelPersistence()
+	if err != nil {
+		return fmt.Errorf("runservice: list recoverable runs: %w", err)
+	}
+	if len(runs) > service.config.MaxRecords {
+		return fmt.Errorf("runservice: recoverable run count exceeds capacity %d: %w", service.config.MaxRecords, ErrCapacity)
+	}
+	for _, run := range runs {
+		var fingerprint [sha256.Size]byte
+		copy(fingerprint[:], run.RequestFingerprint)
+		runCtx, cancel := context.WithCancel(service.ctx)
+		stored := &storedRecord{
+			record: run.Record, cancel: cancel, idempotency: run.IdempotencyKey,
+			fingerprint: fingerprint, version: run.Version,
+		}
+		service.records[run.Record.ID] = stored
+		service.idempotency[run.IdempotencyKey] = run.Record.ID
+		service.order = append(service.order, run.Record.ID)
+
+		switch run.Record.Status {
+		case workflowruntime.RunPending:
+			graph, compileErr := dag.Compile(run.Definition)
+			if compileErr != nil {
+				cancel()
+				return fmt.Errorf("runservice: compile recovered run %q: %w", run.Record.ID, compileErr)
+			}
+			service.startExecution(runCtx, stored, graph, cloneMap(run.Input))
+		case workflowruntime.RunRunning:
+			cancel()
+			completed := time.Now().UTC()
+			if err := service.updateRecord(stored, func(record *Record) {
+				record.Status = workflowruntime.RunFailed
+				record.State.Status = workflowruntime.RunFailed
+				record.CompletedAt = &completed
+				record.Error = "execution interrupted before a safe checkpoint"
+			}); err != nil {
+				return fmt.Errorf("runservice: fail interrupted run %q: %w", run.Record.ID, err)
+			}
+		case workflowruntime.RunWaiting:
+			// Waiting runs remain durable until a resume or cancellation request arrives.
+		}
+	}
+	return nil
 }
 
 func (service *Service) execute(ctx context.Context, stored *storedRecord, graph *dag.Graph, input map[string]any) {
@@ -209,36 +362,45 @@ func (service *Service) execute(ctx context.Context, stored *storedRecord, graph
 	started := time.Now().UTC()
 	runID := stored.record.ID
 	workflowName := stored.record.Workflow
-	service.mu.Lock()
-	stored.record.Status = workflowruntime.RunRunning
-	stored.record.StartedAt = &started
-	service.mu.Unlock()
+	if err := service.updateRecord(stored, func(record *Record) {
+		record.Status = workflowruntime.RunRunning
+		record.State.Status = workflowruntime.RunRunning
+		record.StartedAt = &started
+	}); err != nil {
+		service.config.Logger.Error("workflow run start persistence failed", "run_id", runID, "error", err)
+		return
+	}
 	service.config.Logger.Info("workflow run started", "run_id", runID, "workflow", workflowName)
 
 	result, runErr := service.runner.Run(ctx, graph, input)
 	completed := time.Now().UTC()
-	service.mu.Lock()
-	stored.record.State = result.State
-	stored.record.Status = result.State.Status
-	stored.record.Outputs = cloneMap(result.Outputs)
-	stored.record.Usage = result.Usage
-	stored.record.NodeUsage = cloneUsage(result.NodeUsage)
-	stored.record.CompletedAt = &completed
-	if runErr != nil {
-		stored.record.Error = runErr.Error()
+	if err := service.updateRecord(stored, func(record *Record) {
+		record.State = result.State
+		record.Status = result.State.Status
+		record.Outputs = cloneMap(result.Outputs)
+		record.Usage = result.Usage
+		record.NodeUsage = cloneUsage(result.NodeUsage)
+		record.CompletedAt = &completed
+		if runErr != nil {
+			record.Error = runErr.Error()
+		}
+	}); err != nil {
+		service.config.Logger.Error("workflow run completion persistence failed", "run_id", runID, "error", err)
+		return
 	}
-	service.mu.Unlock()
 	service.config.Logger.Info("workflow run completed", "run_id", runID, "workflow", workflowName, "status", result.State.Status, "duration_ms", completed.Sub(started).Milliseconds(), "input_tokens", result.Usage.InputTokens, "output_tokens", result.Usage.OutputTokens)
 }
 
 func (service *Service) finishCancelled(stored *storedRecord, cause error) {
 	completed := time.Now().UTC()
-	service.mu.Lock()
-	stored.record.Status = workflowruntime.RunCancelled
-	stored.record.State = workflowruntime.Snapshot{Status: workflowruntime.RunCancelled}
-	stored.record.CompletedAt = &completed
-	stored.record.Error = cause.Error()
-	service.mu.Unlock()
+	if err := service.updateRecord(stored, func(record *Record) {
+		record.Status = workflowruntime.RunCancelled
+		record.State = workflowruntime.Snapshot{Status: workflowruntime.RunCancelled}
+		record.CompletedAt = &completed
+		record.Error = cause.Error()
+	}); err != nil {
+		service.config.Logger.Error("workflow cancellation persistence failed", "run_id", stored.record.ID, "error", err)
+	}
 }
 
 func (service *Service) findIdempotent(key string, fingerprint [sha256.Size]byte) (Record, bool, error) {
@@ -329,6 +491,22 @@ func cloneNodes(values map[string]workflowruntime.NodeSnapshot) map[string]workf
 	return cloned
 }
 
+func pendingNodeSnapshots(definition workflow.Definition) map[string]workflowruntime.NodeSnapshot {
+	nodes := make(map[string]workflowruntime.NodeSnapshot, len(definition.Nodes))
+	for _, node := range definition.Nodes {
+		nodes[node.ID] = workflowruntime.NodeSnapshot{Status: workflowruntime.NodePending}
+	}
+	return nodes
+}
+
 func isTerminal(status workflowruntime.RunStatus) bool {
 	return status == workflowruntime.RunSuccess || status == workflowruntime.RunFailed || status == workflowruntime.RunCancelled
+}
+
+func persistenceError(err error) error {
+	if errors.Is(err, ErrRunNotFound) || errors.Is(err, ErrIdempotencyConflict) ||
+		errors.Is(err, ErrVersionConflict) || errors.Is(err, ErrTransitionRejected) {
+		return err
+	}
+	return fmt.Errorf("%w: %v", ErrPersistence, err)
 }

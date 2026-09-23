@@ -20,6 +20,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	if ctx == nil || logger == nil {
 		return errors.New("app: context and logger are required")
 	}
+	var runRepository runservice.Repository
 	if config.DatabaseURL != "" {
 		databasePool, err := postgresstore.Open(ctx, postgresstore.PoolConfig{
 			URL: config.DatabaseURL, MaxConnections: config.DatabaseMaxConns,
@@ -31,6 +32,10 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		}
 		defer databasePool.Close()
 		if err := postgresstore.Migrate(ctx, databasePool); err != nil {
+			return err
+		}
+		runRepository, err = postgresstore.NewRunRepository(databasePool)
+		if err != nil {
 			return err
 		}
 		logger.Info("PostgreSQL storage connected", "max_connections", config.DatabaseMaxConns)
@@ -68,7 +73,9 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		return err
 	}
 	runService, err := runservice.New(ctx, runScheduler, runservice.Config{
-		MaxRecords: config.MaxRuns, MaxConcurrent: config.MaxConcurrentRuns, Logger: logger,
+		MaxRecords: config.MaxRuns, MaxConcurrent: config.MaxConcurrentRuns,
+		PersistenceTimeout: time.Duration(config.DatabaseQueryMS) * time.Millisecond,
+		Logger:             logger, Repository: runRepository,
 	})
 	if err != nil {
 		return err
