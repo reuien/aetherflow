@@ -77,6 +77,11 @@ max_request_bytes: 1048576
 max_response_bytes: 4194304
 
 allow_private_http: false
+
+database_url: ""
+database_max_connections: 8
+database_acquire_timeout_ms: 5000
+database_query_timeout_ms: 10000
 ```
 
 Configuration precedence is: defaults, local YAML, then environment variables. `AETHERFLOW_CONFIG` selects another YAML file. Environment overrides include `DEEPSEEK_API_KEY`, `DEEPSEEK_ENDPOINT`, `DEEPSEEK_MODEL`, `AETHERFLOW_ADDRESS`, and each limit shown above.
@@ -283,6 +288,11 @@ max_request_bytes: 1048576
 max_response_bytes: 4194304
 
 allow_private_http: false
+
+database_url: ""
+database_max_connections: 8
+database_acquire_timeout_ms: 5000
+database_query_timeout_ms: 10000
 ```
 
 加载顺序为：程序默认值 → 本地 YAML → 环境变量。密钥不能写入 Workflow、日志或 Git 仓库。AetherFlow 不会通过 API 返回完整密钥。

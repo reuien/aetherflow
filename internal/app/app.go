@@ -9,6 +9,7 @@ import (
 
 	"github.com/reuien/aetherflow/internal/api"
 	"github.com/reuien/aetherflow/internal/executor"
+	postgresstore "github.com/reuien/aetherflow/internal/persistence/postgres"
 	"github.com/reuien/aetherflow/internal/runservice"
 	"github.com/reuien/aetherflow/internal/scheduler"
 	"github.com/reuien/aetherflow/internal/workflow"
@@ -18,6 +19,23 @@ import (
 func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	if ctx == nil || logger == nil {
 		return errors.New("app: context and logger are required")
+	}
+	if config.DatabaseURL != "" {
+		databasePool, err := postgresstore.Open(ctx, postgresstore.PoolConfig{
+			URL: config.DatabaseURL, MaxConnections: config.DatabaseMaxConns,
+			AcquireTimeout: time.Duration(config.DatabaseAcquireMS) * time.Millisecond,
+			QueryTimeout:   time.Duration(config.DatabaseQueryMS) * time.Millisecond,
+		})
+		if err != nil {
+			return err
+		}
+		defer databasePool.Close()
+		if err := postgresstore.Migrate(ctx, databasePool); err != nil {
+			return err
+		}
+		logger.Info("PostgreSQL storage connected", "max_connections", config.DatabaseMaxConns)
+	} else {
+		logger.Warn("PostgreSQL persistence disabled", "reason", "database_url is empty")
 	}
 
 	providerClient := &http.Client{Timeout: 2 * time.Minute}
