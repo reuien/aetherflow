@@ -183,3 +183,207 @@ internal/runservice  asynchronous run lifecycle
 ## License
 
 No license has been selected yet.
+
+---
+
+# 中文说明
+
+## 项目定位
+
+AetherFlow 是一个使用 Go 编写的高性能 AI 工作流编排与执行引擎。它不是简单的“拖拽节点 + 调用模型 API”演示项目，而是围绕 DAG 调度、并发执行、资源边界、失败处理、状态管理、模型接入和性能分析构建的 AI Infrastructure 项目。
+
+当前版本为 **V0.1 单进程 Runtime**，核心目标是正确且高效地执行一个经过校验的 DAG Workflow。持久化、Checkpoint、MCP、分布式 Worker、消息队列、自适应调度、完整可观测性和前端 Dashboard 尚未进入当前版本。
+
+## 当前执行链路
+
+```text
+REST API
+  → Run Service
+  → Workflow 解析与输入校验
+  → DAG 编译
+  → Scheduler
+  → 有界 Worker Pool
+  → HTTP / DeepSeek Executor
+  → Runtime 状态、Token Usage 与 JSON 日志
+```
+
+Workflow 定义经过严格解析和校验后进入 DAG Compiler。Scheduler 根据依赖计数发现可执行节点，将无依赖或依赖已完成的节点并行提交到有界 Worker Pool。Executor 负责具体外部调用，Scheduler 只负责调度决策和状态推进，不包含模型厂商或 HTTP 协议细节。
+
+## 已完成功能
+
+- JSON/YAML Workflow DSL；
+- 严格字段解析和确定性错误；
+- Workflow 输入类型校验；
+- 重复节点、缺失依赖、非法类型和循环依赖检测；
+- 确定性拓扑排序与 Ready Node 发现；
+- Workflow 和 Node 运行状态机；
+- Attempt 记录、超时、取消和有限重试；
+- 有界并发、有界任务队列和背压；
+- Executor 注册中心；
+- HTTP Node；
+- DeepSeek Chat Completions LLM Node；
+- 异步 Workflow Run API；
+- Idempotency-Key 幂等提交；
+- 运行查询和取消；
+- 总 Token Usage 与节点级 Token Usage；
+- JSON 结构化访问日志和运行日志；
+- HTTP Node SSRF 网络访问限制；
+- 本地 YAML 配置文件；
+- 单元测试、集成测试、竞态检查和 Benchmark；
+- 静态二进制与最小 Docker 镜像定义。
+
+## 本地启动
+
+项目要求 Go 1.26 或更高版本：
+
+```bash
+go run ./cmd/aetherflow
+```
+
+启动后访问：
+
+```text
+http://127.0.0.1:8080/
+```
+
+健康检查：
+
+```bash
+curl http://127.0.0.1:8080/healthz
+```
+
+## 本地配置与密钥
+
+默认配置文件为：
+
+```text
+config/aetherflow.local.yaml
+```
+
+该文件已被 Git 忽略，必须使用仅当前用户可读写的权限：
+
+```bash
+chmod 600 config/aetherflow.local.yaml
+```
+
+配置示意：
+
+```yaml
+address: 127.0.0.1:8080
+
+deepseek_api_key: ""
+deepseek_endpoint: https://api.deepseek.com/chat/completions
+deepseek_model: deepseek-flash
+
+max_runs: 1000
+max_concurrent_runs: 16
+max_parallelism: 8
+queue_capacity: 8
+max_request_bytes: 1048576
+max_response_bytes: 4194304
+
+allow_private_http: false
+```
+
+加载顺序为：程序默认值 → 本地 YAML → 环境变量。密钥不能写入 Workflow、日志或 Git 仓库。AetherFlow 不会通过 API 返回完整密钥。
+
+## API
+
+当前提供以下接口：
+
+```text
+GET    /healthz
+POST   /v1/runs
+GET    /v1/runs/{id}
+DELETE /v1/runs/{id}
+```
+
+提交接口必须包含 `Idempotency-Key`。错误响应同时包含供程序判断的稳定错误码和供人阅读的错误消息：
+
+```json
+{
+  "code": "invalid_input",
+  "error": "invalid workflow input: ..."
+}
+```
+
+## 安全边界
+
+- 本地密钥配置文件权限必须为 `0600`；
+- HTTP Node 默认禁止访问回环、私网、链路本地、CGNAT 和其他非公网地址；
+- DNS 解析结果会在连接前检查，实际连接已校验的 IP，以降低 DNS Rebinding 风险；
+- 重定向请求仍使用同一受限 Transport；
+- 只有可信本地工作流需要访问内网时，才应显式设置 `allow_private_http: true`；
+- 请求大小、响应大小、运行数量、并发度、队列、重试和超时都有明确上限；
+- 模型密钥不会记录到结构化日志。
+
+## 真实 DeepSeek 端到端验证
+
+2026-09-23 使用本地安全配置的真实 API Key 完成了一次单节点 DeepSeek 端到端验证。调用链经过 API、输入校验、DAG 编译、Run Service、Scheduler、Worker Pool 和 DeepSeek Executor，最终正常收敛到 `SUCCESS`。
+
+验证结果：
+
+```json
+{
+  "status": "SUCCESS",
+  "outputs": {
+    "answer": "AetherFlow E2E OK"
+  },
+  "usage": {
+    "input_tokens": 51,
+    "output_tokens": 42,
+    "cached_input_tokens": 0,
+    "reasoning_tokens": 34
+  }
+}
+```
+
+本次节点只执行 1 个 Attempt，执行时间约 964ms。API Key 未出现在请求结果和运行日志中，Token Usage 能够从 DeepSeek 响应传递到节点记录和 Workflow 汇总。
+
+当前已知提示词语义限制：节点声明固定 `prompt` 时，该文本会覆盖 `input.prompt`/`input.query` 的默认选择逻辑，不会自动拼接 Workflow Input。后续需要引入明确的模板或上下文装配规则，避免依赖隐式字符串拼接。
+
+## Benchmark
+
+当前 README 英文部分列出的数字来自 Apple M2、8GB RAM、Go 1.26.3 环境下的真实 Go microbenchmark。它们用于测量 DAG 编译、Scheduler、Worker Pool 和 API Handler 的框架开销。
+
+这些数字不包含：
+
+- 真实网络 Socket 吞吐；
+- DeepSeek 或其他模型的网络延迟；
+- 数据库和消息队列开销；
+- 生产环境 P50/P95/P99；
+- 多机或分布式 Worker 性能。
+
+因此这些结果不能直接解释为生产吞吐能力，也不会被包装成未经验证的性能承诺。
+
+## 本阶段开发总结
+
+本阶段从空仓库逐步建立了完整的 V0.1 执行闭环：
+
+1. 初始化 Go/Git 项目并建立仓库开发规则；
+2. 定义 Workflow DSL，完成 JSON/YAML 解析；
+3. 实现 Workflow 校验、DAG 构建、拓扑排序和循环检测；
+4. 实现 Workflow/Node Runtime 状态机和 Attempt 记录；
+5. 实现有界 Worker Pool 和单所有者 Scheduler；
+6. 接入 HTTP Executor 和 DeepSeek Executor；
+7. 实现异步 Run Service、幂等、取消和容量控制；
+8. 提供 REST API、根说明页和 JSON 结构化日志；
+9. 增加输入类型校验、稳定错误码和 Token Usage 汇总；
+10. 增加本地安全配置与 HTTP SSRF 防护；
+11. 补充 DAG、Scheduler、Worker Pool 和 API Benchmark；
+12. 完成静态构建、Dockerfile、README 和真实 DeepSeek 端到端验证。
+
+当前已经证明 AetherFlow 能够在单进程内正确完成：
+
+```text
+Workflow Definition
+→ Validation
+→ DAG Compilation
+→ Concurrent Scheduling
+→ DeepSeek Execution
+→ State Convergence
+→ Token Usage
+→ API Result
+```
+
+这代表 **V0.1 核心 Runtime 已形成可运行闭环**，但并不代表完整 V1.0 已完成。下一阶段应优先修正 Prompt 模板语义，然后进入 PostgreSQL 持久化、Node Run 记录和 Checkpoint/Resume，而不是提前引入 Kubernetes 或复杂分布式组件。
