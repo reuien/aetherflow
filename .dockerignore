@@ -1,0 +1,17 @@
+.git
+.gitignore
+.DS_Store
+.idea
+.vscode
+.codex
+.claude
+config/
+docs/
+generated/
+ai-artifacts/
+*.log
+coverage.out
+coverage.html
+bin/
+dist/
+build/
