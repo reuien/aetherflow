@@ -11,6 +11,37 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getRunNode = `-- name: GetRunNode :one
+select run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at
+from workflow_run_nodes
+where run_id = $1 and node_id = $2
+`
+
+type GetRunNodeParams struct {
+	RunID  string `json:"run_id"`
+	NodeID string `json:"node_id"`
+}
+
+func (q *Queries) GetRunNode(ctx context.Context, arg GetRunNodeParams) (WorkflowRunNode, error) {
+	row := q.db.QueryRow(ctx, getRunNode, arg.RunID, arg.NodeID)
+	var i WorkflowRunNode
+	err := row.Scan(
+		&i.RunID,
+		&i.NodeID,
+		&i.Status,
+		&i.Attempts,
+		&i.Output,
+		&i.Usage,
+		&i.Error,
+		&i.Version,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const listRunNodes = `-- name: ListRunNodes :many
 select run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at
 from workflow_run_nodes
@@ -51,30 +82,39 @@ func (q *Queries) ListRunNodes(ctx context.Context, runID string) ([]WorkflowRun
 	return items, nil
 }
 
-const upsertNodeSnapshot = `-- name: UpsertNodeSnapshot :one
+const saveNodeCheckpoint = `-- name: SaveNodeCheckpoint :one
 insert into workflow_run_nodes (
     run_id, node_id, status, attempts, output, usage, error,
     version, started_at, completed_at
-) values (
+) select
     $1, $2, $3, $4,
-    $5, $6, $7, 0,
+    $5, $6, $7, 1,
     $8, $9
-)
+where ($10::bigint = 0 and $3::text in ('RUNNING', 'CANCELLED'))
+   or exists (
+       select 1 from workflow_run_nodes
+       where run_id = $1 and node_id = $2
+   )
 on conflict (run_id, node_id) do update
 set status = excluded.status,
     attempts = excluded.attempts,
     output = excluded.output,
     usage = excluded.usage,
     error = excluded.error,
-    started_at = excluded.started_at,
+    started_at = coalesce(excluded.started_at, workflow_run_nodes.started_at),
     completed_at = excluded.completed_at,
     version = workflow_run_nodes.version + 1,
     updated_at = now()
 where workflow_run_nodes.version = $10
+  and (
+    (workflow_run_nodes.status = 'PENDING' and excluded.status in ('RUNNING', 'CANCELLED')) or
+    (workflow_run_nodes.status = 'RUNNING' and excluded.status in ('RETRYING', 'SUCCESS', 'FAILED', 'CANCELLED')) or
+    (workflow_run_nodes.status = 'RETRYING' and excluded.status in ('RUNNING', 'FAILED', 'CANCELLED'))
+  )
 returning run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at
 `
 
-type UpsertNodeSnapshotParams struct {
+type SaveNodeCheckpointParams struct {
 	RunID           string             `json:"run_id"`
 	NodeID          string             `json:"node_id"`
 	Status          string             `json:"status"`
@@ -87,8 +127,8 @@ type UpsertNodeSnapshotParams struct {
 	ExpectedVersion int64              `json:"expected_version"`
 }
 
-func (q *Queries) UpsertNodeSnapshot(ctx context.Context, arg UpsertNodeSnapshotParams) (WorkflowRunNode, error) {
-	row := q.db.QueryRow(ctx, upsertNodeSnapshot,
+func (q *Queries) SaveNodeCheckpoint(ctx context.Context, arg SaveNodeCheckpointParams) (WorkflowRunNode, error) {
+	row := q.db.QueryRow(ctx, saveNodeCheckpoint,
 		arg.RunID,
 		arg.NodeID,
 		arg.Status,

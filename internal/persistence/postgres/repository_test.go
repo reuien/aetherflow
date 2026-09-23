@@ -1,15 +1,18 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/reuien/aetherflow/internal/dag"
 	"github.com/reuien/aetherflow/internal/executor"
 	"github.com/reuien/aetherflow/internal/runservice"
 	workflowruntime "github.com/reuien/aetherflow/internal/runtime"
+	"github.com/reuien/aetherflow/internal/scheduler"
 	"github.com/reuien/aetherflow/internal/workflow"
 )
 
@@ -85,13 +88,6 @@ func TestRunRepositoryIdempotencyAndOptimisticTransitions(t *testing.T) {
 	if updated.Version != 1 || updated.Record.Status != workflowruntime.RunRunning {
 		t.Fatalf("Update() = %#v", updated)
 	}
-	var nodeStatus string
-	if err := pool.QueryRow(ctx, "select status from workflow_run_nodes where run_id = $1 and node_id = $2", initial.Record.ID, "search").Scan(&nodeStatus); err != nil {
-		t.Fatal(err)
-	}
-	if nodeStatus != string(workflowruntime.NodeReady) {
-		t.Fatalf("node status = %q", nodeStatus)
-	}
 	recoverable, err := repository.ListRecoverable(ctx, 10)
 	if err != nil || len(recoverable) != 1 || recoverable[0].Record.ID != initial.Record.ID {
 		t.Fatalf("ListRecoverable() = (%+v, %v)", recoverable, err)
@@ -106,28 +102,257 @@ func TestRunRepositoryIdempotencyAndOptimisticTransitions(t *testing.T) {
 	if _, err := repository.Update(ctx, illegal, updated.Version); !errors.Is(err, runservice.ErrTransitionRejected) {
 		t.Fatalf("illegal Update() error = %v", err)
 	}
+}
 
-	rollbackRun := initial
-	rollbackRun.Record.ID = "run-rollback"
-	rollbackRun.IdempotencyKey = "request-rollback"
-	rollbackRun.RequestFingerprint = []byte("rollback-request")
-	createdRollback, _, err := repository.Create(ctx, rollbackRun)
+func TestNodeCheckpointIsAtomicAndVersioned(t *testing.T) {
+	databaseURL := os.Getenv("AETHERFLOW_TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("AETHERFLOW_TEST_DATABASE_URL is not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := Open(ctx, PoolConfig{
+		URL: databaseURL, MaxConnections: 2,
+		AcquireTimeout: 5 * time.Second, QueryTimeout: 5 * time.Second,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	broken := createdRollback.Record
-	broken.Status = workflowruntime.RunRunning
-	broken.State.Status = workflowruntime.RunRunning
-	broken.State.Nodes["search"] = workflowruntime.NodeSnapshot{Status: workflowruntime.NodeStatus("BROKEN")}
-	broken.StartedAt = &startedAt
-	if _, err := repository.Update(ctx, broken, createdRollback.Version); err == nil {
-		t.Fatal("Update() with invalid node status error = nil")
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, "drop table if exists workflow_run_nodes, workflow_runs, schema_migrations cascade"); err != nil {
+		t.Fatal(err)
 	}
-	rolledBack, err := repository.Get(ctx, rollbackRun.Record.ID)
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	repository, err := NewRunRepository(pool)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rolledBack.Version != 0 || rolledBack.Record.Status != workflowruntime.RunPending {
-		t.Fatalf("transaction did not roll back: %+v", rolledBack)
+	createdAt := time.Now().UTC().Truncate(time.Microsecond)
+	run := runservice.PersistedRun{
+		Record: runservice.Record{
+			ID: "checkpoint-run", Workflow: "checkpoint", Status: workflowruntime.RunPending,
+			State: workflowruntime.Snapshot{Status: workflowruntime.RunPending}, CreatedAt: createdAt,
+			Outputs: map[string]any{}, NodeUsage: map[string]executor.Usage{},
+		},
+		Definition:     workflow.Definition{Name: "checkpoint", Nodes: []workflow.Node{{ID: "answer", Type: workflow.NodeTypeLLM}}},
+		IdempotencyKey: "checkpoint-request", RequestFingerprint: []byte("checkpoint-fingerprint"),
+	}
+	if _, _, err := repository.Create(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	startedAt := createdAt.Add(time.Second)
+	started, err := repository.SaveNodeCheckpoint(ctx, runservice.NodeCheckpoint{
+		RunID: run.Record.ID, NodeID: "answer", Status: workflowruntime.NodeRunning,
+		Attempts: []workflowruntime.Attempt{{Number: 1, Status: workflowruntime.NodeRunning}}, StartedAt: &startedAt,
+	}, 0)
+	if err != nil || started.Version != 1 {
+		t.Fatalf("started checkpoint = (%+v, %v)", started, err)
+	}
+	completedAt := startedAt.Add(time.Second)
+	succeeded, err := repository.SaveNodeCheckpoint(ctx, runservice.NodeCheckpoint{
+		RunID: run.Record.ID, NodeID: "answer", Status: workflowruntime.NodeSuccess,
+		Attempts: []workflowruntime.Attempt{{Number: 1, Status: workflowruntime.NodeSuccess}},
+		Output:   map[string]any{"text": "durable"}, Usage: executor.Usage{InputTokens: 11, OutputTokens: 5},
+		StartedAt: &startedAt, CompletedAt: &completedAt,
+	}, 1)
+	if err != nil || succeeded.Version != 2 {
+		t.Fatalf("success checkpoint = (%+v, %v)", succeeded, err)
+	}
+	if succeeded.Status != workflowruntime.NodeSuccess || succeeded.Usage.OutputTokens != 5 || succeeded.Output.(map[string]any)["text"] != "durable" {
+		t.Fatalf("success checkpoint = %+v", succeeded)
+	}
+	if _, err := repository.SaveNodeCheckpoint(ctx, runservice.NodeCheckpoint{
+		RunID: run.Record.ID, NodeID: "answer", Status: workflowruntime.NodeFailed,
+		Attempts: []workflowruntime.Attempt{{Number: 1, Status: workflowruntime.NodeFailed}}, Error: "stale overwrite",
+	}, 1); !errors.Is(err, runservice.ErrVersionConflict) {
+		t.Fatalf("stale checkpoint error = %v", err)
+	}
+
+	var status string
+	var version int64
+	var output, usage, attempts []byte
+	var persistedCompletedAt *time.Time
+	if err := pool.QueryRow(ctx, `select status, version, output, usage, attempts, completed_at from workflow_run_nodes where run_id = $1 and node_id = $2`, run.Record.ID, "answer").Scan(
+		&status, &version, &output, &usage, &attempts, &persistedCompletedAt,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if status != string(workflowruntime.NodeSuccess) || version != 2 || persistedCompletedAt == nil ||
+		!bytes.Contains(output, []byte("durable")) || !bytes.Contains(usage, []byte(`"output_tokens": 5`)) || !bytes.Contains(attempts, []byte("SUCCESS")) {
+		t.Fatalf("persisted checkpoint = status %s version %d output %s usage %s attempts %s completed %v", status, version, output, usage, attempts, persistedCompletedAt)
+	}
+
+	retryRun := run
+	retryRun.Record.ID = "checkpoint-retry-run"
+	retryRun.IdempotencyKey = "checkpoint-retry-request"
+	retryRun.RequestFingerprint = []byte("checkpoint-retry-fingerprint")
+	if _, _, err := repository.Create(ctx, retryRun); err != nil {
+		t.Fatal(err)
+	}
+	firstStarted := startedAt
+	firstCompleted := firstStarted.Add(time.Second)
+	firstFailed := workflowruntime.Attempt{Number: 1, Status: workflowruntime.NodeFailed, Error: "temporary", StartedAt: &firstStarted, CompletedAt: &firstCompleted}
+	if _, err := repository.SaveNodeCheckpoint(ctx, runservice.NodeCheckpoint{
+		RunID: retryRun.Record.ID, NodeID: "answer", Status: workflowruntime.NodeRunning,
+		Attempts: []workflowruntime.Attempt{{Number: 1, Status: workflowruntime.NodeRunning, StartedAt: &firstStarted}}, StartedAt: &firstStarted,
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.SaveNodeCheckpoint(ctx, runservice.NodeCheckpoint{
+		RunID: retryRun.Record.ID, NodeID: "answer", Status: workflowruntime.NodeRetrying,
+		Attempts: []workflowruntime.Attempt{firstFailed}, Error: "temporary", StartedAt: &firstStarted, CompletedAt: &firstCompleted,
+	}, 1); err != nil {
+		t.Fatal(err)
+	}
+	secondStarted := firstCompleted.Add(time.Second)
+	secondRunning := workflowruntime.Attempt{Number: 2, Status: workflowruntime.NodeRunning, StartedAt: &secondStarted}
+	if _, err := repository.SaveNodeCheckpoint(ctx, runservice.NodeCheckpoint{
+		RunID: retryRun.Record.ID, NodeID: "answer", Status: workflowruntime.NodeRunning,
+		Attempts: []workflowruntime.Attempt{firstFailed, secondRunning}, StartedAt: &secondStarted,
+	}, 2); err != nil {
+		t.Fatal(err)
+	}
+	secondCompleted := secondStarted.Add(time.Second)
+	secondFailed := secondRunning
+	secondFailed.Status = workflowruntime.NodeFailed
+	secondFailed.Error = "permanent"
+	secondFailed.CompletedAt = &secondCompleted
+	failed, err := repository.SaveNodeCheckpoint(ctx, runservice.NodeCheckpoint{
+		RunID: retryRun.Record.ID, NodeID: "answer", Status: workflowruntime.NodeFailed,
+		Attempts: []workflowruntime.Attempt{firstFailed, secondFailed}, Error: "permanent",
+		StartedAt: &secondStarted, CompletedAt: &secondCompleted,
+	}, 3)
+	if err != nil || failed.Version != 4 || len(failed.Attempts) != 2 || failed.Attempts[0].Error != "temporary" {
+		t.Fatalf("retry failure checkpoint = (%+v, %v)", failed, err)
+	}
+
+	cancelRun := run
+	cancelRun.Record.ID = "checkpoint-cancel-run"
+	cancelRun.IdempotencyKey = "checkpoint-cancel-request"
+	cancelRun.RequestFingerprint = []byte("checkpoint-cancel-fingerprint")
+	if _, _, err := repository.Create(ctx, cancelRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.SaveNodeCheckpoint(ctx, runservice.NodeCheckpoint{
+		RunID: cancelRun.Record.ID, NodeID: "answer", Status: workflowruntime.NodeRunning,
+		Attempts: []workflowruntime.Attempt{{Number: 1, Status: workflowruntime.NodeRunning, StartedAt: &startedAt}}, StartedAt: &startedAt,
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, err := repository.SaveNodeCheckpoint(ctx, runservice.NodeCheckpoint{
+		RunID: cancelRun.Record.ID, NodeID: "answer", Status: workflowruntime.NodeCancelled,
+		Attempts: []workflowruntime.Attempt{{Number: 1, Status: workflowruntime.NodeCancelled, Error: "cancelled", StartedAt: &startedAt, CompletedAt: &completedAt}},
+		Error:    "cancelled", StartedAt: &startedAt, CompletedAt: &completedAt,
+	}, 1)
+	if err != nil || cancelled.Status != workflowruntime.NodeCancelled || cancelled.CompletedAt == nil {
+		t.Fatalf("cancel checkpoint = (%+v, %v)", cancelled, err)
+	}
+}
+
+func TestSchedulerCheckpointSurvivesDatabaseReconnect(t *testing.T) {
+	databaseURL := os.Getenv("AETHERFLOW_TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("AETHERFLOW_TEST_DATABASE_URL is not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	config := PoolConfig{URL: databaseURL, MaxConnections: 2, AcquireTimeout: 5 * time.Second, QueryTimeout: 5 * time.Second}
+	pool, err := Open(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "drop table if exists workflow_run_nodes, workflow_runs, schema_migrations cascade"); err != nil {
+		pool.Close()
+		t.Fatal(err)
+	}
+	if err := Migrate(ctx, pool); err != nil {
+		pool.Close()
+		t.Fatal(err)
+	}
+	repository, err := NewRunRepository(pool)
+	if err != nil {
+		pool.Close()
+		t.Fatal(err)
+	}
+	definition := workflow.Definition{Name: "pipeline", Nodes: []workflow.Node{{ID: "answer", Type: workflow.NodeTypeLLM}}}
+	run := runservice.PersistedRun{
+		Record: runservice.Record{
+			ID: "pipeline-run", Workflow: definition.Name, Status: workflowruntime.RunPending,
+			State: workflowruntime.Snapshot{Status: workflowruntime.RunPending}, CreatedAt: time.Now().UTC(),
+			Outputs: map[string]any{}, NodeUsage: map[string]executor.Usage{},
+		},
+		Definition: definition, IdempotencyKey: "pipeline-request", RequestFingerprint: []byte("pipeline-fingerprint"),
+	}
+	if _, _, err := repository.Create(ctx, run); err != nil {
+		pool.Close()
+		t.Fatal(err)
+	}
+	runStartedAt := time.Now().UTC()
+	runningRecord := run.Record
+	runningRecord.Status = workflowruntime.RunRunning
+	runningRecord.State.Status = workflowruntime.RunRunning
+	runningRecord.StartedAt = &runStartedAt
+	if _, err := repository.Update(ctx, runningRecord, 0); err != nil {
+		pool.Close()
+		t.Fatal(err)
+	}
+	sink, err := runservice.NewCheckpointService(repository)
+	if err != nil {
+		pool.Close()
+		t.Fatal(err)
+	}
+	registry := executor.NewRegistry()
+	if err := registry.Register(workflow.NodeTypeLLM, executor.ExecutorFunc(func(context.Context, executor.Request) (executor.Result, error) {
+		return executor.Result{Output: "persisted answer", Usage: executor.Usage{InputTokens: 13, OutputTokens: 8}}, nil
+	})); err != nil {
+		pool.Close()
+		t.Fatal(err)
+	}
+	runScheduler, err := scheduler.New(registry, scheduler.Config{MaxParallelism: 1, QueueCapacity: 1})
+	if err != nil {
+		pool.Close()
+		t.Fatal(err)
+	}
+	graph, err := dag.Compile(definition)
+	if err != nil {
+		pool.Close()
+		t.Fatal(err)
+	}
+	result, err := runScheduler.RunWithEvents(ctx, run.Record.ID, graph, nil, sink)
+	if err != nil {
+		pool.Close()
+		t.Fatal(err)
+	}
+	runCompletedAt := time.Now().UTC()
+	completedRecord := runningRecord
+	completedRecord.Status = result.State.Status
+	completedRecord.State = result.State
+	completedRecord.Outputs = result.Outputs
+	completedRecord.Usage = result.Usage
+	completedRecord.NodeUsage = result.NodeUsage
+	completedRecord.CompletedAt = &runCompletedAt
+	if _, err := repository.Update(ctx, completedRecord, 1); err != nil {
+		pool.Close()
+		t.Fatal(err)
+	}
+	pool.Close()
+
+	reopened, err := Open(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	var status string
+	var output, usage, attempts []byte
+	if err := reopened.QueryRow(ctx, `select status, output, usage, attempts from workflow_run_nodes where run_id = $1 and node_id = $2`, run.Record.ID, "answer").Scan(
+		&status, &output, &usage, &attempts,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if status != string(workflowruntime.NodeSuccess) || !bytes.Contains(output, []byte("persisted answer")) ||
+		!bytes.Contains(usage, []byte(`"input_tokens": 13`)) || !bytes.Contains(attempts, []byte("SUCCESS")) {
+		t.Fatalf("reconnected checkpoint = status %s output %s usage %s attempts %s", status, output, usage, attempts)
 	}
 }

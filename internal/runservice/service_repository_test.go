@@ -172,6 +172,16 @@ func (repository *memoryRepository) Update(_ context.Context, record Record, exp
 	return run, nil
 }
 
+func (repository *memoryRepository) SaveNodeCheckpoint(_ context.Context, checkpoint NodeCheckpoint, expectedVersion int64) (NodeCheckpoint, error) {
+	repository.mu.Lock()
+	defer repository.mu.Unlock()
+	if checkpoint.Version != expectedVersion {
+		return NodeCheckpoint{}, ErrVersionConflict
+	}
+	checkpoint.Version = expectedVersion + 1
+	return checkpoint, nil
+}
+
 func (repository *memoryRepository) ListRecoverable(_ context.Context, limit int) ([]PersistedRun, error) {
 	if limit <= 0 {
 		return nil, errors.New("invalid limit")

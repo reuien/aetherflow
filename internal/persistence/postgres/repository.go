@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,7 +17,6 @@ import (
 )
 
 type RunRepository struct {
-	pool    *pgxpool.Pool
 	queries *postgresql.Queries
 }
 
@@ -28,7 +26,7 @@ func NewRunRepository(pool *pgxpool.Pool) (*RunRepository, error) {
 	if pool == nil {
 		return nil, errors.New("postgres: pool is required")
 	}
-	return &RunRepository{pool: pool, queries: postgresql.New(pool)}, nil
+	return &RunRepository{queries: postgresql.New(pool)}, nil
 }
 
 func (repository *RunRepository) Create(ctx context.Context, run runservice.PersistedRun) (runservice.PersistedRun, bool, error) {
@@ -77,27 +75,52 @@ func (repository *RunRepository) GetByIdempotencyKey(ctx context.Context, key st
 	return decodeRun(row)
 }
 
-func (repository *RunRepository) Update(ctx context.Context, record runservice.Record, expectedVersion int64) (runservice.PersistedRun, error) {
-	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{})
+func (repository *RunRepository) SaveNodeCheckpoint(ctx context.Context, checkpoint runservice.NodeCheckpoint, expectedVersion int64) (runservice.NodeCheckpoint, error) {
+	attempts, err := json.Marshal(checkpoint.Attempts)
 	if err != nil {
-		return runservice.PersistedRun{}, fmt.Errorf("postgres: begin run update: %w", err)
+		return runservice.NodeCheckpoint{}, fmt.Errorf("postgres: encode node attempts: %w", err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	queries := repository.queries.WithTx(tx)
-	nodes, err := queries.ListRunNodes(ctx, record.ID)
+	output, err := json.Marshal(checkpoint.Output)
 	if err != nil {
-		return runservice.PersistedRun{}, fmt.Errorf("postgres: list node snapshots: %w", err)
+		return runservice.NodeCheckpoint{}, fmt.Errorf("postgres: encode node output: %w", err)
 	}
-	nodeVersions := make(map[string]int64, len(nodes))
-	for _, node := range nodes {
-		nodeVersions[node.NodeID] = node.Version
+	usage, err := json.Marshal(checkpoint.Usage)
+	if err != nil {
+		return runservice.NodeCheckpoint{}, fmt.Errorf("postgres: encode node usage: %w", err)
 	}
+	row, err := repository.queries.SaveNodeCheckpoint(ctx, postgresql.SaveNodeCheckpointParams{
+		RunID: checkpoint.RunID, NodeID: checkpoint.NodeID, Status: string(checkpoint.Status),
+		Attempts: attempts, Output: output, Usage: usage, Error: checkpoint.Error,
+		StartedAt: nullableTime(checkpoint.StartedAt), CompletedAt: nullableTime(checkpoint.CompletedAt),
+		ExpectedVersion: expectedVersion,
+	})
+	if err == nil {
+		return decodeNodeCheckpoint(row)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return runservice.NodeCheckpoint{}, fmt.Errorf("postgres: save node checkpoint: %w", err)
+	}
+	existing, getErr := repository.queries.GetRunNode(ctx, postgresql.GetRunNodeParams{
+		RunID: checkpoint.RunID, NodeID: checkpoint.NodeID,
+	})
+	if errors.Is(getErr, pgx.ErrNoRows) {
+		return runservice.NodeCheckpoint{}, runservice.ErrTransitionRejected
+	}
+	if getErr != nil {
+		return runservice.NodeCheckpoint{}, fmt.Errorf("postgres: read rejected node checkpoint: %w", getErr)
+	}
+	if existing.Version != expectedVersion {
+		return runservice.NodeCheckpoint{}, runservice.ErrVersionConflict
+	}
+	return runservice.NodeCheckpoint{}, runservice.ErrTransitionRejected
+}
 
+func (repository *RunRepository) Update(ctx context.Context, record runservice.Record, expectedVersion int64) (runservice.PersistedRun, error) {
 	state, outputs, usage, nodeUsage, err := encodeRecordPayloads(record)
 	if err != nil {
 		return runservice.PersistedRun{}, err
 	}
-	row, err := queries.UpdateRunState(ctx, postgresql.UpdateRunStateParams{
+	row, err := repository.queries.UpdateRunState(ctx, postgresql.UpdateRunStateParams{
 		NewStatus: string(record.Status), State: state, Outputs: outputs, Usage: usage,
 		NodeUsage: nodeUsage, Error: record.Error, StartedAt: nullableTime(record.StartedAt),
 		CompletedAt: nullableTime(record.CompletedAt), ID: record.ID, ExpectedVersion: expectedVersion,
@@ -106,7 +129,7 @@ func (repository *RunRepository) Update(ctx context.Context, record runservice.R
 		return runservice.PersistedRun{}, fmt.Errorf("postgres: update run: %w", err)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		existingRow, getErr := queries.GetRun(ctx, record.ID)
+		existingRow, getErr := repository.queries.GetRun(ctx, record.ID)
 		if errors.Is(getErr, pgx.ErrNoRows) {
 			return runservice.PersistedRun{}, runservice.ErrRunNotFound
 		}
@@ -121,12 +144,6 @@ func (repository *RunRepository) Update(ctx context.Context, record runservice.R
 			return runservice.PersistedRun{}, runservice.ErrVersionConflict
 		}
 		return runservice.PersistedRun{}, runservice.ErrTransitionRejected
-	}
-	if err := saveNodeSnapshots(ctx, queries, record, nodeVersions); err != nil {
-		return runservice.PersistedRun{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return runservice.PersistedRun{}, fmt.Errorf("postgres: commit run update: %w", err)
 	}
 	return decodeRun(row)
 }
@@ -148,40 +165,6 @@ func (repository *RunRepository) ListRecoverable(ctx context.Context, limit int)
 		runs = append(runs, run)
 	}
 	return runs, nil
-}
-
-func saveNodeSnapshots(ctx context.Context, queries *postgresql.Queries, record runservice.Record, versions map[string]int64) error {
-	nodeIDs := make([]string, 0, len(record.State.Nodes))
-	for nodeID := range record.State.Nodes {
-		nodeIDs = append(nodeIDs, nodeID)
-	}
-	sort.Strings(nodeIDs)
-	for _, nodeID := range nodeIDs {
-		node := record.State.Nodes[nodeID]
-		attempts, err := json.Marshal(node.Attempts)
-		if err != nil {
-			return fmt.Errorf("postgres: encode node %q attempts: %w", nodeID, err)
-		}
-		output, err := json.Marshal(record.Outputs[nodeID])
-		if err != nil {
-			return fmt.Errorf("postgres: encode node %q output: %w", nodeID, err)
-		}
-		usage, err := json.Marshal(record.NodeUsage[nodeID])
-		if err != nil {
-			return fmt.Errorf("postgres: encode node %q usage: %w", nodeID, err)
-		}
-		_, err = queries.UpsertNodeSnapshot(ctx, postgresql.UpsertNodeSnapshotParams{
-			RunID: record.ID, NodeID: nodeID, Status: string(node.Status), Attempts: attempts,
-			Output: output, Usage: usage, ExpectedVersion: versions[nodeID],
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("postgres: node %q: %w", nodeID, runservice.ErrVersionConflict)
-		}
-		if err != nil {
-			return fmt.Errorf("postgres: save node %q: %w", nodeID, err)
-		}
-	}
-	return nil
 }
 
 func createRunParams(run runservice.PersistedRun) (postgresql.CreateRunParams, error) {
@@ -245,6 +228,31 @@ func decodeRun(row postgresql.WorkflowRun) (runservice.PersistedRun, error) {
 		}
 	}
 	return run, nil
+}
+
+func decodeNodeCheckpoint(row postgresql.WorkflowRunNode) (runservice.NodeCheckpoint, error) {
+	checkpoint := runservice.NodeCheckpoint{
+		RunID: row.RunID, NodeID: row.NodeID, Status: workflowruntime.NodeStatus(row.Status),
+		Error: row.Error, Version: row.Version,
+	}
+	if row.StartedAt.Valid {
+		checkpoint.StartedAt = &row.StartedAt.Time
+	}
+	if row.CompletedAt.Valid {
+		checkpoint.CompletedAt = &row.CompletedAt.Time
+	}
+	if err := json.Unmarshal(row.Attempts, &checkpoint.Attempts); err != nil {
+		return runservice.NodeCheckpoint{}, fmt.Errorf("postgres: decode node %q attempts: %w", row.NodeID, err)
+	}
+	if len(row.Output) > 0 {
+		if err := json.Unmarshal(row.Output, &checkpoint.Output); err != nil {
+			return runservice.NodeCheckpoint{}, fmt.Errorf("postgres: decode node %q output: %w", row.NodeID, err)
+		}
+	}
+	if err := json.Unmarshal(row.Usage, &checkpoint.Usage); err != nil {
+		return runservice.NodeCheckpoint{}, fmt.Errorf("postgres: decode node %q usage: %w", row.NodeID, err)
+	}
+	return checkpoint, nil
 }
 
 func nullableTime(value *time.Time) pgtype.Timestamptz {

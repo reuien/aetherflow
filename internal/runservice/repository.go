@@ -3,7 +3,10 @@ package runservice
 import (
 	"context"
 	"errors"
+	"time"
 
+	"github.com/reuien/aetherflow/internal/executor"
+	workflowruntime "github.com/reuien/aetherflow/internal/runtime"
 	"github.com/reuien/aetherflow/internal/workflow"
 )
 
@@ -22,11 +25,26 @@ type PersistedRun struct {
 	Version            int64
 }
 
+// NodeCheckpoint is the complete durable recovery state for one node.
+type NodeCheckpoint struct {
+	RunID       string
+	NodeID      string
+	Status      workflowruntime.NodeStatus
+	Attempts    []workflowruntime.Attempt
+	Output      any
+	Usage       executor.Usage
+	Error       string
+	Version     int64
+	StartedAt   *time.Time
+	CompletedAt *time.Time
+}
+
 // Repository is the persistence boundary owned by the run service domain.
 type Repository interface {
 	Create(context.Context, PersistedRun) (PersistedRun, bool, error)
 	Get(context.Context, string) (PersistedRun, error)
 	GetByIdempotencyKey(context.Context, string) (PersistedRun, error)
 	Update(context.Context, Record, int64) (PersistedRun, error)
+	SaveNodeCheckpoint(context.Context, NodeCheckpoint, int64) (NodeCheckpoint, error)
 	ListRecoverable(context.Context, int) ([]PersistedRun, error)
 }

@@ -36,6 +36,10 @@ type Runner interface {
 	Run(context.Context, *dag.Graph, map[string]any) (scheduler.RunResult, error)
 }
 
+type runtimeEventRunner interface {
+	RunWithEvents(context.Context, string, *dag.Graph, map[string]any, workflowruntime.RuntimeEventSink) (scheduler.RunResult, error)
+}
+
 type RunnerFunc func(context.Context, *dag.Graph, map[string]any) (scheduler.RunResult, error)
 
 func (runner RunnerFunc) Run(ctx context.Context, graph *dag.Graph, input map[string]any) (scheduler.RunResult, error) {
@@ -87,6 +91,7 @@ type Service struct {
 	config     Config
 	sem        chan struct{}
 	repository Repository
+	checkpoint workflowruntime.RuntimeEventSink
 
 	submitMu    sync.Mutex
 	mu          sync.RWMutex
@@ -118,6 +123,14 @@ func New(parent context.Context, runner Runner, config Config) (*Service, error)
 		ctx: ctx, cancel: cancel, runner: runner, config: config,
 		sem: make(chan struct{}, config.MaxConcurrent), records: make(map[string]*storedRecord),
 		idempotency: make(map[string]string), order: make([]string, 0, config.MaxRecords), repository: config.Repository,
+	}
+	if config.Repository != nil {
+		checkpoint, err := NewCheckpointService(config.Repository)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		service.checkpoint = checkpoint
 	}
 	if err := service.recover(); err != nil {
 		cancel()
@@ -372,7 +385,13 @@ func (service *Service) execute(ctx context.Context, stored *storedRecord, graph
 	}
 	service.config.Logger.Info("workflow run started", "run_id", runID, "workflow", workflowName)
 
-	result, runErr := service.runner.Run(ctx, graph, input)
+	var result scheduler.RunResult
+	var runErr error
+	if runner, ok := service.runner.(runtimeEventRunner); ok && service.checkpoint != nil {
+		result, runErr = runner.RunWithEvents(ctx, runID, graph, input, service.checkpoint)
+	} else {
+		result, runErr = service.runner.Run(ctx, graph, input)
+	}
 	completed := time.Now().UTC()
 	if err := service.updateRecord(stored, func(record *Record) {
 		record.State = result.State

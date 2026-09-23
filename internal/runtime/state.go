@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 )
 
 var (
@@ -41,8 +42,11 @@ const (
 
 // Attempt is the immutable outcome view of one node execution attempt.
 type Attempt struct {
-	Number int        `json:"number"`
-	Status NodeStatus `json:"status"`
+	Number      int        `json:"number"`
+	Status      NodeStatus `json:"status"`
+	Error       string     `json:"error,omitempty"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
 }
 
 // NodeSnapshot is an isolated view of a node's current runtime state.
