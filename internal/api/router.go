@@ -45,6 +45,51 @@ type errorResponse struct {
 	Error string `json:"error"`
 }
 
+const overviewPage = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <link rel="icon" href="data:,">
+  <title>AetherFlow API</title>
+  <style>
+    :root { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; color-scheme: dark; }
+    body { margin: 0; background: #0b1020; color: #dbeafe; }
+    main { width: min(760px, calc(100% - 40px)); margin: 10vh auto; }
+    h1 { margin-bottom: 8px; font-size: clamp(32px, 6vw, 58px); letter-spacing: -0.06em; }
+    .tagline { color: #93c5fd; line-height: 1.6; }
+    .status { display: inline-block; margin: 24px 0; padding: 7px 11px; border: 1px solid #166534; border-radius: 999px; background: #052e16; color: #86efac; }
+    section { margin-top: 32px; padding: 24px; border: 1px solid #1e3a5f; border-radius: 14px; background: #111827; }
+    h2 { margin-top: 0; font-size: 15px; color: #bfdbfe; text-transform: uppercase; letter-spacing: .12em; }
+    ul { margin: 0; padding: 0; list-style: none; }
+    li { display: grid; grid-template-columns: 80px 1fr; gap: 14px; padding: 10px 0; border-bottom: 1px solid #1f2937; }
+    li:last-child { border-bottom: 0; }
+    code { color: #f8fafc; }
+    .method { color: #67e8f9; font-weight: 700; }
+    footer { margin-top: 24px; color: #64748b; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>AetherFlow</h1>
+    <p class="tagline">High-performance AI workflow orchestration engine written in Go.</p>
+    <div class="status">● API online · V0.1</div>
+    <section>
+      <h2>Available endpoints</h2>
+      <ul>
+        <li><span class="method">GET</span><code>/healthz</code></li>
+        <li><span class="method">POST</span><code>/v1/runs</code></li>
+        <li><span class="method">GET</span><code>/v1/runs/{id}</code></li>
+        <li><span class="method">DELETE</span><code>/v1/runs/{id}</code></li>
+      </ul>
+    </section>
+    <footer>POST /v1/runs requires an Idempotency-Key header.</footer>
+  </main>
+</body>
+</html>
+`
+
 func New(service RunService, config Config) (*Handler, error) {
 	if service == nil {
 		return nil, errors.New("api: run service is required")
@@ -57,6 +102,7 @@ func New(service RunService, config Config) (*Handler, error) {
 	}
 	handler := &Handler{service: service, maxRequestBytes: config.MaxRequestBytes, logger: config.Logger}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", handler.overview)
 	mux.HandleFunc("GET /healthz", handler.health)
 	mux.HandleFunc("POST /v1/runs", handler.submit)
 	mux.HandleFunc("GET /v1/runs/{id}", handler.get)
@@ -67,6 +113,13 @@ func New(service RunService, config Config) (*Handler, error) {
 
 func (handler *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	handler.handler.ServeHTTP(writer, request)
+}
+
+func (handler *Handler) overview(writer http.ResponseWriter, _ *http.Request) {
+	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
+	writer.Header().Set("X-Content-Type-Options", "nosniff")
+	writer.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(writer, overviewPage)
 }
 
 func (handler *Handler) health(writer http.ResponseWriter, _ *http.Request) {

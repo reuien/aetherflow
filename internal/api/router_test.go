@@ -101,6 +101,32 @@ func TestRunAPI_EmitsJSONAccessLog(t *testing.T) {
 	}
 }
 
+func TestRunAPI_ServesOverviewAtRoot(t *testing.T) {
+	t.Parallel()
+	service := newAPIService(t, runservice.RunnerFunc(func(context.Context, *dag.Graph, map[string]any) (scheduler.RunResult, error) {
+		return scheduler.RunResult{}, nil
+	}))
+	handler := newTestHandler(t, service, &bytes.Buffer{})
+
+	response := performRequest(handler, http.MethodGet, "/", "", "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d body=%s", response.Code, response.Body.String())
+	}
+	if contentType := response.Header().Get("Content-Type"); contentType != "text/html; charset=utf-8" {
+		t.Fatalf("Content-Type = %q", contentType)
+	}
+	for _, expected := range []string{"AetherFlow", "/healthz", "/v1/runs", "Idempotency-Key"} {
+		if !strings.Contains(response.Body.String(), expected) {
+			t.Errorf("GET / body does not contain %q", expected)
+		}
+	}
+
+	notFound := performRequest(handler, http.MethodGet, "/unknown", "", "")
+	if notFound.Code != http.StatusNotFound {
+		t.Fatalf("GET /unknown status = %d, want 404", notFound.Code)
+	}
+}
+
 func newAPIService(t *testing.T, runner runservice.Runner) *runservice.Service {
 	t.Helper()
 	var sequence atomic.Int64
