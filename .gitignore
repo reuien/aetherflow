@@ -56,6 +56,9 @@ Thumbs.db
 .windsurf/
 ai-artifacts/
 generated/
+# sqlc output is reproducible application source, not an AI-generated artifact.
+!internal/persistence/postgres/generated/
+!internal/persistence/postgres/generated/*.go
 
 # Local architecture, plans, and explanatory documents
 docs/
