@@ -23,15 +23,17 @@ func TestLoadConfigUsesLocalDefaults(t *testing.T) {
 func TestLoadConfigReadsOverrides(t *testing.T) {
 	t.Parallel()
 	values := map[string]string{
-		"AETHERFLOW_ADDRESS":             ":9090",
-		"DEEPSEEK_API_KEY":               "secret",
-		"AETHERFLOW_MAX_RUNS":            "20",
-		"AETHERFLOW_MAX_CONCURRENT_RUNS": "4",
-		"AETHERFLOW_MAX_PARALLELISM":     "3",
-		"AETHERFLOW_QUEUE_CAPACITY":      "0",
-		"AETHERFLOW_MAX_REQUEST_BYTES":   "512",
-		"AETHERFLOW_MAX_RESPONSE_BYTES":  "1024",
-		"AETHERFLOW_ALLOW_PRIVATE_HTTP":  "true",
+		"AETHERFLOW_ADDRESS":                  ":9090",
+		"DEEPSEEK_API_KEY":                    "secret",
+		"AETHERFLOW_MAX_RUNS":                 "20",
+		"AETHERFLOW_MAX_CONCURRENT_RUNS":      "4",
+		"AETHERFLOW_MAX_PARALLELISM":          "3",
+		"AETHERFLOW_QUEUE_CAPACITY":           "0",
+		"AETHERFLOW_MAX_REQUEST_BYTES":        "512",
+		"AETHERFLOW_MAX_RESPONSE_BYTES":       "1024",
+		"AETHERFLOW_ALLOW_PRIVATE_HTTP":       "true",
+		"AETHERFLOW_DATABASE_URL":             "postgres://aetherflow@localhost/aetherflow",
+		"AETHERFLOW_DATABASE_MAX_CONNECTIONS": "4",
 	}
 	config, err := LoadConfig(func(name string) (string, bool) {
 		value, exists := values[name]
@@ -40,7 +42,7 @@ func TestLoadConfigReadsOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig() error = %v", err)
 	}
-	if config.Address != ":9090" || config.DeepSeekAPIKey != "secret" || config.MaxConcurrentRuns != 4 || config.QueueCapacity != 0 || !config.AllowPrivateHTTP {
+	if config.Address != ":9090" || config.DeepSeekAPIKey != "secret" || config.MaxConcurrentRuns != 4 || config.QueueCapacity != 0 || !config.AllowPrivateHTTP || config.DatabaseMaxConns != 4 {
 		t.Fatalf("LoadConfig() = %+v", config)
 	}
 }

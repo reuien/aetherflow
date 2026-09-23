@@ -34,6 +34,10 @@ type Config struct {
 	MaxRequestBytes   int64  `yaml:"max_request_bytes"`
 	MaxResponseBytes  int64  `yaml:"max_response_bytes"`
 	AllowPrivateHTTP  bool   `yaml:"allow_private_http"`
+	DatabaseURL       string `yaml:"database_url"`
+	DatabaseMaxConns  int32  `yaml:"database_max_connections"`
+	DatabaseAcquireMS int64  `yaml:"database_acquire_timeout_ms"`
+	DatabaseQueryMS   int64  `yaml:"database_query_timeout_ms"`
 }
 
 // LoadConfig applies defaults, an optional local YAML file, and environment overrides in that order.
@@ -50,6 +54,9 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 		QueueCapacity:     8,
 		MaxRequestBytes:   defaultMaxRequestBytes,
 		MaxResponseBytes:  defaultMaxResponseBytes,
+		DatabaseMaxConns:  8,
+		DatabaseAcquireMS: 5_000,
+		DatabaseQueryMS:   10_000,
 	}
 	configPath, explicitPath := lookup("AETHERFLOW_CONFIG")
 	if configPath == "" {
@@ -66,6 +73,7 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 	config.DeepSeekAPIKey = valueOrDefault(lookup, "DEEPSEEK_API_KEY", config.DeepSeekAPIKey)
 	config.DeepSeekEndpoint = valueOrDefault(lookup, "DEEPSEEK_ENDPOINT", config.DeepSeekEndpoint)
 	config.DeepSeekModel = valueOrDefault(lookup, "DEEPSEEK_MODEL", config.DeepSeekModel)
+	config.DatabaseURL = valueOrDefault(lookup, "AETHERFLOW_DATABASE_URL", config.DatabaseURL)
 	if value, exists := lookup("AETHERFLOW_ALLOW_PRIVATE_HTTP"); exists && value != "" {
 		parsed, err := strconv.ParseBool(value)
 		if err != nil {
@@ -91,6 +99,17 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 		return Config{}, err
 	}
 	if config.MaxResponseBytes, err = int64Setting(lookup, "AETHERFLOW_MAX_RESPONSE_BYTES", config.MaxResponseBytes, 1); err != nil {
+		return Config{}, err
+	}
+	if databaseMaxConns, settingErr := intSetting(lookup, "AETHERFLOW_DATABASE_MAX_CONNECTIONS", int(config.DatabaseMaxConns), 1); settingErr != nil {
+		return Config{}, settingErr
+	} else {
+		config.DatabaseMaxConns = int32(databaseMaxConns)
+	}
+	if config.DatabaseAcquireMS, err = int64Setting(lookup, "AETHERFLOW_DATABASE_ACQUIRE_TIMEOUT_MS", config.DatabaseAcquireMS, 1); err != nil {
+		return Config{}, err
+	}
+	if config.DatabaseQueryMS, err = int64Setting(lookup, "AETHERFLOW_DATABASE_QUERY_TIMEOUT_MS", config.DatabaseQueryMS, 1); err != nil {
 		return Config{}, err
 	}
 	if err := validateConfig(config); err != nil {
@@ -130,7 +149,7 @@ func validateConfig(config Config) error {
 	if config.Address == "" || config.DeepSeekModel == "" {
 		return errors.New("app: address and DeepSeek model are required")
 	}
-	if config.MaxRuns <= 0 || config.MaxConcurrentRuns <= 0 || config.MaxParallelism <= 0 || config.QueueCapacity < 0 || config.MaxRequestBytes <= 0 || config.MaxResponseBytes <= 0 {
+	if config.MaxRuns <= 0 || config.MaxConcurrentRuns <= 0 || config.MaxParallelism <= 0 || config.QueueCapacity < 0 || config.MaxRequestBytes <= 0 || config.MaxResponseBytes <= 0 || config.DatabaseMaxConns <= 0 || config.DatabaseAcquireMS <= 0 || config.DatabaseQueryMS <= 0 {
 		return errors.New("app: configuration limits must be positive; queue capacity may be zero")
 	}
 	if config.MaxConcurrentRuns > config.MaxRuns {
