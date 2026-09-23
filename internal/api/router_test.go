@@ -25,7 +25,7 @@ func TestRunAPI_SubmitGetAndIdempotency(t *testing.T) {
 		return scheduler.RunResult{State: workflowruntime.Snapshot{Status: workflowruntime.RunSuccess}, Outputs: map[string]any{"answer": "done"}}, nil
 	}))
 	handler := newTestHandler(t, service, &bytes.Buffer{})
-	body := `{"workflow":{"name":"api-test","nodes":[{"id":"answer","type":"llm"}]},"input":{"prompt":"hello"}}`
+	body := `{"workflow":{"name":"api-test","input":{"prompt":"string"},"nodes":[{"id":"answer","type":"llm"}]},"input":{"prompt":"hello"}}`
 
 	first := performRequest(handler, http.MethodPost, "/v1/runs", body, "same-key")
 	if first.Code != http.StatusAccepted {
@@ -61,6 +61,21 @@ func TestRunAPI_RequiresIdempotencyKey(t *testing.T) {
 	decodeResponse(t, response, &responseError)
 	if responseError.Code != errorCodeIdempotencyRequired {
 		t.Fatalf("error code = %q", responseError.Code)
+	}
+}
+
+func TestRunAPI_RejectsInvalidWorkflowInput(t *testing.T) {
+	t.Parallel()
+	service := newAPIService(t, runservice.RunnerFunc(func(context.Context, *dag.Graph, map[string]any) (scheduler.RunResult, error) {
+		return scheduler.RunResult{}, nil
+	}))
+	handler := newTestHandler(t, service, &bytes.Buffer{})
+	body := `{"workflow":{"name":"typed","input":{"query":"string"},"nodes":[{"id":"answer","type":"llm"}]},"input":{"query":42}}`
+	response := performRequest(handler, http.MethodPost, "/v1/runs", body, "invalid-input")
+	var responseError errorResponse
+	decodeResponse(t, response, &responseError)
+	if response.Code != http.StatusBadRequest || responseError.Code != errorCodeInvalidInput {
+		t.Fatalf("response = status %d, body %+v", response.Code, responseError)
 	}
 }
 

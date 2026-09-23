@@ -3,6 +3,7 @@ package workflow
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -64,6 +65,18 @@ func Validate(definition Definition) error {
 	}
 	if len(definition.Nodes) == 0 {
 		validationErrors = append(validationErrors, ValidationError{Code: CodeRequired, Field: "nodes"})
+	}
+	inputFields := make([]string, 0, len(definition.Input))
+	for field := range definition.Input {
+		inputFields = append(inputFields, field)
+	}
+	sort.Strings(inputFields)
+	for _, field := range inputFields {
+		if !isSupportedInputType(definition.Input[field]) {
+			validationErrors = append(validationErrors, ValidationError{
+				Code: CodeUnsupported, Field: "input." + field, Value: definition.Input[field],
+			})
+		}
 	}
 
 	knownNodeIDs := make(map[string]struct{}, len(definition.Nodes))
@@ -143,6 +156,15 @@ func Validate(definition Definition) error {
 		return validationErrors
 	}
 	return nil
+}
+
+func isSupportedInputType(inputType string) bool {
+	switch inputType {
+	case "string", "integer", "number", "boolean", "object", "array":
+		return true
+	default:
+		return false
+	}
 }
 
 func isSupportedNodeType(nodeType NodeType) bool {

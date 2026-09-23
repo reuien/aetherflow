@@ -50,6 +50,7 @@ const (
 	errorCodeInvalidRequest      = "invalid_request"
 	errorCodeRequestTooLarge     = "request_too_large"
 	errorCodeInvalidWorkflow     = "invalid_workflow"
+	errorCodeInvalidInput        = "invalid_input"
 	errorCodeRunNotFound         = "run_not_found"
 	errorCodeCapacityExceeded    = "capacity_exceeded"
 	errorCodeIdempotencyRequired = "idempotency_key_required"
@@ -204,6 +205,8 @@ func (handler *Handler) writeServiceError(writer http.ResponseWriter, err error)
 		writeError(writer, http.StatusConflict, errorCodeRunTerminal, err)
 	case errors.Is(err, runservice.ErrIdempotencyRequired):
 		writeError(writer, http.StatusBadRequest, errorCodeIdempotencyRequired, err)
+	case errors.Is(err, workflow.ErrInvalidInput):
+		writeError(writer, http.StatusBadRequest, errorCodeInvalidInput, err)
 	default:
 		writeError(writer, http.StatusBadRequest, errorCodeInvalidWorkflow, err)
 	}

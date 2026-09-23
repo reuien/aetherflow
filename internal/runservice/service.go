@@ -111,6 +111,9 @@ func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
 	if request.IdempotencyKey == "" {
 		return Record{}, false, ErrIdempotencyRequired
 	}
+	if err := workflow.ValidateInput(request.Definition, request.Input); err != nil {
+		return Record{}, false, err
+	}
 	fingerprint, err := requestFingerprint(request)
 	if err != nil {
 		return Record{}, false, err

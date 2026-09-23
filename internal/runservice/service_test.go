@@ -21,7 +21,7 @@ func TestServiceExecutesAndReturnsRun(t *testing.T) {
 	service := newTestService(t, RunnerFunc(func(context.Context, *dag.Graph, map[string]any) (scheduler.RunResult, error) {
 		return successfulResult("node"), nil
 	}), 10, 2)
-	record, created, err := service.Submit(SubmitRequest{IdempotencyKey: "request-1", Definition: oneNodeDefinition(), Input: map[string]any{"prompt": "hello"}})
+	record, created, err := service.Submit(SubmitRequest{IdempotencyKey: "request-1", Definition: oneNodeDefinition()})
 	if err != nil || !created {
 		t.Fatalf("Submit() = %+v, %v, %v", record, created, err)
 	}
