@@ -57,6 +57,41 @@ func TestRunAPI_RequiresIdempotencyKey(t *testing.T) {
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", response.Code)
 	}
+	var responseError errorResponse
+	decodeResponse(t, response, &responseError)
+	if responseError.Code != errorCodeIdempotencyRequired {
+		t.Fatalf("error code = %q", responseError.Code)
+	}
+}
+
+func TestRunAPI_ReturnsStableErrorCodes(t *testing.T) {
+	t.Parallel()
+	service := newAPIService(t, runservice.RunnerFunc(func(context.Context, *dag.Graph, map[string]any) (scheduler.RunResult, error) {
+		return scheduler.RunResult{}, nil
+	}))
+	handler := newTestHandler(t, service, &bytes.Buffer{})
+
+	tests := []struct {
+		name string
+		path string
+		body string
+		code string
+	}{
+		{name: "malformed JSON", path: "/v1/runs", body: `{`, code: errorCodeInvalidRequest},
+		{name: "invalid workflow", path: "/v1/runs", body: `{"workflow":{"name":"missing-nodes"}}`, code: errorCodeInvalidWorkflow},
+	}
+	for _, test := range tests {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			response := performRequest(handler, http.MethodPost, test.path, test.body, "error-code-key-"+test.name)
+			var responseError errorResponse
+			decodeResponse(t, response, &responseError)
+			if response.Code != http.StatusBadRequest || responseError.Code != test.code || responseError.Error == "" {
+				t.Fatalf("response = status %d, body %+v", response.Code, responseError)
+			}
+		})
+	}
 }
 
 func TestRunAPI_CancelsRun(t *testing.T) {

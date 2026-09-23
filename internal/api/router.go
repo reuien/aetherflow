@@ -42,8 +42,20 @@ type submitResponse struct {
 }
 
 type errorResponse struct {
+	Code  string `json:"code"`
 	Error string `json:"error"`
 }
+
+const (
+	errorCodeInvalidRequest      = "invalid_request"
+	errorCodeRequestTooLarge     = "request_too_large"
+	errorCodeInvalidWorkflow     = "invalid_workflow"
+	errorCodeRunNotFound         = "run_not_found"
+	errorCodeCapacityExceeded    = "capacity_exceeded"
+	errorCodeIdempotencyRequired = "idempotency_key_required"
+	errorCodeIdempotencyConflict = "idempotency_conflict"
+	errorCodeRunTerminal         = "run_already_terminal"
+)
 
 const overviewPage = `<!doctype html>
 <html lang="en">
@@ -129,22 +141,22 @@ func (handler *Handler) health(writer http.ResponseWriter, _ *http.Request) {
 func (handler *Handler) submit(writer http.ResponseWriter, request *http.Request) {
 	idempotencyKey := request.Header.Get("Idempotency-Key")
 	if idempotencyKey == "" {
-		writeError(writer, http.StatusBadRequest, runservice.ErrIdempotencyRequired)
+		writeError(writer, http.StatusBadRequest, errorCodeIdempotencyRequired, runservice.ErrIdempotencyRequired)
 		return
 	}
 	var payload submitRequest
 	if err := decodeStrictJSON(writer, request, handler.maxRequestBytes, &payload); err != nil {
 		var maxBytesError *http.MaxBytesError
 		if errors.As(err, &maxBytesError) {
-			writeError(writer, http.StatusRequestEntityTooLarge, err)
+			writeError(writer, http.StatusRequestEntityTooLarge, errorCodeRequestTooLarge, err)
 			return
 		}
-		writeError(writer, http.StatusBadRequest, err)
+		writeError(writer, http.StatusBadRequest, errorCodeInvalidRequest, err)
 		return
 	}
 	definition, err := workflow.Parse(payload.Workflow, workflow.FormatJSON)
 	if err != nil {
-		writeError(writer, http.StatusBadRequest, err)
+		writeError(writer, http.StatusBadRequest, errorCodeInvalidWorkflow, err)
 		return
 	}
 	record, created, err := handler.service.Submit(runservice.SubmitRequest{
@@ -183,15 +195,17 @@ func (handler *Handler) cancel(writer http.ResponseWriter, request *http.Request
 func (handler *Handler) writeServiceError(writer http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, runservice.ErrRunNotFound):
-		writeError(writer, http.StatusNotFound, err)
+		writeError(writer, http.StatusNotFound, errorCodeRunNotFound, err)
 	case errors.Is(err, runservice.ErrCapacity):
-		writeError(writer, http.StatusTooManyRequests, err)
-	case errors.Is(err, runservice.ErrIdempotencyConflict), errors.Is(err, runservice.ErrRunTerminal):
-		writeError(writer, http.StatusConflict, err)
+		writeError(writer, http.StatusTooManyRequests, errorCodeCapacityExceeded, err)
+	case errors.Is(err, runservice.ErrIdempotencyConflict):
+		writeError(writer, http.StatusConflict, errorCodeIdempotencyConflict, err)
+	case errors.Is(err, runservice.ErrRunTerminal):
+		writeError(writer, http.StatusConflict, errorCodeRunTerminal, err)
 	case errors.Is(err, runservice.ErrIdempotencyRequired):
-		writeError(writer, http.StatusBadRequest, err)
+		writeError(writer, http.StatusBadRequest, errorCodeIdempotencyRequired, err)
 	default:
-		writeError(writer, http.StatusBadRequest, err)
+		writeError(writer, http.StatusBadRequest, errorCodeInvalidWorkflow, err)
 	}
 }
 
@@ -247,8 +261,8 @@ func decodeStrictJSON(writer http.ResponseWriter, request *http.Request, maximum
 	return nil
 }
 
-func writeError(writer http.ResponseWriter, status int, err error) {
-	writeJSON(writer, status, errorResponse{Error: err.Error()})
+func writeError(writer http.ResponseWriter, status int, code string, err error) {
+	writeJSON(writer, status, errorResponse{Code: code, Error: err.Error()})
 }
 
 func writeJSON(writer http.ResponseWriter, status int, value any) {
