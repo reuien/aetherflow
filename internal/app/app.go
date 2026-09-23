@@ -20,9 +20,10 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		return errors.New("app: context and logger are required")
 	}
 
-	client := &http.Client{Timeout: 2 * time.Minute}
+	providerClient := &http.Client{Timeout: 2 * time.Minute}
+	httpNodeClient := executor.NewHTTPClient(2*time.Minute, config.AllowPrivateHTTP)
 	registry := executor.NewRegistry()
-	httpExecutor, err := executor.NewHTTPExecutor(executor.HTTPConfig{Client: client, MaxResponseBytes: config.MaxResponseBytes})
+	httpExecutor, err := executor.NewHTTPExecutor(executor.HTTPConfig{Client: httpNodeClient, MaxResponseBytes: config.MaxResponseBytes})
 	if err != nil {
 		return err
 	}
@@ -31,7 +32,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	}
 	if config.DeepSeekAPIKey != "" {
 		deepSeekExecutor, err := executor.NewDeepSeekExecutor(executor.DeepSeekConfig{
-			Client: client, Endpoint: config.DeepSeekEndpoint, APIKey: config.DeepSeekAPIKey,
+			Client: providerClient, Endpoint: config.DeepSeekEndpoint, APIKey: config.DeepSeekAPIKey,
 			DefaultModel: config.DeepSeekModel, MaxResponseBytes: config.MaxResponseBytes,
 		})
 		if err != nil {

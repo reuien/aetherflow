@@ -31,6 +31,7 @@ func TestLoadConfigReadsOverrides(t *testing.T) {
 		"AETHERFLOW_QUEUE_CAPACITY":      "0",
 		"AETHERFLOW_MAX_REQUEST_BYTES":   "512",
 		"AETHERFLOW_MAX_RESPONSE_BYTES":  "1024",
+		"AETHERFLOW_ALLOW_PRIVATE_HTTP":  "true",
 	}
 	config, err := LoadConfig(func(name string) (string, bool) {
 		value, exists := values[name]
@@ -39,7 +40,7 @@ func TestLoadConfigReadsOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig() error = %v", err)
 	}
-	if config.Address != ":9090" || config.DeepSeekAPIKey != "secret" || config.MaxConcurrentRuns != 4 || config.QueueCapacity != 0 {
+	if config.Address != ":9090" || config.DeepSeekAPIKey != "secret" || config.MaxConcurrentRuns != 4 || config.QueueCapacity != 0 || !config.AllowPrivateHTTP {
 		t.Fatalf("LoadConfig() = %+v", config)
 	}
 }

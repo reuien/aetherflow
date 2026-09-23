@@ -33,6 +33,7 @@ type Config struct {
 	QueueCapacity     int    `yaml:"queue_capacity"`
 	MaxRequestBytes   int64  `yaml:"max_request_bytes"`
 	MaxResponseBytes  int64  `yaml:"max_response_bytes"`
+	AllowPrivateHTTP  bool   `yaml:"allow_private_http"`
 }
 
 // LoadConfig applies defaults, an optional local YAML file, and environment overrides in that order.
@@ -65,6 +66,13 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 	config.DeepSeekAPIKey = valueOrDefault(lookup, "DEEPSEEK_API_KEY", config.DeepSeekAPIKey)
 	config.DeepSeekEndpoint = valueOrDefault(lookup, "DEEPSEEK_ENDPOINT", config.DeepSeekEndpoint)
 	config.DeepSeekModel = valueOrDefault(lookup, "DEEPSEEK_MODEL", config.DeepSeekModel)
+	if value, exists := lookup("AETHERFLOW_ALLOW_PRIVATE_HTTP"); exists && value != "" {
+		parsed, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, errors.New("app: AETHERFLOW_ALLOW_PRIVATE_HTTP must be true or false")
+		}
+		config.AllowPrivateHTTP = parsed
+	}
 
 	var err error
 	if config.MaxRuns, err = intSetting(lookup, "AETHERFLOW_MAX_RUNS", config.MaxRuns, 1); err != nil {
