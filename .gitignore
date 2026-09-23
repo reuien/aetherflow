@@ -28,6 +28,7 @@ coverage/
 .env.*
 !.env.example
 *.local
+/config/aetherflow.local.yaml
 
 # Logs and runtime files
 *.log

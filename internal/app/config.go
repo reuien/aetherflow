@@ -3,7 +3,11 @@ package app
 import (
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strconv"
+
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -11,6 +15,7 @@ const (
 	defaultDeepSeekModel    = "deepseek-flash"
 	defaultMaxRequestBytes  = int64(1 << 20)
 	defaultMaxResponseBytes = int64(4 << 20)
+	DefaultConfigPath       = "config/aetherflow.local.yaml"
 )
 
 // LookupEnv abstracts environment access so configuration parsing stays testable.
@@ -18,28 +23,26 @@ type LookupEnv func(string) (string, bool)
 
 // Config contains process-level settings for the single-process runtime.
 type Config struct {
-	Address           string
-	DeepSeekAPIKey    string
-	DeepSeekEndpoint  string
-	DeepSeekModel     string
-	MaxRuns           int
-	MaxConcurrentRuns int
-	MaxParallelism    int
-	QueueCapacity     int
-	MaxRequestBytes   int64
-	MaxResponseBytes  int64
+	Address           string `yaml:"address"`
+	DeepSeekAPIKey    string `yaml:"deepseek_api_key"`
+	DeepSeekEndpoint  string `yaml:"deepseek_endpoint"`
+	DeepSeekModel     string `yaml:"deepseek_model"`
+	MaxRuns           int    `yaml:"max_runs"`
+	MaxConcurrentRuns int    `yaml:"max_concurrent_runs"`
+	MaxParallelism    int    `yaml:"max_parallelism"`
+	QueueCapacity     int    `yaml:"queue_capacity"`
+	MaxRequestBytes   int64  `yaml:"max_request_bytes"`
+	MaxResponseBytes  int64  `yaml:"max_response_bytes"`
 }
 
-// LoadConfig reads configuration from environment variables and applies safe local defaults.
+// LoadConfig applies defaults, an optional local YAML file, and environment overrides in that order.
 func LoadConfig(lookup LookupEnv) (Config, error) {
 	if lookup == nil {
 		return Config{}, errors.New("app: environment lookup is required")
 	}
 	config := Config{
-		Address:           valueOrDefault(lookup, "AETHERFLOW_ADDRESS", defaultAddress),
-		DeepSeekAPIKey:    valueOrDefault(lookup, "DEEPSEEK_API_KEY", ""),
-		DeepSeekEndpoint:  valueOrDefault(lookup, "DEEPSEEK_ENDPOINT", ""),
-		DeepSeekModel:     valueOrDefault(lookup, "DEEPSEEK_MODEL", defaultDeepSeekModel),
+		Address:           defaultAddress,
+		DeepSeekModel:     defaultDeepSeekModel,
 		MaxRuns:           1_000,
 		MaxConcurrentRuns: 16,
 		MaxParallelism:    8,
@@ -47,6 +50,21 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 		MaxRequestBytes:   defaultMaxRequestBytes,
 		MaxResponseBytes:  defaultMaxResponseBytes,
 	}
+	configPath, explicitPath := lookup("AETHERFLOW_CONFIG")
+	if configPath == "" {
+		configPath = DefaultConfigPath
+		explicitPath = false
+	}
+	if err := overlayConfigFile(configPath, &config); err != nil {
+		if !errors.Is(err, os.ErrNotExist) || explicitPath {
+			return Config{}, err
+		}
+	}
+
+	config.Address = valueOrDefault(lookup, "AETHERFLOW_ADDRESS", config.Address)
+	config.DeepSeekAPIKey = valueOrDefault(lookup, "DEEPSEEK_API_KEY", config.DeepSeekAPIKey)
+	config.DeepSeekEndpoint = valueOrDefault(lookup, "DEEPSEEK_ENDPOINT", config.DeepSeekEndpoint)
+	config.DeepSeekModel = valueOrDefault(lookup, "DEEPSEEK_MODEL", config.DeepSeekModel)
 
 	var err error
 	if config.MaxRuns, err = intSetting(lookup, "AETHERFLOW_MAX_RUNS", config.MaxRuns, 1); err != nil {
@@ -67,10 +85,50 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 	if config.MaxResponseBytes, err = int64Setting(lookup, "AETHERFLOW_MAX_RESPONSE_BYTES", config.MaxResponseBytes, 1); err != nil {
 		return Config{}, err
 	}
-	if config.MaxConcurrentRuns > config.MaxRuns {
-		return Config{}, errors.New("app: AETHERFLOW_MAX_CONCURRENT_RUNS cannot exceed AETHERFLOW_MAX_RUNS")
+	if err := validateConfig(config); err != nil {
+		return Config{}, err
 	}
 	return config, nil
+}
+
+func overlayConfigFile(path string, config *Config) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("app: open configuration file %q: %w", path, err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("app: inspect configuration file %q: %w", path, err)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("app: configuration file %q must not be accessible by group or other users", path)
+	}
+	decoder := yaml.NewDecoder(file)
+	decoder.KnownFields(true)
+	if err := decoder.Decode(config); err != nil {
+		return fmt.Errorf("app: decode configuration file %q: %w", path, err)
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return fmt.Errorf("app: configuration file %q contains multiple YAML documents", path)
+		}
+		return fmt.Errorf("app: decode configuration file %q: %w", path, err)
+	}
+	return nil
+}
+
+func validateConfig(config Config) error {
+	if config.Address == "" || config.DeepSeekModel == "" {
+		return errors.New("app: address and DeepSeek model are required")
+	}
+	if config.MaxRuns <= 0 || config.MaxConcurrentRuns <= 0 || config.MaxParallelism <= 0 || config.QueueCapacity < 0 || config.MaxRequestBytes <= 0 || config.MaxResponseBytes <= 0 {
+		return errors.New("app: configuration limits must be positive; queue capacity may be zero")
+	}
+	if config.MaxConcurrentRuns > config.MaxRuns {
+		return errors.New("app: maximum concurrent runs cannot exceed maximum runs")
+	}
+	return nil
 }
 
 func valueOrDefault(lookup LookupEnv, name, fallback string) string {
