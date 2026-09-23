@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/reuien/aetherflow/internal/dag"
+	"github.com/reuien/aetherflow/internal/executor"
 	workflowruntime "github.com/reuien/aetherflow/internal/runtime"
 	"github.com/reuien/aetherflow/internal/scheduler"
 	"github.com/reuien/aetherflow/internal/workflow"
@@ -58,6 +59,8 @@ type Record struct {
 	Status      workflowruntime.RunStatus `json:"status"`
 	State       workflowruntime.Snapshot  `json:"state"`
 	Outputs     map[string]any            `json:"outputs,omitempty"`
+	Usage       executor.Usage            `json:"usage"`
+	NodeUsage   map[string]executor.Usage `json:"node_usage,omitempty"`
 	Error       string                    `json:"error,omitempty"`
 	CreatedAt   time.Time                 `json:"created_at"`
 	StartedAt   *time.Time                `json:"started_at,omitempty"`
@@ -150,6 +153,7 @@ func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
 			State:     workflowruntime.Snapshot{Status: workflowruntime.RunPending},
 			CreatedAt: now,
 			Outputs:   map[string]any{},
+			NodeUsage: map[string]executor.Usage{},
 		},
 		cancel: cancel, idempotency: request.IdempotencyKey, fingerprint: fingerprint,
 	}
@@ -217,12 +221,14 @@ func (service *Service) execute(ctx context.Context, stored *storedRecord, graph
 	stored.record.State = result.State
 	stored.record.Status = result.State.Status
 	stored.record.Outputs = cloneMap(result.Outputs)
+	stored.record.Usage = result.Usage
+	stored.record.NodeUsage = cloneUsage(result.NodeUsage)
 	stored.record.CompletedAt = &completed
 	if runErr != nil {
 		stored.record.Error = runErr.Error()
 	}
 	service.mu.Unlock()
-	service.config.Logger.Info("workflow run completed", "run_id", runID, "workflow", workflowName, "status", result.State.Status, "duration_ms", completed.Sub(started).Milliseconds())
+	service.config.Logger.Info("workflow run completed", "run_id", runID, "workflow", workflowName, "status", result.State.Status, "duration_ms", completed.Sub(started).Milliseconds(), "input_tokens", result.Usage.InputTokens, "output_tokens", result.Usage.OutputTokens)
 }
 
 func (service *Service) finishCancelled(stored *storedRecord, cause error) {
@@ -285,7 +291,19 @@ func randomID() string {
 func cloneRecord(record Record) Record {
 	record.Outputs = cloneMap(record.Outputs)
 	record.State.Nodes = cloneNodes(record.State.Nodes)
+	record.NodeUsage = cloneUsage(record.NodeUsage)
 	return record
+}
+
+func cloneUsage(values map[string]executor.Usage) map[string]executor.Usage {
+	if values == nil {
+		return nil
+	}
+	cloned := make(map[string]executor.Usage, len(values))
+	for key, value := range values {
+		cloned[key] = value
+	}
+	return cloned
 }
 
 func cloneMap(values map[string]any) map[string]any {

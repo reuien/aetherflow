@@ -27,8 +27,16 @@ type Scheduler struct {
 
 // RunResult contains the terminal state and successful node outputs produced so far.
 type RunResult struct {
-	State   workflowruntime.Snapshot
-	Outputs map[string]any
+	State     workflowruntime.Snapshot
+	Outputs   map[string]any
+	Usage     executor.Usage
+	NodeUsage map[string]executor.Usage
+}
+
+type executionResults struct {
+	outputs   map[string]any
+	usage     executor.Usage
+	nodeUsage map[string]executor.Usage
 }
 
 // NodeExecutionError identifies the node that caused a run to fail.
@@ -78,16 +86,16 @@ func (scheduler *Scheduler) Run(ctx context.Context, graph *dag.Graph, inputs ma
 	if err != nil {
 		return RunResult{}, err
 	}
-	outputs := make(map[string]any, graph.Len())
+	results := executionResults{outputs: make(map[string]any, graph.Len()), nodeUsage: make(map[string]executor.Usage, graph.Len())}
 	if err := state.TransitionRun(workflowruntime.RunRunning); err != nil {
-		return resultSnapshot(state, outputs), err
+		return resultSnapshot(state, results), err
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	pool, err := NewPool(runCtx, scheduler.config.MaxParallelism, scheduler.config.QueueCapacity)
 	if err != nil {
 		cancel()
-		return resultSnapshot(state, outputs), err
+		return resultSnapshot(state, results), err
 	}
 	defer func() {
 		cancel()
@@ -102,7 +110,7 @@ func (scheduler *Scheduler) Run(ctx context.Context, graph *dag.Graph, inputs ma
 	ready := graph.Roots()
 	for _, nodeID := range ready {
 		if err := state.TransitionNode(nodeID, workflowruntime.NodeReady); err != nil {
-			return failRun(state, outputs, err)
+			return failRun(state, results, err)
 		}
 	}
 
@@ -113,38 +121,38 @@ func (scheduler *Scheduler) Run(ctx context.Context, graph *dag.Graph, inputs ma
 
 	for {
 		if ctx.Err() != nil {
-			return cancelRun(state, outputs, ctx.Err())
+			return cancelRun(state, results, ctx.Err())
 		}
 
 		for len(ready) > 0 && inFlight < scheduler.config.MaxParallelism {
 			nodeID := ready[0]
 			ready = ready[1:]
-			resolvedInput := resolveInput(inputs, graph.Dependencies(nodeID), outputs)
+			resolvedInput := resolveInput(inputs, graph.Dependencies(nodeID), results.outputs)
 			if err := scheduler.dispatch(runCtx, pool, state, graph, nodeID, resolvedInput, events); err != nil {
 				if ctx.Err() != nil {
-					return cancelRun(state, outputs, ctx.Err())
+					return cancelRun(state, results, ctx.Err())
 				}
-				return failNode(state, outputs, nodeID, err)
+				return failNode(state, results, nodeID, err)
 			}
 			inFlight++
 		}
 
 		if completed == graph.Len() {
 			if ctx.Err() != nil {
-				return cancelRun(state, outputs, ctx.Err())
+				return cancelRun(state, results, ctx.Err())
 			}
 			if err := state.TransitionRun(workflowruntime.RunSuccess); err != nil {
-				return resultSnapshot(state, outputs), err
+				return resultSnapshot(state, results), err
 			}
-			return resultSnapshot(state, outputs), nil
+			return resultSnapshot(state, results), nil
 		}
 		if inFlight == 0 && waitingRetries == 0 && len(ready) == 0 {
-			return failRun(state, outputs, ErrSchedulerStalled)
+			return failRun(state, results, ErrSchedulerStalled)
 		}
 
 		select {
 		case <-ctx.Done():
-			return cancelRun(state, outputs, ctx.Err())
+			return cancelRun(state, results, ctx.Err())
 		case event := <-events:
 			if event.retryReady {
 				waitingRetries--
@@ -155,31 +163,33 @@ func (scheduler *Scheduler) Run(ctx context.Context, graph *dag.Graph, inputs ma
 			inFlight--
 			if event.completion.Err != nil {
 				if ctx.Err() != nil {
-					return cancelRun(state, outputs, ctx.Err())
+					return cancelRun(state, results, ctx.Err())
 				}
 				node, _ := graph.Node(event.nodeID)
 				attemptCount := len(state.Snapshot().Nodes[event.nodeID].Attempts)
 				if executor.IsRetryable(event.completion.Err) && attemptCount < maxAttempts(node.Retry.MaxAttempts) {
 					if err := state.TransitionNode(event.nodeID, workflowruntime.NodeRetrying); err != nil {
-						return failRun(state, outputs, err)
+						return failRun(state, results, err)
 					}
 					waitingRetries++
 					scheduleRetry(runCtx, event.nodeID, node.Retry.Backoff, events)
 					continue
 				}
-				return failNode(state, outputs, event.nodeID, event.completion.Err)
+				return failNode(state, results, event.nodeID, event.completion.Err)
 			}
 
 			if err := state.TransitionNode(event.nodeID, workflowruntime.NodeSuccess); err != nil {
-				return failRun(state, outputs, err)
+				return failRun(state, results, err)
 			}
-			outputs[event.nodeID] = event.completion.Result.Output
+			results.outputs[event.nodeID] = event.completion.Result.Output
+			results.nodeUsage[event.nodeID] = event.completion.Result.Usage
+			addUsage(&results.usage, event.completion.Result.Usage)
 			completed++
 			for _, dependentID := range graph.Dependents(event.nodeID) {
 				remainingDependencies[dependentID]--
 				if remainingDependencies[dependentID] == 0 {
 					if err := state.TransitionNode(dependentID, workflowruntime.NodeReady); err != nil {
-						return failRun(state, outputs, err)
+						return failRun(state, results, err)
 					}
 					ready = append(ready, dependentID)
 				}
@@ -248,26 +258,26 @@ func maxAttempts(configured int) int {
 	return configured
 }
 
-func cancelRun(state *workflowruntime.State, outputs map[string]any, cause error) (RunResult, error) {
+func cancelRun(state *workflowruntime.State, results executionResults, cause error) (RunResult, error) {
 	if err := state.TransitionRun(workflowruntime.RunCancelled); err != nil {
-		return resultSnapshot(state, outputs), errors.Join(cause, err)
+		return resultSnapshot(state, results), errors.Join(cause, err)
 	}
-	return resultSnapshot(state, outputs), cause
+	return resultSnapshot(state, results), cause
 }
 
-func failNode(state *workflowruntime.State, outputs map[string]any, nodeID string, cause error) (RunResult, error) {
+func failNode(state *workflowruntime.State, results executionResults, nodeID string, cause error) (RunResult, error) {
 	if err := state.TransitionNode(nodeID, workflowruntime.NodeFailed); err != nil {
-		return failRun(state, outputs, errors.Join(cause, err))
+		return failRun(state, results, errors.Join(cause, err))
 	}
-	snapshot, err := failRun(state, outputs, NodeExecutionError{NodeID: nodeID, Err: cause})
+	snapshot, err := failRun(state, results, NodeExecutionError{NodeID: nodeID, Err: cause})
 	return snapshot, err
 }
 
-func failRun(state *workflowruntime.State, outputs map[string]any, cause error) (RunResult, error) {
+func failRun(state *workflowruntime.State, results executionResults, cause error) (RunResult, error) {
 	if err := state.TransitionRun(workflowruntime.RunFailed); err != nil {
-		return resultSnapshot(state, outputs), errors.Join(cause, err)
+		return resultSnapshot(state, results), errors.Join(cause, err)
 	}
-	return resultSnapshot(state, outputs), cause
+	return resultSnapshot(state, results), cause
 }
 
 func resolveInput(workflowInput map[string]any, dependencies []string, outputs map[string]any) executor.Request {
@@ -282,10 +292,21 @@ func resolveInput(workflowInput map[string]any, dependencies []string, outputs m
 	return executor.Request{WorkflowInput: inputCopy, DependencyOutputs: dependencyOutputs}
 }
 
-func resultSnapshot(state *workflowruntime.State, outputs map[string]any) RunResult {
-	outputCopy := make(map[string]any, len(outputs))
-	for nodeID, output := range outputs {
+func resultSnapshot(state *workflowruntime.State, results executionResults) RunResult {
+	outputCopy := make(map[string]any, len(results.outputs))
+	for nodeID, output := range results.outputs {
 		outputCopy[nodeID] = output
 	}
-	return RunResult{State: state.Snapshot(), Outputs: outputCopy}
+	usageCopy := make(map[string]executor.Usage, len(results.nodeUsage))
+	for nodeID, usage := range results.nodeUsage {
+		usageCopy[nodeID] = usage
+	}
+	return RunResult{State: state.Snapshot(), Outputs: outputCopy, Usage: results.usage, NodeUsage: usageCopy}
+}
+
+func addUsage(total *executor.Usage, usage executor.Usage) {
+	total.InputTokens += usage.InputTokens
+	total.OutputTokens += usage.OutputTokens
+	total.CachedInputTokens += usage.CachedInputTokens
+	total.ReasoningTokens += usage.ReasoningTokens
 }

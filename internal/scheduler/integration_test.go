@@ -52,7 +52,7 @@ nodes:
 		mutex.Lock()
 		executed = append(executed, request.Node.ID)
 		mutex.Unlock()
-		return executor.Result{Output: request.Node.ID + "-output"}, nil
+		return executor.Result{Output: request.Node.ID + "-output", Usage: executor.Usage{InputTokens: 10, OutputTokens: 2}}, nil
 	})
 	registry := executor.NewRegistry()
 	register(t, registry, workflow.NodeTypeTool, fake)
@@ -78,5 +78,8 @@ nodes:
 	}
 	if result.Outputs["final"] != "final-output" {
 		t.Fatalf("final output = %#v, want final-output", result.Outputs["final"])
+	}
+	if result.Usage.InputTokens != 40 || result.Usage.OutputTokens != 8 || result.NodeUsage["final"].InputTokens != 10 {
+		t.Fatalf("usage = %+v, node usage = %+v", result.Usage, result.NodeUsage)
 	}
 }

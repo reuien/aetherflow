@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/reuien/aetherflow/internal/dag"
+	"github.com/reuien/aetherflow/internal/executor"
 	workflowruntime "github.com/reuien/aetherflow/internal/runtime"
 	"github.com/reuien/aetherflow/internal/scheduler"
 	"github.com/reuien/aetherflow/internal/workflow"
@@ -29,6 +30,9 @@ func TestServiceExecutesAndReturnsRun(t *testing.T) {
 	completed := waitForStatus(t, service, record.ID, workflowruntime.RunSuccess)
 	if completed.Outputs["node"] != "done" || completed.Error != "" {
 		t.Fatalf("completed record = %+v", completed)
+	}
+	if completed.Usage.InputTokens != 5 || completed.NodeUsage["node"].OutputTokens != 2 {
+		t.Fatalf("completed usage = %+v, node usage = %+v", completed.Usage, completed.NodeUsage)
 	}
 }
 
@@ -116,7 +120,9 @@ func successfulResult(nodeID string) scheduler.RunResult {
 		State: workflowruntime.Snapshot{Status: workflowruntime.RunSuccess, Nodes: map[string]workflowruntime.NodeSnapshot{
 			nodeID: {Status: workflowruntime.NodeSuccess},
 		}},
-		Outputs: map[string]any{nodeID: "done"},
+		Outputs:   map[string]any{nodeID: "done"},
+		Usage:     executor.Usage{InputTokens: 5, OutputTokens: 2},
+		NodeUsage: map[string]executor.Usage{nodeID: {InputTokens: 5, OutputTokens: 2}},
 	}
 }
 
