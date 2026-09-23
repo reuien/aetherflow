@@ -38,6 +38,18 @@ func BenchmarkAPISubmitDecode(b *testing.B) {
 	}
 }
 
+func BenchmarkAPIGetRun(b *testing.B) {
+	handler := benchmarkHandler(b)
+	b.ReportAllocs()
+	for range b.N {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/runs/run_benchmark", nil))
+		if response.Code != http.StatusOK {
+			b.Fatal(response.Code)
+		}
+	}
+}
+
 func benchmarkHandler(b *testing.B) http.Handler {
 	b.Helper()
 	handler, err := New(benchmarkRunService{}, Config{
