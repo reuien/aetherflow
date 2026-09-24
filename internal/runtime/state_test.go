@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestNewStateCreatesPendingRunAndNodes(t *testing.T) {
@@ -59,6 +60,19 @@ func TestStateTracksTransitionsAndRetryAttempts(t *testing.T) {
 	}
 	if snapshot.Version != 7 {
 		t.Fatalf("Version = %d, want 7", snapshot.Version)
+	}
+}
+
+func TestNewResumeAttemptPreservesUncertainAttempt(t *testing.T) {
+	t.Parallel()
+	started := time.Now().UTC()
+	attempts := []Attempt{{Number: 1, Status: NodeRunning, Trigger: AttemptInitial, StartedAt: &started}}
+	resumed := NewResumeAttempt(attempts, 2, started.Add(time.Second))
+	if len(resumed) != 2 || resumed[0].Status != NodeRunning || resumed[0].Trigger != AttemptInitial {
+		t.Fatalf("resumed attempts = %+v", resumed)
+	}
+	if resumed[1].Number != 2 || resumed[1].Trigger != AttemptResume || resumed[1].ResumeGeneration != 2 {
+		t.Fatalf("resume attempt = %+v", resumed[1])
 	}
 }
 

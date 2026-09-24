@@ -37,6 +37,9 @@ func TestReconstructorBuildsConservativeDeterministicPlan(t *testing.T) {
 	if plan.ExecutionEnabled {
 		t.Fatal("ExecutionEnabled = true, want read-only plan")
 	}
+	if plan.CompletedOutputs["search"].(map[string]any)["documents"].([]any)[0] != "one" {
+		t.Fatalf("completed outputs = %#v", plan.CompletedOutputs)
+	}
 	wantIDs := []string{"search", "summarize", "final"}
 	wantDecisions := []ResumeDecision{ResumePreserve, ResumeManualReview, ResumeBlocked}
 	for index, node := range plan.Nodes {
@@ -48,6 +51,29 @@ func TestReconstructorBuildsConservativeDeterministicPlan(t *testing.T) {
 	second, err := reconstructor.Plan(context.Background(), "reconstruction-run")
 	if err != nil || !reflect.DeepEqual(plan, second) {
 		t.Fatalf("second Plan() = (%+v, %v), want deterministic result", second, err)
+	}
+}
+
+func TestResumeCrashMatrixNeverAutoRunsUnknownAndManualReview(t *testing.T) {
+	t.Parallel()
+	statuses := []workflowruntime.NodeStatus{workflowruntime.NodeRunning, workflowruntime.NodeRetrying, workflowruntime.NodeFailed, workflowruntime.NodeCancelled}
+	for _, status := range statuses {
+		for _, policy := range []workflow.ExecutionPolicy{workflow.ExecutionPolicyUnknown, workflow.ExecutionPolicyReplaySafe, workflow.ExecutionPolicyIdempotent} {
+			decision, _ := decideResume(status, policy, true)
+			if status == workflowruntime.NodeRunning || status == workflowruntime.NodeRetrying {
+				if policy == workflow.ExecutionPolicyReplaySafe && decision != ResumeReady {
+					t.Fatalf("status=%s policy=%s decision=%s", status, policy, decision)
+				}
+				if policy == workflow.ExecutionPolicyUnknown && decision != ResumeManualReview {
+					t.Fatalf("status=%s policy=%s decision=%s", status, policy, decision)
+				}
+				if policy == workflow.ExecutionPolicyIdempotent && decision != ResumeRequiresIdempotency {
+					t.Fatalf("status=%s policy=%s decision=%s", status, policy, decision)
+				}
+			} else if decision != ResumeManualReview {
+				t.Fatalf("terminal status=%s policy=%s decision=%s", status, policy, decision)
+			}
+		}
 	}
 }
 

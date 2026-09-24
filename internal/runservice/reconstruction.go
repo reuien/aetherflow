@@ -32,6 +32,7 @@ type ResumePlan struct {
 	RunStatus        workflowruntime.RunStatus `json:"run_status"`
 	ExecutionEnabled bool                      `json:"execution_enabled"`
 	Nodes            []ResumePlanNode          `json:"nodes"`
+	CompletedOutputs map[string]any            `json:"completed_outputs,omitempty"`
 }
 
 type ResumePlanNode struct {
@@ -108,7 +109,7 @@ func (reconstructor *Reconstructor) Plan(ctx context.Context, runID string) (Res
 		return ResumePlan{}, err
 	}
 
-	plan := ResumePlan{RunID: runID, RunStatus: persisted.Record.Status, ExecutionEnabled: false, Nodes: make([]ResumePlanNode, 0, graph.Len())}
+	plan := ResumePlan{RunID: runID, RunStatus: persisted.Record.Status, ExecutionEnabled: false, Nodes: make([]ResumePlanNode, 0, graph.Len()), CompletedOutputs: make(map[string]any)}
 	decisions := make(map[string]ResumeDecision, graph.Len())
 	for _, nodeID := range graph.TopologicalOrder() {
 		node, _ := graph.Node(nodeID)
@@ -116,6 +117,9 @@ func (reconstructor *Reconstructor) Plan(ctx context.Context, runID string) (Res
 		status := workflowruntime.NodePending
 		if exists {
 			status = checkpoint.Status
+			if status == workflowruntime.NodeSuccess || status == workflowruntime.NodeSkipped {
+				plan.CompletedOutputs[nodeID] = cloneValue(checkpoint.Output)
+			}
 		}
 		dependencies := graph.Dependencies(nodeID)
 		dependenciesPreserved := true

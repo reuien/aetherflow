@@ -40,13 +40,31 @@ const (
 	NodeCancelled NodeStatus = "CANCELLED"
 )
 
+type AttemptTrigger string
+
+const (
+	AttemptInitial AttemptTrigger = "initial"
+	AttemptRetry   AttemptTrigger = "retry"
+	AttemptResume  AttemptTrigger = "resume"
+)
+
 // Attempt is the immutable outcome view of one node execution attempt.
 type Attempt struct {
-	Number      int        `json:"number"`
-	Status      NodeStatus `json:"status"`
-	Error       string     `json:"error,omitempty"`
-	StartedAt   *time.Time `json:"started_at,omitempty"`
-	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	Number           int            `json:"number"`
+	Status           NodeStatus     `json:"status"`
+	Error            string         `json:"error,omitempty"`
+	StartedAt        *time.Time     `json:"started_at,omitempty"`
+	CompletedAt      *time.Time     `json:"completed_at,omitempty"`
+	Trigger          AttemptTrigger `json:"trigger,omitempty"`
+	ResumeGeneration int64          `json:"resume_generation,omitempty"`
+}
+
+// NewResumeAttempt preserves the uncertain crashed attempt and appends a new
+// attempt. It never rewrites the previous attempt as FAILED.
+func NewResumeAttempt(attempts []Attempt, generation int64, startedAt time.Time) []Attempt {
+	cloned := append([]Attempt(nil), attempts...)
+	cloned = append(cloned, Attempt{Number: len(cloned) + 1, Status: NodeRunning, Trigger: AttemptResume, ResumeGeneration: generation, StartedAt: &startedAt})
+	return cloned
 }
 
 // NodeSnapshot is an isolated view of a node's current runtime state.
