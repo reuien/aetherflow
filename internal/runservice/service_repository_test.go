@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/reuien/aetherflow/internal/dag"
 	workflowruntime "github.com/reuien/aetherflow/internal/runtime"
@@ -211,6 +212,16 @@ func (repository *memoryRepository) ListRecoverable(_ context.Context, limit int
 		}
 	}
 	return runs, nil
+}
+
+func (repository *memoryRepository) ClaimRun(_ context.Context, runID, owner string, leaseUntil time.Time) (RunClaim, error) {
+	return RunClaim{RunID: runID, Owner: owner, LeaseUntil: leaseUntil, Generation: 1}, nil
+}
+
+func (repository *memoryRepository) ReleaseRun(_ context.Context, _, _ string) error { return nil }
+
+func (repository *memoryRepository) ClaimNode(_ context.Context, claim NodeClaim) (NodeCheckpoint, error) {
+	return NodeCheckpoint{RunID: claim.RunID, NodeID: claim.NodeID, Status: workflowruntime.NodeRunning, Version: claim.ExpectedVersion + 1, ExecutionKey: claim.ExecutionKey, LogicalExecutionGeneration: claim.LogicalExecutionGeneration}, nil
 }
 
 func validRunTransition(current, next workflowruntime.RunStatus) bool {

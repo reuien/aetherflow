@@ -18,6 +18,7 @@ import (
 
 type RunRepository struct {
 	queries *postgresql.Queries
+	pool    *pgxpool.Pool
 }
 
 var _ runservice.Repository = (*RunRepository)(nil)
@@ -26,7 +27,73 @@ func NewRunRepository(pool *pgxpool.Pool) (*RunRepository, error) {
 	if pool == nil {
 		return nil, errors.New("postgres: pool is required")
 	}
-	return &RunRepository{queries: postgresql.New(pool)}, nil
+	return &RunRepository{queries: postgresql.New(pool), pool: pool}, nil
+}
+
+func (repository *RunRepository) ClaimRun(ctx context.Context, runID, owner string, leaseUntil time.Time) (runservice.RunClaim, error) {
+	var claim runservice.RunClaim
+	err := repository.pool.QueryRow(ctx, `update workflow_runs
+set resume_owner = $2, resume_lease_until = $3,
+    resume_generation = case when resume_owner = $2 then resume_generation else resume_generation + 1 end,
+    updated_at = now()
+where id = $1 and status in ('PENDING', 'RUNNING', 'WAITING', 'FAILED')
+  and (resume_owner is null or resume_lease_until < now() or resume_owner = $2)
+returning id, resume_owner, resume_lease_until, resume_generation`, runID, owner, leaseUntil).
+		Scan(&claim.RunID, &claim.Owner, &claim.LeaseUntil, &claim.Generation)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return runservice.RunClaim{}, runservice.ErrVersionConflict
+	}
+	if err != nil {
+		return runservice.RunClaim{}, fmt.Errorf("postgres: claim run: %w", err)
+	}
+	return claim, nil
+}
+
+func (repository *RunRepository) ReleaseRun(ctx context.Context, runID, owner string) error {
+	result, err := repository.pool.Exec(ctx, `update workflow_runs set resume_owner = null, resume_lease_until = null, updated_at = now() where id = $1 and resume_owner = $2`, runID, owner)
+	if err != nil {
+		return fmt.Errorf("postgres: release run claim: %w", err)
+	}
+	if result.RowsAffected() != 1 {
+		return runservice.ErrVersionConflict
+	}
+	return nil
+}
+
+func (repository *RunRepository) ClaimNode(ctx context.Context, claim runservice.NodeClaim) (runservice.NodeCheckpoint, error) {
+	var checkpoint runservice.NodeCheckpoint
+	var status string
+	var attempts, output, usage []byte
+	err := repository.pool.QueryRow(ctx, `update workflow_run_nodes
+set status = 'RUNNING', claim_owner = $3, claim_lease_until = $4,
+    logical_execution_generation = $5, execution_key = $6,
+    version = version + 1, updated_at = now()
+where run_id = $1 and node_id = $2 and version = $7
+  and status in ('PENDING', 'READY', 'RUNNING', 'RETRYING')
+  and (claim_owner is null or claim_lease_until < now() or claim_owner = $3)
+returning run_id, node_id, status, attempts, output, usage, error, version,
+          started_at, completed_at, logical_execution_generation, execution_key`,
+		claim.RunID, claim.NodeID, claim.Owner, claim.LeaseUntil, claim.LogicalExecutionGeneration, claim.ExecutionKey, claim.ExpectedVersion).
+		Scan(&checkpoint.RunID, &checkpoint.NodeID, &status, &attempts, &output, &usage, &checkpoint.Error, &checkpoint.Version, &checkpoint.StartedAt, &checkpoint.CompletedAt, &checkpoint.LogicalExecutionGeneration, &checkpoint.ExecutionKey)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return runservice.NodeCheckpoint{}, runservice.ErrVersionConflict
+	}
+	if err != nil {
+		return runservice.NodeCheckpoint{}, fmt.Errorf("postgres: claim node: %w", err)
+	}
+	checkpoint.Status = workflowruntime.NodeStatus(status)
+	if err := json.Unmarshal(attempts, &checkpoint.Attempts); err != nil {
+		return runservice.NodeCheckpoint{}, err
+	}
+	if len(output) > 0 {
+		if err := json.Unmarshal(output, &checkpoint.Output); err != nil {
+			return runservice.NodeCheckpoint{}, err
+		}
+	}
+	if err := json.Unmarshal(usage, &checkpoint.Usage); err != nil {
+		return runservice.NodeCheckpoint{}, err
+	}
+	return checkpoint, nil
 }
 
 func (repository *RunRepository) Create(ctx context.Context, run runservice.PersistedRun) (runservice.PersistedRun, bool, error) {

@@ -171,6 +171,34 @@ func TestNodeCheckpointIsAtomicAndVersioned(t *testing.T) {
 		checkpoints[0].Usage.InputTokens != 11 || checkpoints[0].Output.(map[string]any)["text"] != "durable" {
 		t.Fatalf("loaded checkpoint = %+v", checkpoints[0])
 	}
+	leaseUntil := time.Now().UTC().Add(time.Minute)
+	claim, err := repository.ClaimRun(ctx, run.Record.ID, "resume-a", leaseUntil)
+	if err != nil || claim.Owner != "resume-a" || claim.Generation != 1 {
+		t.Fatalf("ClaimRun() = (%+v, %v)", claim, err)
+	}
+	if _, err := repository.ClaimRun(ctx, run.Record.ID, "resume-b", leaseUntil); !errors.Is(err, runservice.ErrVersionConflict) {
+		t.Fatalf("concurrent ClaimRun() error = %v", err)
+	}
+	if err := repository.ReleaseRun(ctx, run.Record.ID, "resume-a"); err != nil {
+		t.Fatal(err)
+	}
+	claimRun := run
+	claimRun.Record.ID = "claim-node-run"
+	claimRun.IdempotencyKey = "claim-node-request"
+	claimRun.RequestFingerprint = []byte("claim-node-fingerprint")
+	if _, _, err := repository.Create(ctx, claimRun); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.SaveNodeCheckpoint(ctx, runservice.NodeCheckpoint{RunID: claimRun.Record.ID, NodeID: "answer", Status: workflowruntime.NodeRunning, Attempts: []workflowruntime.Attempt{{Number: 1, Status: workflowruntime.NodeRunning}}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	claimedNode, err := repository.ClaimNode(ctx, runservice.NodeClaim{RunID: claimRun.Record.ID, NodeID: "answer", Owner: "resume-a", LeaseUntil: leaseUntil, ExpectedVersion: 1, LogicalExecutionGeneration: 0, ExecutionKey: runservice.StableNodeExecutionKey(claimRun.Record.ID, "answer", 0)})
+	if err != nil || claimedNode.Status != workflowruntime.NodeRunning || claimedNode.Version != 2 || claimedNode.ExecutionKey == "" {
+		t.Fatalf("ClaimNode() = (%+v, %v)", claimedNode, err)
+	}
+	if _, err := repository.ClaimNode(ctx, runservice.NodeClaim{RunID: claimRun.Record.ID, NodeID: "answer", Owner: "resume-b", LeaseUntil: leaseUntil, ExpectedVersion: 1, ExecutionKey: "other"}); !errors.Is(err, runservice.ErrVersionConflict) {
+		t.Fatalf("stale ClaimNode() error = %v", err)
+	}
 	reconstructor, err := runservice.NewReconstructor(repository)
 	if err != nil {
 		t.Fatal(err)
