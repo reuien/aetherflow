@@ -207,6 +207,7 @@ where id = $9
     (status = 'PENDING' and $1::text in ('RUNNING', 'CANCELLED')) or
     (status = 'RUNNING' and $1::text in ('WAITING', 'SUCCESS', 'FAILED', 'CANCELLED')) or
     (status = 'WAITING' and $1::text in ('RUNNING', 'FAILED', 'CANCELLED'))
+	or (status = 'FAILED' and $1::text in ('RUNNING', 'CANCELLED'))
   )
 returning id, workflow_name, idempotency_key, request_fingerprint, definition, input, status, state, outputs, usage, node_usage, error, version, created_at, started_at, completed_at, updated_at
 `

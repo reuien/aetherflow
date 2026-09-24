@@ -10,9 +10,59 @@ import (
 	"time"
 
 	"github.com/reuien/aetherflow/internal/dag"
+	"github.com/reuien/aetherflow/internal/executor"
 	workflowruntime "github.com/reuien/aetherflow/internal/runtime"
 	"github.com/reuien/aetherflow/internal/scheduler"
+	"github.com/reuien/aetherflow/internal/workflow"
 )
+
+func TestResumeExecutionBridgesClaimRuntimeCheckpointAndPersistsResult(t *testing.T) {
+	t.Parallel()
+	definition := workflow.Definition{Name: "crash-resume", Nodes: []workflow.Node{{
+		ID: "node", Type: workflow.NodeTypeLLM, ExecutionPolicy: workflow.ExecutionPolicyReplaySafe,
+	}}}
+	repository := newMemoryRepository(PersistedRun{
+		Record: Record{ID: "crash-run", Workflow: definition.Name, Status: workflowruntime.RunFailed,
+			State: workflowruntime.Snapshot{Status: workflowruntime.RunFailed, Nodes: map[string]workflowruntime.NodeSnapshot{
+				"node": {Status: workflowruntime.NodeRunning},
+			}}, Outputs: map[string]any{}, NodeUsage: map[string]executor.Usage{}},
+		Definition: definition, Input: map[string]any{"query": "resume"}, IdempotencyKey: "crash-key",
+		RequestFingerprint: make([]byte, 32), Version: 1,
+	})
+	repository.checkpoints["crash-run"] = map[string]NodeCheckpoint{"node": {
+		RunID: "crash-run", NodeID: "node", Status: workflowruntime.NodeRunning, Version: 1,
+		Attempts: []workflowruntime.Attempt{{Number: 1, Status: workflowruntime.NodeRunning}},
+	}}
+	registry := executor.NewRegistry()
+	var calls atomic.Int64
+	if err := registry.Register(workflow.NodeTypeLLM, executor.ExecutorFunc(func(context.Context, executor.Request) (executor.Result, error) {
+		calls.Add(1)
+		return executor.Result{Output: "recovered"}, nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := scheduler.New(registry, scheduler.Config{MaxParallelism: 1, QueueCapacity: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := newRepositoryTestService(t, repository, runner)
+	service.config.ResumeExecutionEnabled = true
+
+	if _, err := service.Resume("crash-run"); err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := repository.Get(context.Background(), "crash-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkpoint := repository.checkpoints["crash-run"]["node"]
+	if calls.Load() != 1 || persisted.Record.Status != workflowruntime.RunSuccess || persisted.Record.Outputs["node"] != "recovered" {
+		t.Fatalf("resume result calls=%d run=%+v", calls.Load(), persisted.Record)
+	}
+	if checkpoint.Status != workflowruntime.NodeSuccess || len(checkpoint.Attempts) != 2 || checkpoint.Attempts[0].Status != workflowruntime.NodeRunning || checkpoint.Attempts[1].Trigger != workflowruntime.AttemptResume {
+		t.Fatalf("checkpoint after resume = %+v", checkpoint)
+	}
+}
 
 func TestServicePersistsRunLifecycle(t *testing.T) {
 	t.Parallel()
@@ -255,6 +305,8 @@ func validRunTransition(current, next workflowruntime.RunStatus) bool {
 		return next == workflowruntime.RunWaiting || next == workflowruntime.RunSuccess || next == workflowruntime.RunFailed || next == workflowruntime.RunCancelled
 	case workflowruntime.RunWaiting:
 		return next == workflowruntime.RunRunning || next == workflowruntime.RunFailed || next == workflowruntime.RunCancelled
+	case workflowruntime.RunFailed:
+		return next == workflowruntime.RunRunning || next == workflowruntime.RunCancelled
 	default:
 		return false
 	}

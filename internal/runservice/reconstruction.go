@@ -68,8 +68,16 @@ func (reconstructor *Reconstructor) Runtime(ctx context.Context, runID string) (
 		}
 		if node.Decision == ResumeReady {
 			status = workflowruntime.NodeReady
+			// The resume attempt was persisted before reconstruction. The
+			// scheduler must start from the historical attempts and create the
+			// in-memory running attempt exactly once; the durable checkpoint
+			// already contains that attempt for the completion event.
 		}
-		snapshot.Nodes[node.NodeID] = workflowruntime.NodeSnapshot{Status: status, Attempts: state.Attempts[node.NodeID]}
+		snapshotAttempts := state.Attempts[node.NodeID]
+		if node.Decision == ResumeReady && len(snapshotAttempts) > 0 && snapshotAttempts[len(snapshotAttempts)-1].Trigger == workflowruntime.AttemptResume {
+			snapshotAttempts = snapshotAttempts[:len(snapshotAttempts)-1]
+		}
+		snapshot.Nodes[node.NodeID] = workflowruntime.NodeSnapshot{Status: status, Attempts: snapshotAttempts}
 	}
 	state.Snapshot = snapshot
 	return persisted.Definition, state, plan, nil

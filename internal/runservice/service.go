@@ -43,6 +43,10 @@ type runtimeEventRunner interface {
 	RunWithEvents(context.Context, string, *dag.Graph, map[string]any, workflowruntime.RuntimeEventSink) (scheduler.RunResult, error)
 }
 
+type resumeRuntimeRunner interface {
+	RunWithResume(context.Context, string, *dag.Graph, map[string]any, scheduler.ResumeState, workflowruntime.RuntimeEventSink) (scheduler.RunResult, error)
+}
+
 type RunnerFunc func(context.Context, *dag.Graph, map[string]any) (scheduler.RunResult, error)
 
 func (runner RunnerFunc) Run(ctx context.Context, graph *dag.Graph, input map[string]any) (scheduler.RunResult, error) {

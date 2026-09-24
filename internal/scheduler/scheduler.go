@@ -204,7 +204,7 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 			nodeID := ready[0]
 			ready = ready[1:]
 			resolvedInput := resolveInput(inputs, graph.Dependencies(nodeID), results.outputs)
-			if err := scheduler.dispatch(runCtx, runID, pool, state, graph, nodeID, resolvedInput, events, sink, checkpointVersions, startedAt, checkpointAttempts); err != nil {
+			if err := scheduler.dispatch(runCtx, runID, pool, state, graph, nodeID, resolvedInput, events, sink, checkpointVersions, startedAt, checkpointAttempts, resume != nil); err != nil {
 				if ctx.Err() != nil {
 					return cancelRun(context.WithoutCancel(ctx), runID, state, results, ctx.Err(), sink, checkpointVersions, checkpointAttempts)
 				}
@@ -316,6 +316,7 @@ func (scheduler *Scheduler) dispatch(
 	checkpointVersions map[string]int64,
 	startedAt map[string]time.Time,
 	checkpointAttempts map[string][]workflowruntime.Attempt,
+	resuming bool,
 ) error {
 	node, exists := graph.Node(nodeID)
 	if !exists {
@@ -327,11 +328,19 @@ func (scheduler *Scheduler) dispatch(
 	if sink != nil {
 		started := time.Now().UTC()
 		startedAt[nodeID] = started
-		attempts := append(cloneAttempts(checkpointAttempts[nodeID]), workflowruntime.Attempt{
-			Number: len(checkpointAttempts[nodeID]) + 1, Status: workflowruntime.NodeRunning, StartedAt: &started,
-		})
+		attempts := cloneAttempts(checkpointAttempts[nodeID])
+		if !resuming || len(attempts) == 0 || attempts[len(attempts)-1].Trigger != workflowruntime.AttemptResume {
+			attempts = append(attempts, workflowruntime.Attempt{
+				Number: len(attempts) + 1, Status: workflowruntime.NodeRunning, StartedAt: &started,
+			})
+		}
 		checkpointAttempts[nodeID] = attempts
-		if err := emitNodeEvent(ctx, sink, checkpointVersions, workflowruntime.RuntimeEvent{
+		// SaveResumeAttempt already durably records the resumed RUNNING attempt.
+		// Re-emitting AttemptStarted would be a duplicate state transition and
+		// would violate the checkpoint state machine.
+		if resuming && len(attempts) > 0 && attempts[len(attempts)-1].Trigger == workflowruntime.AttemptResume {
+			startedAt[nodeID] = started
+		} else if err := emitNodeEvent(ctx, sink, checkpointVersions, workflowruntime.RuntimeEvent{
 			Type: workflowruntime.EventAttemptStarted, RunID: runID, NodeID: nodeID,
 			Status: workflowruntime.NodeRunning, Attempts: attempts,
 			StartedAt: &started,

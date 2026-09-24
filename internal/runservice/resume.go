@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/reuien/aetherflow/internal/dag"
 	runtime "github.com/reuien/aetherflow/internal/runtime"
 	"github.com/reuien/aetherflow/internal/workflow"
 )
@@ -65,6 +66,61 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 	}
 	preparation.OwnerID = claim.Owner
 	preparation.ExecutionEnabled = service.config.ResumeExecutionEnabled
+	if !service.config.ResumeExecutionEnabled {
+		return preparation, nil
+	}
+	runner, ok := service.runner.(resumeRuntimeRunner)
+	if !ok || service.checkpoint == nil {
+		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+		return ResumePreparation{}, errors.New("resume execution is unavailable")
+	}
+	persisted, err := service.repository.Get(ctx, runID)
+	if err != nil {
+		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+		return ResumePreparation{}, persistenceError(err)
+	}
+	definition, resumeState, latest, err := service.reconstructor.Runtime(ctx, runID)
+	if err != nil {
+		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+		return ResumePreparation{}, persistenceError(err)
+	}
+	if err := service.validateResumePlan(&latest); err != nil {
+		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+		return ResumePreparation{}, err
+	}
+	graph, err := dag.Compile(definition)
+	if err != nil {
+		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+		return ResumePreparation{}, err
+	}
+	if persisted.Record.Status != runtime.RunRunning {
+		restarted := persisted.Record
+		restarted.Status = runtime.RunRunning
+		restarted.State.Status = runtime.RunRunning
+		persisted, err = service.repository.Update(ctx, restarted, persisted.Version)
+		if err != nil {
+			_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+			return ResumePreparation{}, persistenceError(err)
+		}
+	}
+	result, runErr := runner.RunWithResume(ctx, runID, graph, persisted.Input, resumeState, service.checkpoint)
+	completed := time.Now().UTC()
+	record := persisted.Record
+	record.State = result.State
+	record.Status = result.State.Status
+	record.Outputs = cloneMap(result.Outputs)
+	record.Usage = result.Usage
+	record.NodeUsage = cloneUsage(result.NodeUsage)
+	record.CompletedAt = &completed
+	if runErr != nil {
+		record.Error = runErr.Error()
+	}
+	if _, err := service.repository.Update(ctx, record, persisted.Version); err != nil {
+		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+		return ResumePreparation{}, persistenceError(err)
+	}
+	_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+	preparation.Plan = latest
 	return preparation, nil
 }
 

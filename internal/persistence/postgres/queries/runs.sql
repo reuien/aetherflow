@@ -36,6 +36,7 @@ where id = sqlc.arg(id)
     (status = 'PENDING' and sqlc.arg(new_status)::text in ('RUNNING', 'CANCELLED')) or
     (status = 'RUNNING' and sqlc.arg(new_status)::text in ('WAITING', 'SUCCESS', 'FAILED', 'CANCELLED')) or
     (status = 'WAITING' and sqlc.arg(new_status)::text in ('RUNNING', 'FAILED', 'CANCELLED'))
+	or (status = 'FAILED' and sqlc.arg(new_status)::text in ('RUNNING', 'CANCELLED'))
   )
 returning *;
 
