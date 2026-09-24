@@ -18,6 +18,7 @@ type RunService interface {
 	Get(string) (runservice.Record, error)
 	Checkpoints(string) ([]runservice.NodeCheckpoint, error)
 	ResumePlan(string) (runservice.ResumePlan, error)
+	PrepareResume(string) (runservice.ResumePreparation, error)
 	Cancel(string) error
 }
 
@@ -99,6 +100,7 @@ const overviewPage = `<!doctype html>
 		<li><span class="method">GET</span><code>/v1/runs/{id}</code></li>
 		<li><span class="method">GET</span><code>/v1/runs/{id}/checkpoints</code></li>
 		<li><span class="method">GET</span><code>/v1/runs/{id}/resume-plan</code></li>
+		<li><span class="method">POST</span><code>/v1/runs/{id}/resume</code> <small>dry-run</small></li>
         <li><span class="method">DELETE</span><code>/v1/runs/{id}</code></li>
       </ul>
     </section>
@@ -125,6 +127,7 @@ func New(service RunService, config Config) (*Handler, error) {
 	mux.HandleFunc("POST /v1/runs", handler.submit)
 	mux.HandleFunc("GET /v1/runs/{id}/checkpoints", handler.checkpoints)
 	mux.HandleFunc("GET /v1/runs/{id}/resume-plan", handler.resumePlan)
+	mux.HandleFunc("POST /v1/runs/{id}/resume", handler.resume)
 	mux.HandleFunc("GET /v1/runs/{id}", handler.get)
 	mux.HandleFunc("DELETE /v1/runs/{id}", handler.cancel)
 	handler.handler = handler.accessLog(mux)
@@ -209,6 +212,15 @@ func (handler *Handler) resumePlan(writer http.ResponseWriter, request *http.Req
 	writeJSON(writer, http.StatusOK, plan)
 }
 
+func (handler *Handler) resume(writer http.ResponseWriter, request *http.Request) {
+	preparation, err := handler.service.PrepareResume(request.PathValue("id"))
+	if err != nil {
+		handler.writeServiceError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, preparation)
+}
+
 func (handler *Handler) cancel(writer http.ResponseWriter, request *http.Request) {
 	runID := request.PathValue("id")
 	if err := handler.service.Cancel(runID); err != nil {
@@ -228,6 +240,10 @@ func (handler *Handler) writeServiceError(writer http.ResponseWriter, err error)
 		writeError(writer, http.StatusConflict, errorCodeIdempotencyConflict, err)
 	case errors.Is(err, runservice.ErrRunTerminal):
 		writeError(writer, http.StatusConflict, errorCodeRunTerminal, err)
+	case errors.Is(err, runservice.ErrResumeManualReview):
+		writeError(writer, http.StatusConflict, "resume_manual_review", err)
+	case errors.Is(err, runservice.ErrResumeUnsafe):
+		writeError(writer, http.StatusUnprocessableEntity, "resume_unsafe", err)
 	case errors.Is(err, runservice.ErrPersistence):
 		writeError(writer, http.StatusServiceUnavailable, errorCodeServiceUnavailable, runservice.ErrPersistence)
 	case errors.Is(err, runservice.ErrReconstructionUnavailable):

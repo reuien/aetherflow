@@ -210,6 +210,10 @@ func TestRuntimeReconstructionEndpoints(t *testing.T) {
 	if plan.Code != http.StatusOK || !strings.Contains(plan.Body.String(), `"execution_enabled":false`) || !strings.Contains(plan.Body.String(), `"decision":"PRESERVE"`) {
 		t.Fatalf("resume plan response = %d %s", plan.Code, plan.Body.String())
 	}
+	resume := performRequest(handler, http.MethodPost, "/v1/runs/run-1/resume", "", "")
+	if resume.Code != http.StatusOK || !strings.Contains(resume.Body.String(), `"execution_enabled":false`) {
+		t.Fatalf("resume response = %d %s", resume.Code, resume.Body.String())
+	}
 }
 
 func newAPIService(t *testing.T, runner runservice.Runner) *runservice.Service {
@@ -265,6 +269,9 @@ func (service errorRunService) Checkpoints(string) ([]runservice.NodeCheckpoint,
 func (service errorRunService) ResumePlan(string) (runservice.ResumePlan, error) {
 	return runservice.ResumePlan{}, service.err
 }
+func (service errorRunService) PrepareResume(string) (runservice.ResumePreparation, error) {
+	return runservice.ResumePreparation{}, service.err
+}
 
 func (service errorRunService) Cancel(string) error { return service.err }
 
@@ -284,6 +291,9 @@ func (service reconstructionAPIService) Checkpoints(string) ([]runservice.NodeCh
 }
 func (service reconstructionAPIService) ResumePlan(string) (runservice.ResumePlan, error) {
 	return service.plan, nil
+}
+func (service reconstructionAPIService) PrepareResume(string) (runservice.ResumePreparation, error) {
+	return runservice.ResumePreparation{Plan: service.plan, ExecutionEnabled: false}, nil
 }
 func (reconstructionAPIService) Cancel(string) error { return nil }
 

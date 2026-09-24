@@ -76,5 +76,8 @@ func (benchmarkRunService) Checkpoints(string) ([]runservice.NodeCheckpoint, err
 func (benchmarkRunService) ResumePlan(string) (runservice.ResumePlan, error) {
 	return runservice.ResumePlan{}, nil
 }
+func (benchmarkRunService) PrepareResume(string) (runservice.ResumePreparation, error) {
+	return runservice.ResumePreparation{}, nil
+}
 
 func (benchmarkRunService) Cancel(string) error { return nil }

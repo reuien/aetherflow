@@ -35,12 +35,16 @@ type ResumePlan struct {
 }
 
 type ResumePlanNode struct {
-	NodeID          string                     `json:"node_id"`
-	Status          workflowruntime.NodeStatus `json:"status"`
-	ExecutionPolicy workflow.ExecutionPolicy   `json:"execution_policy"`
-	Decision        ResumeDecision             `json:"decision"`
-	Reason          string                     `json:"reason"`
-	Dependencies    []string                   `json:"dependencies,omitempty"`
+	NodeID                     string                     `json:"node_id"`
+	Status                     workflowruntime.NodeStatus `json:"status"`
+	ExecutionPolicy            workflow.ExecutionPolicy   `json:"execution_policy"`
+	Decision                   ResumeDecision             `json:"decision"`
+	Reason                     string                     `json:"reason"`
+	Dependencies               []string                   `json:"dependencies,omitempty"`
+	LogicalExecutionGeneration int64                      `json:"logical_execution_generation"`
+	ExecutionKey               string                     `json:"execution_key"`
+	IdempotencyCapable         bool                       `json:"idempotency_capable"`
+	IdempotencyHeader          string                     `json:"idempotency_header,omitempty"`
 }
 
 type Reconstructor struct {
@@ -126,6 +130,9 @@ func (reconstructor *Reconstructor) Plan(ctx context.Context, runID string) (Res
 		plan.Nodes = append(plan.Nodes, ResumePlanNode{
 			NodeID: nodeID, Status: status, ExecutionPolicy: normalizedPolicy(node.ExecutionPolicy),
 			Decision: decision, Reason: reason, Dependencies: dependencies,
+			LogicalExecutionGeneration: 0,
+			ExecutionKey:               StableNodeExecutionKey(runID, nodeID, 0),
+			IdempotencyHeader:          node.IdempotencyHeader,
 		})
 	}
 	return plan, nil

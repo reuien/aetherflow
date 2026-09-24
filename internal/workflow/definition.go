@@ -25,6 +25,9 @@ type Node struct {
 	Timeout         time.Duration
 	Retry           RetryPolicy
 	ExecutionPolicy ExecutionPolicy
+	// IdempotencyHeader names the HTTP header that carries a stable execution key.
+	// It is required before an HTTP node can be considered safely idempotent.
+	IdempotencyHeader string
 }
 
 // ExecutionPolicy describes how a node may be considered during future recovery.

@@ -49,6 +49,8 @@ type Request struct {
 	Node              workflow.Node
 	WorkflowInput     map[string]any
 	DependencyOutputs map[string]any
+	// IdempotencyKey is stable for a logical node execution and must not change per attempt.
+	IdempotencyKey string
 }
 
 // Usage records provider-neutral resource consumption.
@@ -81,6 +83,15 @@ func (executor ExecutorFunc) Execute(ctx context.Context, request Request) (Resu
 type Registry struct {
 	mu        sync.RWMutex
 	executors map[workflow.NodeType]Executor
+}
+
+// SupportsIdempotency reports whether the registered adapter can propagate a
+// stable key for this node's external side effect.
+func (registry *Registry) SupportsIdempotency(node workflow.Node) bool {
+	if node.ExecutionPolicy != workflow.ExecutionPolicyIdempotent {
+		return false
+	}
+	return node.Type == workflow.NodeTypeHTTP && node.IdempotencyHeader != ""
 }
 
 func NewRegistry() *Registry {

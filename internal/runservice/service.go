@@ -28,6 +28,8 @@ var (
 	ErrIdempotencyConflict = errors.New("idempotency key reused with different request")
 	ErrRunTerminal         = errors.New("run is already terminal")
 	ErrPersistence         = errors.New("run persistence unavailable")
+	ErrResumeUnsafe        = errors.New("resume is unsafe for one or more nodes")
+	ErrResumeManualReview  = errors.New("resume requires manual review")
 )
 
 var fallbackIDSequence atomic.Uint64
@@ -53,6 +55,7 @@ type Config struct {
 	IDGenerator        func() string
 	Logger             *slog.Logger
 	Repository         Repository
+	CapabilityResolver interface{ SupportsIdempotency(workflow.Node) bool }
 }
 
 type SubmitRequest struct {

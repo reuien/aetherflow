@@ -78,6 +78,9 @@ func (httpExecutor *HTTPExecutor) Execute(ctx context.Context, request Request) 
 	for key, value := range request.Node.Headers {
 		httpRequest.Header.Set(key, value)
 	}
+	if request.IdempotencyKey != "" && request.Node.IdempotencyHeader != "" {
+		httpRequest.Header.Set(request.Node.IdempotencyHeader, request.IdempotencyKey)
+	}
 	if body != nil && httpRequest.Header.Get("Content-Type") == "" {
 		httpRequest.Header.Set("Content-Type", "application/json")
 	}

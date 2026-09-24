@@ -6,7 +6,9 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/reuien/aetherflow/internal/dag"
 	workflowruntime "github.com/reuien/aetherflow/internal/runtime"
+	"github.com/reuien/aetherflow/internal/scheduler"
 	"github.com/reuien/aetherflow/internal/workflow"
 )
 
@@ -104,6 +106,33 @@ func TestReconstructorCheckpointsReturnsIsolatedValues(t *testing.T) {
 	stored := repository.checkpoints["reconstruction-run"]["search"].Output.(map[string]any)["value"]
 	if stored != "original" {
 		t.Fatalf("stored output = %v, want isolated clone", stored)
+	}
+}
+
+func TestStableNodeExecutionKeyIsIndependentOfAttempt(t *testing.T) {
+	t.Parallel()
+	first := StableNodeExecutionKey("run-1", "node-a", 0)
+	second := StableNodeExecutionKey("run-1", "node-a", 0)
+	otherRun := StableNodeExecutionKey("run-2", "node-a", 0)
+	otherGeneration := StableNodeExecutionKey("run-1", "node-a", 1)
+	if first == "" || first != second || first == otherRun || first == otherGeneration {
+		t.Fatalf("stable keys = %q, %q, %q, %q", first, second, otherRun, otherGeneration)
+	}
+}
+
+func TestPrepareResumeRejectsUnknownInterruptedNode(t *testing.T) {
+	t.Parallel()
+	repository := reconstructionRepository(t)
+	repository.runs["reconstruction-run"].Definition.Nodes[0].ExecutionPolicy = workflow.ExecutionPolicyUnknown
+	repository.checkpoints["reconstruction-run"] = map[string]NodeCheckpoint{
+		"search": {RunID: "reconstruction-run", NodeID: "search", Status: workflowruntime.NodeRunning, Version: 1},
+	}
+	service := newRepositoryTestService(t, repository, RunnerFunc(func(context.Context, *dag.Graph, map[string]any) (scheduler.RunResult, error) {
+		return scheduler.RunResult{}, nil
+	}))
+	_, err := service.PrepareResume("reconstruction-run")
+	if !errors.Is(err, ErrResumeManualReview) {
+		t.Fatalf("PrepareResume() error = %v, want manual review", err)
 	}
 }
 

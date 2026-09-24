@@ -17,7 +17,7 @@ func TestHTTPExecutorBuildsRequestAndReturnsResponse(t *testing.T) {
 	t.Parallel()
 
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Method != http.MethodPost || request.Header.Get("X-Source") != "aetherflow" {
+		if request.Method != http.MethodPost || request.Header.Get("X-Source") != "aetherflow" || request.Header.Get("Idempotency-Key") != "stable-key" {
 			t.Errorf("request method=%s headers=%v", request.Method, request.Header)
 		}
 		body, _ := io.ReadAll(request.Body)
@@ -34,8 +34,8 @@ func TestHTTPExecutorBuildsRequestAndReturnsResponse(t *testing.T) {
 	httpExecutor := mustHTTPExecutor(t, HTTPConfig{Client: server.Client(), MaxResponseBytes: 1024})
 	result, err := httpExecutor.Execute(context.Background(), Request{Node: workflow.Node{
 		ID: "request", Type: workflow.NodeTypeHTTP, Method: http.MethodPost, URL: server.URL,
-		Headers: map[string]string{"X-Source": "aetherflow"}, Body: map[string]any{"query": "workflow"},
-	}})
+		Headers: map[string]string{"X-Source": "aetherflow"}, Body: map[string]any{"query": "workflow"}, IdempotencyHeader: "Idempotency-Key",
+	}, IdempotencyKey: "stable-key"})
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}

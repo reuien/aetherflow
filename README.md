@@ -117,10 +117,11 @@ The response is `202 Accepted`. Use the returned ID with:
 GET    /v1/runs/{id}
 GET    /v1/runs/{id}/checkpoints
 GET    /v1/runs/{id}/resume-plan
+POST   /v1/runs/{id}/resume
 DELETE /v1/runs/{id}
 ```
 
-The resume-plan endpoint is diagnostic and read-only. It classifies durable nodes as `PRESERVE`, `READY`, `BLOCKED`, `REQUIRES_IDEMPOTENCY`, or `MANUAL_REVIEW`; it never starts execution. Workflow nodes may declare `execution_policy` as `replay_safe` or `idempotent`. An omitted policy is treated as `unknown`.
+The resume-plan endpoint is diagnostic and read-only. `POST /resume` currently performs the same fresh reconstruction and safety validation as a dry-run; it does not claim the Run or call an Executor. It classifies durable nodes as `PRESERVE`, `READY`, `BLOCKED`, `REQUIRES_IDEMPOTENCY`, or `MANUAL_REVIEW`. Workflow nodes may declare `execution_policy` as `replay_safe` or `idempotent`; an idempotent HTTP node must also declare `idempotency_header`. An omitted policy is treated as `unknown`.
 
 Error responses contain both a stable machine code and a readable message:
 
