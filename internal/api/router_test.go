@@ -188,6 +188,30 @@ func TestRunAPI_ServesOverviewAtRoot(t *testing.T) {
 	}
 }
 
+func TestRuntimeReconstructionEndpoints(t *testing.T) {
+	t.Parallel()
+	service := reconstructionAPIService{
+		checkpoints: []runservice.NodeCheckpoint{{RunID: "run-1", NodeID: "search", Status: workflowruntime.NodeSuccess, Version: 2}},
+		plan: runservice.ResumePlan{
+			RunID: "run-1", RunStatus: workflowruntime.RunFailed, ExecutionEnabled: false,
+			Nodes: []runservice.ResumePlanNode{{NodeID: "search", Status: workflowruntime.NodeSuccess, Decision: runservice.ResumePreserve}},
+		},
+	}
+	handler, err := New(service, Config{MaxRequestBytes: 1 << 20, Logger: slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	checkpoints := performRequest(handler, http.MethodGet, "/v1/runs/run-1/checkpoints", "", "")
+	if checkpoints.Code != http.StatusOK || !strings.Contains(checkpoints.Body.String(), `"node_id":"search"`) {
+		t.Fatalf("checkpoints response = %d %s", checkpoints.Code, checkpoints.Body.String())
+	}
+	plan := performRequest(handler, http.MethodGet, "/v1/runs/run-1/resume-plan", "", "")
+	if plan.Code != http.StatusOK || !strings.Contains(plan.Body.String(), `"execution_enabled":false`) || !strings.Contains(plan.Body.String(), `"decision":"PRESERVE"`) {
+		t.Fatalf("resume plan response = %d %s", plan.Code, plan.Body.String())
+	}
+}
+
 func newAPIService(t *testing.T, runner runservice.Runner) *runservice.Service {
 	t.Helper()
 	var sequence atomic.Int64
@@ -234,7 +258,34 @@ func (service errorRunService) Get(string) (runservice.Record, error) {
 	return runservice.Record{}, service.err
 }
 
+func (service errorRunService) Checkpoints(string) ([]runservice.NodeCheckpoint, error) {
+	return nil, service.err
+}
+
+func (service errorRunService) ResumePlan(string) (runservice.ResumePlan, error) {
+	return runservice.ResumePlan{}, service.err
+}
+
 func (service errorRunService) Cancel(string) error { return service.err }
+
+type reconstructionAPIService struct {
+	checkpoints []runservice.NodeCheckpoint
+	plan        runservice.ResumePlan
+}
+
+func (reconstructionAPIService) Submit(runservice.SubmitRequest) (runservice.Record, bool, error) {
+	return runservice.Record{}, false, nil
+}
+func (reconstructionAPIService) Get(string) (runservice.Record, error) {
+	return runservice.Record{}, nil
+}
+func (service reconstructionAPIService) Checkpoints(string) ([]runservice.NodeCheckpoint, error) {
+	return service.checkpoints, nil
+}
+func (service reconstructionAPIService) ResumePlan(string) (runservice.ResumePlan, error) {
+	return service.plan, nil
+}
+func (reconstructionAPIService) Cancel(string) error { return nil }
 
 func performRequest(handler http.Handler, method, path, body, idempotencyKey string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(method, path, strings.NewReader(body))

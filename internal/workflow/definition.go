@@ -11,20 +11,30 @@ type Definition struct {
 
 // Node describes one unit of work and its direct dependencies.
 type Node struct {
-	ID           string
-	Type         NodeType
-	DependsOn    []string
-	Tool         string
-	Model        string
-	Method       string
-	URL          string
-	Headers      map[string]string
-	Body         map[string]any
-	SystemPrompt string
-	Prompt       string
-	Timeout      time.Duration
-	Retry        RetryPolicy
+	ID              string
+	Type            NodeType
+	DependsOn       []string
+	Tool            string
+	Model           string
+	Method          string
+	URL             string
+	Headers         map[string]string
+	Body            map[string]any
+	SystemPrompt    string
+	Prompt          string
+	Timeout         time.Duration
+	Retry           RetryPolicy
+	ExecutionPolicy ExecutionPolicy
 }
+
+// ExecutionPolicy describes how a node may be considered during future recovery.
+type ExecutionPolicy string
+
+const (
+	ExecutionPolicyUnknown    ExecutionPolicy = "unknown"
+	ExecutionPolicyReplaySafe ExecutionPolicy = "replay_safe"
+	ExecutionPolicyIdempotent ExecutionPolicy = "idempotent"
+)
 
 // NodeType identifies the executor family responsible for a node.
 type NodeType string

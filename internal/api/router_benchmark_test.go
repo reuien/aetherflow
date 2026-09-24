@@ -72,4 +72,9 @@ func (benchmarkRunService) Get(string) (runservice.Record, error) {
 	return runservice.Record{ID: "run_benchmark"}, nil
 }
 
+func (benchmarkRunService) Checkpoints(string) ([]runservice.NodeCheckpoint, error) { return nil, nil }
+func (benchmarkRunService) ResumePlan(string) (runservice.ResumePlan, error) {
+	return runservice.ResumePlan{}, nil
+}
+
 func (benchmarkRunService) Cancel(string) error { return nil }

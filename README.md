@@ -11,15 +11,18 @@ V0.1 provides:
 - strict JSON/YAML workflow parsing and runtime input validation;
 - deterministic DAG compilation, cycle detection, and topological ordering;
 - dependency-aware scheduling and parallel node execution;
-- bounded workers, queues, active runs, and in-memory run records;
+- bounded workers, queues, and active runs;
 - cancellation, node timeout, bounded retry, and idempotent run submission;
 - HTTP nodes with public-network SSRF protection;
 - DeepSeek Chat Completions nodes;
 - per-node and aggregate token usage;
 - asynchronous REST API and structured JSON logs;
+- PostgreSQL run persistence with optimistic locking;
+- atomic per-node checkpoints containing attempts, output, usage, errors, and timestamps;
+- read-only runtime reconstruction and conservative resume plans;
 - unit, integration, race, and microbenchmark coverage.
 
-Persistence, checkpoints, MCP, distributed workers, message queues, adaptive routing, OpenTelemetry, and the visual dashboard are deliberately deferred.
+Automatic safe resume, MCP, distributed workers, message queues, adaptive routing, OpenTelemetry, and the visual dashboard are deliberately deferred.
 
 ## Runtime path
 
@@ -31,7 +34,8 @@ REST API
   -> Scheduler
   -> Bounded Worker Pool
   -> HTTP / DeepSeek Executor
-  -> Runtime State + Token Usage + JSON Logs
+  -> Runtime Events
+  -> Atomic PostgreSQL Checkpoints + Token Usage + JSON Logs
 ```
 
 The core packages do not depend on HTTP transport, databases, queues, or vendor SDKs. External behavior enters through executor and service interfaces.
@@ -111,8 +115,12 @@ The response is `202 Accepted`. Use the returned ID with:
 
 ```text
 GET    /v1/runs/{id}
+GET    /v1/runs/{id}/checkpoints
+GET    /v1/runs/{id}/resume-plan
 DELETE /v1/runs/{id}
 ```
+
+The resume-plan endpoint is diagnostic and read-only. It classifies durable nodes as `PRESERVE`, `READY`, `BLOCKED`, `REQUIRES_IDEMPOTENCY`, or `MANUAL_REVIEW`; it never starts execution. Workflow nodes may declare `execution_policy` as `replay_safe` or `idempotent`. An omitted policy is treated as `unknown`.
 
 Error responses contain both a stable machine code and a readable message:
 
@@ -183,6 +191,7 @@ internal/runtime     run and node state machines
 internal/scheduler   scheduling and bounded workers
 internal/executor    HTTP and DeepSeek adapters
 internal/runservice  asynchronous run lifecycle
+internal/persistence PostgreSQL repository, migrations, and generated sqlc queries
 ```
 
 ## License
@@ -197,7 +206,7 @@ No license has been selected yet.
 
 AetherFlow 是一个使用 Go 编写的高性能 AI 工作流编排与执行引擎。它不是简单的“拖拽节点 + 调用模型 API”演示项目，而是围绕 DAG 调度、并发执行、资源边界、失败处理、状态管理、模型接入和性能分析构建的 AI Infrastructure 项目。
 
-当前版本为 **V0.1 单进程 Runtime**，核心目标是正确且高效地执行一个经过校验的 DAG Workflow。持久化、Checkpoint、MCP、分布式 Worker、消息队列、自适应调度、完整可观测性和前端 Dashboard 尚未进入当前版本。
+当前版本已经完成 **V0.1 单进程 Runtime**，并进入 PostgreSQL 持久化与恢复基础阶段。Run 权威状态、逐节点原子 Checkpoint 和只读 Runtime Reconstruction 已实现；自动 Safe Resume、MCP、分布式 Worker、消息队列、自适应调度、完整可观测性和前端 Dashboard 尚未实现。
 
 ## 当前执行链路
 
@@ -209,7 +218,8 @@ REST API
   → Scheduler
   → 有界 Worker Pool
   → HTTP / DeepSeek Executor
-  → Runtime 状态、Token Usage 与 JSON 日志
+  → Runtime Event
+  → PostgreSQL 原子 Checkpoint、Token Usage 与 JSON 日志
 ```
 
 Workflow 定义经过严格解析和校验后进入 DAG Compiler。Scheduler 根据依赖计数发现可执行节点，将无依赖或依赖已完成的节点并行提交到有界 Worker Pool。Executor 负责具体外部调用，Scheduler 只负责调度决策和状态推进，不包含模型厂商或 HTTP 协议细节。
@@ -230,6 +240,9 @@ Workflow 定义经过严格解析和校验后进入 DAG Compiler。Scheduler 根
 - 异步 Workflow Run API；
 - Idempotency-Key 幂等提交；
 - 运行查询和取消；
+- PostgreSQL Run 权威状态与 version 乐观锁；
+- 节点状态、Attempt、输出、Usage、错误和时间戳的原子 Checkpoint；
+- 只读 Runtime Reconstruction 与保守 Resume Plan；
 - 总 Token Usage 与节点级 Token Usage；
 - JSON 结构化访问日志和运行日志；
 - HTTP Node SSRF 网络访问限制；
@@ -305,8 +318,12 @@ database_query_timeout_ms: 10000
 GET    /healthz
 POST   /v1/runs
 GET    /v1/runs/{id}
+GET    /v1/runs/{id}/checkpoints
+GET    /v1/runs/{id}/resume-plan
 DELETE /v1/runs/{id}
 ```
+
+Resume Plan 仅用于诊断，不会启动节点。它把节点分类为 `PRESERVE`、`READY`、`BLOCKED`、`REQUIRES_IDEMPOTENCY` 或 `MANUAL_REVIEW`，并始终返回 `execution_enabled: false`。节点可声明 `execution_policy: replay_safe` 或 `execution_policy: idempotent`；未声明时按 `unknown` 处理。
 
 提交接口必须包含 `Idempotency-Key`。错误响应同时包含供程序判断的稳定错误码和供人阅读的错误消息：
 
@@ -368,7 +385,7 @@ DELETE /v1/runs/{id}
 
 ## 本阶段开发总结
 
-本阶段从空仓库逐步建立了完整的 V0.1 执行闭环：
+项目当前从空仓库逐步建立了 V0.1 执行闭环，并完成第一阶段持久化基础：
 
 1. 初始化 Go/Git 项目并建立仓库开发规则；
 2. 定义 Workflow DSL，完成 JSON/YAML 解析；
@@ -382,6 +399,11 @@ DELETE /v1/runs/{id}
 10. 增加本地安全配置与 HTTP SSRF 防护；
 11. 补充 DAG、Scheduler、Worker Pool 和 API Benchmark；
 12. 完成静态构建、Dockerfile、README 和真实 DeepSeek 端到端验证。
+13. 引入 PostgreSQL、迁移、pgx、sqlc 和薄 Repository；
+14. 将 PostgreSQL 设为持久化模式下的 Run 权威状态源；
+15. 建立 Scheduler → Runtime Event → Checkpoint Service → Repository 边界；
+16. 完成逐节点原子 Checkpoint、乐观锁和崩溃一致性测试；
+17. 完成只读 Runtime Reconstruction 和保守 Resume Plan。
 
 当前已经证明 AetherFlow 能够在单进程内正确完成：
 
@@ -396,4 +418,4 @@ Workflow Definition
 → API Result
 ```
 
-这代表 **V0.1 核心 Runtime 已形成可运行闭环**，但并不代表完整 V1.0 已完成。下一阶段应优先修正 Prompt 模板语义，然后进入 PostgreSQL 持久化、Node Run 记录和 Checkpoint/Resume，而不是提前引入 Kubernetes 或复杂分布式组件。
+这代表 **V0.1 核心 Runtime 已形成可运行闭环**，并具备 Durable Run、Per-node Durable Checkpoint 和 Runtime Reconstruction。它仍不代表完整 V1.0：下一阶段需要显式定义稳定幂等键和恢复命令，才能实现 Safe Resume；当前不会自动重跑崩溃时处于 `RUNNING` 的节点，也不声称 exactly-once。

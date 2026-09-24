@@ -85,13 +85,14 @@ type storedRecord struct {
 }
 
 type Service struct {
-	ctx        context.Context
-	cancel     context.CancelFunc
-	runner     Runner
-	config     Config
-	sem        chan struct{}
-	repository Repository
-	checkpoint workflowruntime.RuntimeEventSink
+	ctx           context.Context
+	cancel        context.CancelFunc
+	runner        Runner
+	config        Config
+	sem           chan struct{}
+	repository    Repository
+	checkpoint    workflowruntime.RuntimeEventSink
+	reconstructor *Reconstructor
 
 	submitMu    sync.Mutex
 	mu          sync.RWMutex
@@ -131,6 +132,11 @@ func New(parent context.Context, runner Runner, config Config) (*Service, error)
 			return nil, err
 		}
 		service.checkpoint = checkpoint
+		service.reconstructor, err = NewReconstructor(config.Repository)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
 	}
 	if err := service.recover(); err != nil {
 		cancel()
@@ -138,6 +144,38 @@ func New(parent context.Context, runner Runner, config Config) (*Service, error)
 		return nil, err
 	}
 	return service, nil
+}
+
+func (service *Service) Checkpoints(runID string) ([]NodeCheckpoint, error) {
+	if service.reconstructor == nil {
+		return nil, ErrReconstructionUnavailable
+	}
+	ctx, cancel := service.persistenceContext()
+	defer cancel()
+	checkpoints, err := service.reconstructor.Checkpoints(ctx, runID)
+	if err != nil {
+		if errors.Is(err, ErrCorruptCheckpoint) {
+			return nil, err
+		}
+		return nil, persistenceError(err)
+	}
+	return checkpoints, nil
+}
+
+func (service *Service) ResumePlan(runID string) (ResumePlan, error) {
+	if service.reconstructor == nil {
+		return ResumePlan{}, ErrReconstructionUnavailable
+	}
+	ctx, cancel := service.persistenceContext()
+	defer cancel()
+	plan, err := service.reconstructor.Plan(ctx, runID)
+	if err != nil {
+		if errors.Is(err, ErrCorruptCheckpoint) {
+			return ResumePlan{}, err
+		}
+		return ResumePlan{}, persistenceError(err)
+	}
+	return plan, nil
 }
 
 func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {

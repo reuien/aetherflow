@@ -163,6 +163,22 @@ func TestNodeCheckpointIsAtomicAndVersioned(t *testing.T) {
 	if succeeded.Status != workflowruntime.NodeSuccess || succeeded.Usage.OutputTokens != 5 || succeeded.Output.(map[string]any)["text"] != "durable" {
 		t.Fatalf("success checkpoint = %+v", succeeded)
 	}
+	checkpoints, err := repository.ListNodeCheckpoints(ctx, run.Record.ID)
+	if err != nil || len(checkpoints) != 1 {
+		t.Fatalf("ListNodeCheckpoints() = (%+v, %v)", checkpoints, err)
+	}
+	if checkpoints[0].Status != workflowruntime.NodeSuccess || checkpoints[0].Version != 2 ||
+		checkpoints[0].Usage.InputTokens != 11 || checkpoints[0].Output.(map[string]any)["text"] != "durable" {
+		t.Fatalf("loaded checkpoint = %+v", checkpoints[0])
+	}
+	reconstructor, err := runservice.NewReconstructor(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := reconstructor.Plan(ctx, run.Record.ID)
+	if err != nil || len(plan.Nodes) != 1 || plan.Nodes[0].Decision != runservice.ResumePreserve || plan.ExecutionEnabled {
+		t.Fatalf("Plan() = (%+v, %v)", plan, err)
+	}
 	if _, err := repository.SaveNodeCheckpoint(ctx, runservice.NodeCheckpoint{
 		RunID: run.Record.ID, NodeID: "answer", Status: workflowruntime.NodeFailed,
 		Attempts: []workflowruntime.Attempt{{Number: 1, Status: workflowruntime.NodeFailed}}, Error: "stale overwrite",

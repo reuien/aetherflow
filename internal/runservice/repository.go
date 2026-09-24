@@ -27,16 +27,16 @@ type PersistedRun struct {
 
 // NodeCheckpoint is the complete durable recovery state for one node.
 type NodeCheckpoint struct {
-	RunID       string
-	NodeID      string
-	Status      workflowruntime.NodeStatus
-	Attempts    []workflowruntime.Attempt
-	Output      any
-	Usage       executor.Usage
-	Error       string
-	Version     int64
-	StartedAt   *time.Time
-	CompletedAt *time.Time
+	RunID       string                     `json:"run_id"`
+	NodeID      string                     `json:"node_id"`
+	Status      workflowruntime.NodeStatus `json:"status"`
+	Attempts    []workflowruntime.Attempt  `json:"attempts"`
+	Output      any                        `json:"output,omitempty"`
+	Usage       executor.Usage             `json:"usage"`
+	Error       string                     `json:"error,omitempty"`
+	Version     int64                      `json:"version"`
+	StartedAt   *time.Time                 `json:"started_at,omitempty"`
+	CompletedAt *time.Time                 `json:"completed_at,omitempty"`
 }
 
 // Repository is the persistence boundary owned by the run service domain.
@@ -46,5 +46,6 @@ type Repository interface {
 	GetByIdempotencyKey(context.Context, string) (PersistedRun, error)
 	Update(context.Context, Record, int64) (PersistedRun, error)
 	SaveNodeCheckpoint(context.Context, NodeCheckpoint, int64) (NodeCheckpoint, error)
+	ListNodeCheckpoints(context.Context, string) ([]NodeCheckpoint, error)
 	ListRecoverable(context.Context, int) ([]PersistedRun, error)
 }

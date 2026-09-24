@@ -16,6 +16,8 @@ import (
 type RunService interface {
 	Submit(runservice.SubmitRequest) (runservice.Record, bool, error)
 	Get(string) (runservice.Record, error)
+	Checkpoints(string) ([]runservice.NodeCheckpoint, error)
+	ResumePlan(string) (runservice.ResumePlan, error)
 	Cancel(string) error
 }
 
@@ -94,7 +96,9 @@ const overviewPage = `<!doctype html>
       <ul>
         <li><span class="method">GET</span><code>/healthz</code></li>
         <li><span class="method">POST</span><code>/v1/runs</code></li>
-        <li><span class="method">GET</span><code>/v1/runs/{id}</code></li>
+		<li><span class="method">GET</span><code>/v1/runs/{id}</code></li>
+		<li><span class="method">GET</span><code>/v1/runs/{id}/checkpoints</code></li>
+		<li><span class="method">GET</span><code>/v1/runs/{id}/resume-plan</code></li>
         <li><span class="method">DELETE</span><code>/v1/runs/{id}</code></li>
       </ul>
     </section>
@@ -119,6 +123,8 @@ func New(service RunService, config Config) (*Handler, error) {
 	mux.HandleFunc("GET /{$}", handler.overview)
 	mux.HandleFunc("GET /healthz", handler.health)
 	mux.HandleFunc("POST /v1/runs", handler.submit)
+	mux.HandleFunc("GET /v1/runs/{id}/checkpoints", handler.checkpoints)
+	mux.HandleFunc("GET /v1/runs/{id}/resume-plan", handler.resumePlan)
 	mux.HandleFunc("GET /v1/runs/{id}", handler.get)
 	mux.HandleFunc("DELETE /v1/runs/{id}", handler.cancel)
 	handler.handler = handler.accessLog(mux)
@@ -185,6 +191,24 @@ func (handler *Handler) get(writer http.ResponseWriter, request *http.Request) {
 	writeJSON(writer, http.StatusOK, record)
 }
 
+func (handler *Handler) checkpoints(writer http.ResponseWriter, request *http.Request) {
+	checkpoints, err := handler.service.Checkpoints(request.PathValue("id"))
+	if err != nil {
+		handler.writeServiceError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"run_id": request.PathValue("id"), "checkpoints": checkpoints})
+}
+
+func (handler *Handler) resumePlan(writer http.ResponseWriter, request *http.Request) {
+	plan, err := handler.service.ResumePlan(request.PathValue("id"))
+	if err != nil {
+		handler.writeServiceError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, plan)
+}
+
 func (handler *Handler) cancel(writer http.ResponseWriter, request *http.Request) {
 	runID := request.PathValue("id")
 	if err := handler.service.Cancel(runID); err != nil {
@@ -206,6 +230,10 @@ func (handler *Handler) writeServiceError(writer http.ResponseWriter, err error)
 		writeError(writer, http.StatusConflict, errorCodeRunTerminal, err)
 	case errors.Is(err, runservice.ErrPersistence):
 		writeError(writer, http.StatusServiceUnavailable, errorCodeServiceUnavailable, runservice.ErrPersistence)
+	case errors.Is(err, runservice.ErrReconstructionUnavailable):
+		writeError(writer, http.StatusServiceUnavailable, errorCodeServiceUnavailable, err)
+	case errors.Is(err, runservice.ErrCorruptCheckpoint):
+		writeError(writer, http.StatusInternalServerError, errorCodeServiceUnavailable, runservice.ErrCorruptCheckpoint)
 	case errors.Is(err, runservice.ErrIdempotencyRequired):
 		writeError(writer, http.StatusBadRequest, errorCodeIdempotencyRequired, err)
 	case errors.Is(err, workflow.ErrInvalidInput):

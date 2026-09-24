@@ -96,6 +96,17 @@ nodes:
 	}
 }
 
+func TestParseExecutionPolicy(t *testing.T) {
+	t.Parallel()
+	definition, err := Parse([]byte(`{"name":"recoverable","nodes":[{"id":"answer","type":"llm","execution_policy":"replay_safe"}]}`), FormatJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if definition.Nodes[0].ExecutionPolicy != ExecutionPolicyReplaySafe {
+		t.Fatalf("ExecutionPolicy = %q", definition.Nodes[0].ExecutionPolicy)
+	}
+}
+
 func parseFixture(t *testing.T, name string) Definition {
 	t.Helper()
 

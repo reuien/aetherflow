@@ -115,6 +115,22 @@ func (repository *RunRepository) SaveNodeCheckpoint(ctx context.Context, checkpo
 	return runservice.NodeCheckpoint{}, runservice.ErrTransitionRejected
 }
 
+func (repository *RunRepository) ListNodeCheckpoints(ctx context.Context, runID string) ([]runservice.NodeCheckpoint, error) {
+	rows, err := repository.queries.ListRunNodes(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list node checkpoints: %w", err)
+	}
+	checkpoints := make([]runservice.NodeCheckpoint, 0, len(rows))
+	for _, row := range rows {
+		checkpoint, err := decodeNodeCheckpoint(row)
+		if err != nil {
+			return nil, err
+		}
+		checkpoints = append(checkpoints, checkpoint)
+	}
+	return checkpoints, nil
+}
+
 func (repository *RunRepository) Update(ctx context.Context, record runservice.Record, expectedVersion int64) (runservice.PersistedRun, error) {
 	state, outputs, usage, nodeUsage, err := encodeRecordPayloads(record)
 	if err != nil {

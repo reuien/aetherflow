@@ -104,13 +104,14 @@ func newRepositoryTestService(t *testing.T, repository Repository, runner Runner
 }
 
 type memoryRepository struct {
-	mu    sync.Mutex
-	runs  map[string]PersistedRun
-	byKey map[string]string
+	mu          sync.Mutex
+	runs        map[string]PersistedRun
+	byKey       map[string]string
+	checkpoints map[string]map[string]NodeCheckpoint
 }
 
 func newMemoryRepository(runs ...PersistedRun) *memoryRepository {
-	repository := &memoryRepository{runs: make(map[string]PersistedRun), byKey: make(map[string]string)}
+	repository := &memoryRepository{runs: make(map[string]PersistedRun), byKey: make(map[string]string), checkpoints: make(map[string]map[string]NodeCheckpoint)}
 	for _, run := range runs {
 		repository.runs[run.Record.ID] = run
 		repository.byKey[run.IdempotencyKey] = run.Record.ID
@@ -179,7 +180,22 @@ func (repository *memoryRepository) SaveNodeCheckpoint(_ context.Context, checkp
 		return NodeCheckpoint{}, ErrVersionConflict
 	}
 	checkpoint.Version = expectedVersion + 1
+	if repository.checkpoints[checkpoint.RunID] == nil {
+		repository.checkpoints[checkpoint.RunID] = make(map[string]NodeCheckpoint)
+	}
+	repository.checkpoints[checkpoint.RunID][checkpoint.NodeID] = checkpoint
 	return checkpoint, nil
+}
+
+func (repository *memoryRepository) ListNodeCheckpoints(_ context.Context, runID string) ([]NodeCheckpoint, error) {
+	repository.mu.Lock()
+	defer repository.mu.Unlock()
+	nodes := repository.checkpoints[runID]
+	checkpoints := make([]NodeCheckpoint, 0, len(nodes))
+	for _, checkpoint := range nodes {
+		checkpoints = append(checkpoints, checkpoint)
+	}
+	return checkpoints, nil
 }
 
 func (repository *memoryRepository) ListRecoverable(_ context.Context, limit int) ([]PersistedRun, error) {

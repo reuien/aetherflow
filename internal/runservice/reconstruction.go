@@ -1,0 +1,227 @@
+package runservice
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/reuien/aetherflow/internal/dag"
+	workflowruntime "github.com/reuien/aetherflow/internal/runtime"
+	"github.com/reuien/aetherflow/internal/workflow"
+)
+
+var (
+	ErrReconstructionUnavailable = errors.New("runtime reconstruction unavailable")
+	ErrCorruptCheckpoint         = errors.New("corrupt runtime checkpoint")
+)
+
+type ResumeDecision string
+
+const (
+	ResumePreserve            ResumeDecision = "PRESERVE"
+	ResumeReady               ResumeDecision = "READY"
+	ResumeBlocked             ResumeDecision = "BLOCKED"
+	ResumeRequiresIdempotency ResumeDecision = "REQUIRES_IDEMPOTENCY"
+	ResumeManualReview        ResumeDecision = "MANUAL_REVIEW"
+)
+
+// ResumePlan is a read-only reconstruction result. ExecutionEnabled remains false
+// until a later phase introduces explicit safe-resume orchestration.
+type ResumePlan struct {
+	RunID            string                    `json:"run_id"`
+	RunStatus        workflowruntime.RunStatus `json:"run_status"`
+	ExecutionEnabled bool                      `json:"execution_enabled"`
+	Nodes            []ResumePlanNode          `json:"nodes"`
+}
+
+type ResumePlanNode struct {
+	NodeID          string                     `json:"node_id"`
+	Status          workflowruntime.NodeStatus `json:"status"`
+	ExecutionPolicy workflow.ExecutionPolicy   `json:"execution_policy"`
+	Decision        ResumeDecision             `json:"decision"`
+	Reason          string                     `json:"reason"`
+	Dependencies    []string                   `json:"dependencies,omitempty"`
+}
+
+type Reconstructor struct {
+	repository Repository
+}
+
+func NewReconstructor(repository Repository) (*Reconstructor, error) {
+	if repository == nil {
+		return nil, ErrReconstructionUnavailable
+	}
+	return &Reconstructor{repository: repository}, nil
+}
+
+func (reconstructor *Reconstructor) Checkpoints(ctx context.Context, runID string) ([]NodeCheckpoint, error) {
+	if reconstructor == nil || reconstructor.repository == nil {
+		return nil, ErrReconstructionUnavailable
+	}
+	persisted, err := reconstructor.repository.Get(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	graph, err := dag.Compile(persisted.Definition)
+	if err != nil {
+		return nil, fmt.Errorf("%w: compile persisted workflow: %v", ErrCorruptCheckpoint, err)
+	}
+	checkpoints, err := reconstructor.repository.ListNodeCheckpoints(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	byNode, err := validateCheckpoints(runID, graph, checkpoints)
+	if err != nil {
+		return nil, err
+	}
+	ordered := make([]NodeCheckpoint, 0, len(checkpoints))
+	for _, nodeID := range graph.TopologicalOrder() {
+		if checkpoint, exists := byNode[nodeID]; exists {
+			ordered = append(ordered, checkpoint)
+		}
+	}
+	return cloneCheckpoints(ordered), nil
+}
+
+func (reconstructor *Reconstructor) Plan(ctx context.Context, runID string) (ResumePlan, error) {
+	if reconstructor == nil || reconstructor.repository == nil {
+		return ResumePlan{}, ErrReconstructionUnavailable
+	}
+	persisted, err := reconstructor.repository.Get(ctx, runID)
+	if err != nil {
+		return ResumePlan{}, err
+	}
+	graph, err := dag.Compile(persisted.Definition)
+	if err != nil {
+		return ResumePlan{}, fmt.Errorf("%w: compile persisted workflow: %v", ErrCorruptCheckpoint, err)
+	}
+	checkpoints, err := reconstructor.repository.ListNodeCheckpoints(ctx, runID)
+	if err != nil {
+		return ResumePlan{}, err
+	}
+	byNode, err := validateCheckpoints(runID, graph, checkpoints)
+	if err != nil {
+		return ResumePlan{}, err
+	}
+
+	plan := ResumePlan{RunID: runID, RunStatus: persisted.Record.Status, ExecutionEnabled: false, Nodes: make([]ResumePlanNode, 0, graph.Len())}
+	decisions := make(map[string]ResumeDecision, graph.Len())
+	for _, nodeID := range graph.TopologicalOrder() {
+		node, _ := graph.Node(nodeID)
+		checkpoint, exists := byNode[nodeID]
+		status := workflowruntime.NodePending
+		if exists {
+			status = checkpoint.Status
+		}
+		dependencies := graph.Dependencies(nodeID)
+		dependenciesPreserved := true
+		for _, dependency := range dependencies {
+			if decisions[dependency] != ResumePreserve {
+				dependenciesPreserved = false
+				break
+			}
+		}
+		decision, reason := decideResume(status, normalizedPolicy(node.ExecutionPolicy), dependenciesPreserved)
+		decisions[nodeID] = decision
+		plan.Nodes = append(plan.Nodes, ResumePlanNode{
+			NodeID: nodeID, Status: status, ExecutionPolicy: normalizedPolicy(node.ExecutionPolicy),
+			Decision: decision, Reason: reason, Dependencies: dependencies,
+		})
+	}
+	return plan, nil
+}
+
+func validateCheckpoints(runID string, graph *dag.Graph, checkpoints []NodeCheckpoint) (map[string]NodeCheckpoint, error) {
+	byNode := make(map[string]NodeCheckpoint, len(checkpoints))
+	for _, checkpoint := range checkpoints {
+		if checkpoint.RunID != runID {
+			return nil, fmt.Errorf("%w: checkpoint run %q does not match %q", ErrCorruptCheckpoint, checkpoint.RunID, runID)
+		}
+		if _, exists := graph.Node(checkpoint.NodeID); !exists {
+			return nil, fmt.Errorf("%w: unknown node %q", ErrCorruptCheckpoint, checkpoint.NodeID)
+		}
+		if _, duplicate := byNode[checkpoint.NodeID]; duplicate {
+			return nil, fmt.Errorf("%w: duplicate node %q", ErrCorruptCheckpoint, checkpoint.NodeID)
+		}
+		if checkpoint.Version <= 0 || !knownNodeStatus(checkpoint.Status) {
+			return nil, fmt.Errorf("%w: invalid node %q snapshot", ErrCorruptCheckpoint, checkpoint.NodeID)
+		}
+		byNode[checkpoint.NodeID] = checkpoint
+	}
+	return byNode, nil
+}
+
+func decideResume(status workflowruntime.NodeStatus, policy workflow.ExecutionPolicy, dependenciesPreserved bool) (ResumeDecision, string) {
+	switch status {
+	case workflowruntime.NodeSuccess, workflowruntime.NodeSkipped:
+		return ResumePreserve, "terminal successful result is durable"
+	case workflowruntime.NodePending, workflowruntime.NodeReady:
+		if dependenciesPreserved {
+			return ResumeReady, "node has not started and all dependencies are preserved"
+		}
+		return ResumeBlocked, "one or more dependencies require recovery first"
+	case workflowruntime.NodeRunning, workflowruntime.NodeRetrying:
+		if !dependenciesPreserved {
+			return ResumeBlocked, "one or more dependencies require recovery first"
+		}
+		switch policy {
+		case workflow.ExecutionPolicyReplaySafe:
+			return ResumeReady, "interrupted attempt is declared replay-safe"
+		case workflow.ExecutionPolicyIdempotent:
+			return ResumeRequiresIdempotency, "interrupted attempt requires a stable idempotency key"
+		default:
+			return ResumeManualReview, "external side effects may have completed before checkpointing"
+		}
+	case workflowruntime.NodeFailed, workflowruntime.NodeCancelled:
+		return ResumeManualReview, "terminal failure requires an explicit resume decision"
+	default:
+		return ResumeManualReview, "checkpoint status is not recoverable automatically"
+	}
+}
+
+func normalizedPolicy(policy workflow.ExecutionPolicy) workflow.ExecutionPolicy {
+	if policy == "" {
+		return workflow.ExecutionPolicyUnknown
+	}
+	return policy
+}
+
+func knownNodeStatus(status workflowruntime.NodeStatus) bool {
+	switch status {
+	case workflowruntime.NodePending, workflowruntime.NodeReady, workflowruntime.NodeRunning,
+		workflowruntime.NodeSuccess, workflowruntime.NodeFailed, workflowruntime.NodeSkipped,
+		workflowruntime.NodeRetrying, workflowruntime.NodeCancelled:
+		return true
+	default:
+		return false
+	}
+}
+
+func cloneCheckpoints(checkpoints []NodeCheckpoint) []NodeCheckpoint {
+	cloned := make([]NodeCheckpoint, len(checkpoints))
+	for index, checkpoint := range checkpoints {
+		cloned[index] = checkpoint
+		cloned[index].Attempts = append([]workflowruntime.Attempt(nil), checkpoint.Attempts...)
+		cloned[index].Output = cloneValue(checkpoint.Output)
+	}
+	return cloned
+}
+
+func cloneValue(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		result := make(map[string]any, len(typed))
+		for key, item := range typed {
+			result[key] = cloneValue(item)
+		}
+		return result
+	case []any:
+		result := make([]any, len(typed))
+		for index, item := range typed {
+			result[index] = cloneValue(item)
+		}
+		return result
+	default:
+		return value
+	}
+}

@@ -95,6 +95,20 @@ func TestValidateRequiresHTTPURL(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsUnsupportedExecutionPolicy(t *testing.T) {
+	t.Parallel()
+	err := Validate(Definition{Name: "invalid-policy", Nodes: []Node{{
+		ID: "answer", Type: NodeTypeLLM, ExecutionPolicy: ExecutionPolicy("exactly_once"),
+	}}})
+	var validationErrors ValidationErrors
+	if !errors.As(err, &validationErrors) || len(validationErrors) != 1 {
+		t.Fatalf("Validate() error = %#v", err)
+	}
+	if validationErrors[0].Code != CodeUnsupported || validationErrors[0].Field != "execution_policy" {
+		t.Fatalf("validation error = %#v", validationErrors[0])
+	}
+}
+
 func validDefinition() Definition {
 	return Definition{
 		Name: "research-workflow",

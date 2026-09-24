@@ -1,0 +1,121 @@
+package runservice
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+
+	workflowruntime "github.com/reuien/aetherflow/internal/runtime"
+	"github.com/reuien/aetherflow/internal/workflow"
+)
+
+func TestReconstructorBuildsConservativeDeterministicPlan(t *testing.T) {
+	t.Parallel()
+	repository := reconstructionRepository(t)
+	repository.checkpoints["reconstruction-run"] = map[string]NodeCheckpoint{
+		"search": {
+			RunID: "reconstruction-run", NodeID: "search", Status: workflowruntime.NodeSuccess,
+			Output: map[string]any{"documents": []any{"one"}}, Version: 2,
+		},
+		"summarize": {
+			RunID: "reconstruction-run", NodeID: "summarize", Status: workflowruntime.NodeRunning,
+			Attempts: []workflowruntime.Attempt{{Number: 1, Status: workflowruntime.NodeRunning}}, Version: 1,
+		},
+	}
+	reconstructor, err := NewReconstructor(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := reconstructor.Plan(context.Background(), "reconstruction-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.ExecutionEnabled {
+		t.Fatal("ExecutionEnabled = true, want read-only plan")
+	}
+	wantIDs := []string{"search", "summarize", "final"}
+	wantDecisions := []ResumeDecision{ResumePreserve, ResumeManualReview, ResumeBlocked}
+	for index, node := range plan.Nodes {
+		if node.NodeID != wantIDs[index] || node.Decision != wantDecisions[index] {
+			t.Fatalf("Nodes[%d] = %+v", index, node)
+		}
+	}
+
+	second, err := reconstructor.Plan(context.Background(), "reconstruction-run")
+	if err != nil || !reflect.DeepEqual(plan, second) {
+		t.Fatalf("second Plan() = (%+v, %v), want deterministic result", second, err)
+	}
+}
+
+func TestReconstructorClassifiesInterruptedExecutionPolicies(t *testing.T) {
+	t.Parallel()
+	repository := newMemoryRepository(PersistedRun{
+		Record: Record{ID: "policy-run", Status: workflowruntime.RunFailed},
+		Definition: workflow.Definition{Name: "policies", Nodes: []workflow.Node{
+			{ID: "safe", Type: workflow.NodeTypeLLM, ExecutionPolicy: workflow.ExecutionPolicyReplaySafe},
+			{ID: "idempotent", Type: workflow.NodeTypeLLM, ExecutionPolicy: workflow.ExecutionPolicyIdempotent},
+		}},
+		Version: 3,
+	})
+	repository.checkpoints["policy-run"] = map[string]NodeCheckpoint{
+		"safe":       {RunID: "policy-run", NodeID: "safe", Status: workflowruntime.NodeRunning, Version: 1},
+		"idempotent": {RunID: "policy-run", NodeID: "idempotent", Status: workflowruntime.NodeRetrying, Version: 2},
+	}
+	reconstructor, _ := NewReconstructor(repository)
+
+	plan, err := reconstructor.Plan(context.Background(), "policy-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Nodes[0].Decision != ResumeReady || plan.Nodes[1].Decision != ResumeRequiresIdempotency {
+		t.Fatalf("plan = %+v", plan)
+	}
+}
+
+func TestReconstructorRejectsCheckpointForUnknownNode(t *testing.T) {
+	t.Parallel()
+	repository := reconstructionRepository(t)
+	repository.checkpoints["reconstruction-run"] = map[string]NodeCheckpoint{
+		"removed": {RunID: "reconstruction-run", NodeID: "removed", Status: workflowruntime.NodeSuccess, Version: 1},
+	}
+	reconstructor, _ := NewReconstructor(repository)
+
+	_, err := reconstructor.Plan(context.Background(), "reconstruction-run")
+	if !errors.Is(err, ErrCorruptCheckpoint) {
+		t.Fatalf("Plan() error = %v, want ErrCorruptCheckpoint", err)
+	}
+}
+
+func TestReconstructorCheckpointsReturnsIsolatedValues(t *testing.T) {
+	t.Parallel()
+	repository := reconstructionRepository(t)
+	repository.checkpoints["reconstruction-run"] = map[string]NodeCheckpoint{
+		"search": {RunID: "reconstruction-run", NodeID: "search", Status: workflowruntime.NodeSuccess, Output: map[string]any{"value": "original"}, Version: 1},
+	}
+	reconstructor, _ := NewReconstructor(repository)
+
+	checkpoints, err := reconstructor.Checkpoints(context.Background(), "reconstruction-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkpoints[0].Output.(map[string]any)["value"] = "changed"
+	stored := repository.checkpoints["reconstruction-run"]["search"].Output.(map[string]any)["value"]
+	if stored != "original" {
+		t.Fatalf("stored output = %v, want isolated clone", stored)
+	}
+}
+
+func reconstructionRepository(t *testing.T) *memoryRepository {
+	t.Helper()
+	return newMemoryRepository(PersistedRun{
+		Record: Record{ID: "reconstruction-run", Workflow: "reconstruction", Status: workflowruntime.RunFailed},
+		Definition: workflow.Definition{Name: "reconstruction", Nodes: []workflow.Node{
+			{ID: "search", Type: workflow.NodeTypeLLM, ExecutionPolicy: workflow.ExecutionPolicyReplaySafe},
+			{ID: "summarize", Type: workflow.NodeTypeLLM, DependsOn: []string{"search"}},
+			{ID: "final", Type: workflow.NodeTypeLLM, DependsOn: []string{"summarize"}},
+		}},
+		Version: 4,
+	})
+}

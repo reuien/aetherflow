@@ -144,6 +144,11 @@ func Validate(definition Definition) error {
 		if node.Retry.Backoff < 0 {
 			validationErrors = append(validationErrors, ValidationError{Code: CodeInvalid, NodeID: node.ID, Field: "retry.backoff"})
 		}
+		if !isSupportedExecutionPolicy(node.ExecutionPolicy) {
+			validationErrors = append(validationErrors, ValidationError{
+				Code: CodeUnsupported, NodeID: node.ID, Field: "execution_policy", Value: string(node.ExecutionPolicy),
+			})
+		}
 		if node.Type == NodeTypeTool && node.Tool == "" {
 			validationErrors = append(validationErrors, ValidationError{Code: CodeRequired, NodeID: node.ID, Field: toolField(index, node.ID)})
 		}
@@ -156,6 +161,15 @@ func Validate(definition Definition) error {
 		return validationErrors
 	}
 	return nil
+}
+
+func isSupportedExecutionPolicy(policy ExecutionPolicy) bool {
+	switch policy {
+	case "", ExecutionPolicyUnknown, ExecutionPolicyReplaySafe, ExecutionPolicyIdempotent:
+		return true
+	default:
+		return false
+	}
 }
 
 func isSupportedInputType(inputType string) bool {
