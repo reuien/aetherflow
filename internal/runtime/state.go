@@ -128,6 +128,23 @@ func NewState(nodeIDs []string) (*State, error) {
 	return &State{status: RunPending, nodes: nodes}, nil
 }
 
+// NewStateFromSnapshot rehydrates runtime state without replaying transitions.
+// The snapshot must already have been validated by the persistence layer.
+func NewStateFromSnapshot(snapshot Snapshot, nodeIDs []string) (*State, error) {
+	state, err := NewState(nodeIDs)
+	if err != nil {
+		return nil, err
+	}
+	state.status = snapshot.Status
+	state.version = snapshot.Version
+	for _, nodeID := range nodeIDs {
+		if node, exists := snapshot.Nodes[nodeID]; exists {
+			state.nodes[nodeID] = nodeState{status: node.Status, attempts: append([]Attempt(nil), node.Attempts...)}
+		}
+	}
+	return state, nil
+}
+
 // Snapshot returns a deep copy suitable for concurrent readers.
 func (state *State) Snapshot() Snapshot {
 	state.mu.RLock()

@@ -6,7 +6,9 @@ import (
 	"fmt"
 
 	"github.com/reuien/aetherflow/internal/dag"
+	"github.com/reuien/aetherflow/internal/executor"
 	workflowruntime "github.com/reuien/aetherflow/internal/runtime"
+	"github.com/reuien/aetherflow/internal/scheduler"
 	"github.com/reuien/aetherflow/internal/workflow"
 )
 
@@ -33,6 +35,44 @@ type ResumePlan struct {
 	ExecutionEnabled bool                      `json:"execution_enabled"`
 	Nodes            []ResumePlanNode          `json:"nodes"`
 	CompletedOutputs map[string]any            `json:"completed_outputs,omitempty"`
+}
+
+// Runtime reconstructs the initial state consumed by the existing Scheduler.
+// It preserves successful nodes and rehydrates their outputs and checkpoint
+// versions; it does not execute anything.
+func (reconstructor *Reconstructor) Runtime(ctx context.Context, runID string) (workflow.Definition, scheduler.ResumeState, ResumePlan, error) {
+	persisted, err := reconstructor.repository.Get(ctx, runID)
+	if err != nil {
+		return workflow.Definition{}, scheduler.ResumeState{}, ResumePlan{}, err
+	}
+	plan, err := reconstructor.Plan(ctx, runID)
+	if err != nil {
+		return workflow.Definition{}, scheduler.ResumeState{}, ResumePlan{}, err
+	}
+	checkpoints, err := reconstructor.Checkpoints(ctx, runID)
+	if err != nil {
+		return workflow.Definition{}, scheduler.ResumeState{}, ResumePlan{}, err
+	}
+	byNode := make(map[string]NodeCheckpoint, len(checkpoints))
+	for _, checkpoint := range checkpoints {
+		byNode[checkpoint.NodeID] = checkpoint
+	}
+	snapshot := workflowruntime.Snapshot{Status: workflowruntime.RunRunning, Version: persisted.Record.State.Version, Nodes: make(map[string]workflowruntime.NodeSnapshot, len(plan.Nodes))}
+	state := scheduler.ResumeState{Snapshot: snapshot, Outputs: cloneValueMap(plan.CompletedOutputs), Usage: persisted.Record.Usage, NodeUsage: cloneUsageMap(persisted.Record.NodeUsage), CheckpointVersion: make(map[string]int64), Attempts: make(map[string][]workflowruntime.Attempt)}
+	for _, node := range plan.Nodes {
+		status := workflowruntime.NodePending
+		if checkpoint, exists := byNode[node.NodeID]; exists {
+			status = checkpoint.Status
+			state.CheckpointVersion[node.NodeID] = checkpoint.Version
+			state.Attempts[node.NodeID] = append([]workflowruntime.Attempt(nil), checkpoint.Attempts...)
+		}
+		if node.Decision == ResumeReady {
+			status = workflowruntime.NodeReady
+		}
+		snapshot.Nodes[node.NodeID] = workflowruntime.NodeSnapshot{Status: status, Attempts: state.Attempts[node.NodeID]}
+	}
+	state.Snapshot = snapshot
+	return persisted.Definition, state, plan, nil
 }
 
 type ResumePlanNode struct {
@@ -235,4 +275,20 @@ func cloneValue(value any) any {
 	default:
 		return value
 	}
+}
+
+func cloneValueMap(values map[string]any) map[string]any {
+	cloned := make(map[string]any, len(values))
+	for key, value := range values {
+		cloned[key] = cloneValue(value)
+	}
+	return cloned
+}
+
+func cloneUsageMap(values map[string]executor.Usage) map[string]executor.Usage {
+	cloned := make(map[string]executor.Usage, len(values))
+	for key, value := range values {
+		cloned[key] = value
+	}
+	return cloned
 }

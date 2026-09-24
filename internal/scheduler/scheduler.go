@@ -36,6 +36,17 @@ type RunResult struct {
 	NodeUsage map[string]executor.Usage
 }
 
+// ResumeState is the durable runtime view used to start the existing scheduler
+// after reconstruction. Completed nodes are never dispatched again.
+type ResumeState struct {
+	Snapshot          workflowruntime.Snapshot
+	Outputs           map[string]any
+	Usage             executor.Usage
+	NodeUsage         map[string]executor.Usage
+	CheckpointVersion map[string]int64
+	Attempts          map[string][]workflowruntime.Attempt
+}
+
 type executionResults struct {
 	outputs   map[string]any
 	usage     executor.Usage
@@ -83,6 +94,15 @@ func (scheduler *Scheduler) Run(ctx context.Context, graph *dag.Graph, inputs ma
 
 // RunWithEvents executes a graph and synchronously emits recovery-critical node events.
 func (scheduler *Scheduler) RunWithEvents(ctx context.Context, runID string, graph *dag.Graph, inputs map[string]any, sink workflowruntime.RuntimeEventSink) (RunResult, error) {
+	return scheduler.runWithEvents(ctx, runID, graph, inputs, sink, nil)
+}
+
+// RunWithResume reuses the normal scheduler with reconstructed durable state.
+func (scheduler *Scheduler) RunWithResume(ctx context.Context, runID string, graph *dag.Graph, inputs map[string]any, resume ResumeState, sink workflowruntime.RuntimeEventSink) (RunResult, error) {
+	return scheduler.runWithEvents(ctx, runID, graph, inputs, sink, &resume)
+}
+
+func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, graph *dag.Graph, inputs map[string]any, sink workflowruntime.RuntimeEventSink, resume *ResumeState) (RunResult, error) {
 	if ctx == nil {
 		return RunResult{}, errors.New("scheduler: context is required")
 	}
@@ -90,12 +110,29 @@ func (scheduler *Scheduler) RunWithEvents(ctx context.Context, runID string, gra
 		return RunResult{}, errors.New("scheduler: graph is required")
 	}
 
-	state, err := workflowruntime.NewState(graph.TopologicalOrder())
+	if resume != nil && resume.Snapshot.Status != workflowruntime.RunRunning {
+		resume.Snapshot.Status = workflowruntime.RunRunning
+	}
+	var state *workflowruntime.State
+	var err error
+	if resume == nil {
+		state, err = workflowruntime.NewState(graph.TopologicalOrder())
+	} else {
+		state, err = workflowruntime.NewStateFromSnapshot(resume.Snapshot, graph.TopologicalOrder())
+	}
 	if err != nil {
 		return RunResult{}, err
 	}
 	results := executionResults{outputs: make(map[string]any, graph.Len()), nodeUsage: make(map[string]executor.Usage, graph.Len())}
-	if err := state.TransitionRun(workflowruntime.RunRunning); err != nil {
+	if resume != nil {
+		for nodeID, output := range resume.Outputs {
+			results.outputs[nodeID] = output
+		}
+		results.usage = resume.Usage
+		for nodeID, usage := range resume.NodeUsage {
+			results.nodeUsage[nodeID] = usage
+		}
+	} else if err := state.TransitionRun(workflowruntime.RunRunning); err != nil {
 		return resultSnapshot(state, results), err
 	}
 
@@ -115,10 +152,26 @@ func (scheduler *Scheduler) RunWithEvents(ctx context.Context, runID string, gra
 		remainingDependencies[nodeID] = len(graph.Dependencies(nodeID))
 	}
 
-	ready := graph.Roots()
-	for _, nodeID := range ready {
-		if err := state.TransitionNode(nodeID, workflowruntime.NodeReady); err != nil {
-			return failRun(state, results, err)
+	ready := make([]string, 0, graph.Len())
+	completed := 0
+	for _, nodeID := range graph.TopologicalOrder() {
+		status := state.Snapshot().Nodes[nodeID].Status
+		if status == workflowruntime.NodeSuccess || status == workflowruntime.NodeSkipped {
+			completed++
+			for _, dependentID := range graph.Dependents(nodeID) {
+				remainingDependencies[dependentID]--
+			}
+		}
+	}
+	for _, nodeID := range graph.TopologicalOrder() {
+		status := state.Snapshot().Nodes[nodeID].Status
+		if (status == workflowruntime.NodePending || status == workflowruntime.NodeReady) && remainingDependencies[nodeID] == 0 {
+			if status == workflowruntime.NodePending {
+				if err := state.TransitionNode(nodeID, workflowruntime.NodeReady); err != nil {
+					return failRun(state, results, err)
+				}
+			}
+			ready = append(ready, nodeID)
 		}
 	}
 
@@ -130,10 +183,17 @@ func (scheduler *Scheduler) RunWithEvents(ctx context.Context, runID string, gra
 		checkpointVersions = make(map[string]int64, graph.Len())
 		startedAt = make(map[string]time.Time, graph.Len())
 		checkpointAttempts = make(map[string][]workflowruntime.Attempt, graph.Len())
+		if resume != nil {
+			for nodeID, version := range resume.CheckpointVersion {
+				checkpointVersions[nodeID] = version
+			}
+			for nodeID, attempts := range resume.Attempts {
+				checkpointAttempts[nodeID] = append([]workflowruntime.Attempt(nil), attempts...)
+			}
+		}
 	}
 	inFlight := 0
 	waitingRetries := 0
-	completed := 0
 
 	for {
 		if ctx.Err() != nil {
