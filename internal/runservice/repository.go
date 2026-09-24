@@ -56,6 +56,7 @@ type NodeClaim struct {
 	ExpectedVersion            int64
 	LogicalExecutionGeneration int64
 	ExecutionKey               string
+	ExpectedExecutionKey       string
 }
 
 // Repository is the persistence boundary owned by the run service domain.

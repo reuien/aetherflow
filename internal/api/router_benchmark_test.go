@@ -79,5 +79,8 @@ func (benchmarkRunService) ResumePlan(string) (runservice.ResumePlan, error) {
 func (benchmarkRunService) PrepareResume(string) (runservice.ResumePreparation, error) {
 	return runservice.ResumePreparation{}, nil
 }
+func (benchmarkRunService) Resume(string) (runservice.ResumePreparation, error) {
+	return runservice.ResumePreparation{}, nil
+}
 
 func (benchmarkRunService) Cancel(string) error { return nil }

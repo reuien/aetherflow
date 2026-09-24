@@ -30,6 +30,7 @@ var (
 	ErrPersistence         = errors.New("run persistence unavailable")
 	ErrResumeUnsafe        = errors.New("resume is unsafe for one or more nodes")
 	ErrResumeManualReview  = errors.New("resume requires manual review")
+	ErrResumeConflict      = errors.New("resume ownership conflict")
 )
 
 var fallbackIDSequence atomic.Uint64
@@ -49,13 +50,14 @@ func (runner RunnerFunc) Run(ctx context.Context, graph *dag.Graph, input map[st
 }
 
 type Config struct {
-	MaxRecords         int
-	MaxConcurrent      int
-	PersistenceTimeout time.Duration
-	IDGenerator        func() string
-	Logger             *slog.Logger
-	Repository         Repository
-	CapabilityResolver interface{ SupportsIdempotency(workflow.Node) bool }
+	MaxRecords             int
+	MaxConcurrent          int
+	PersistenceTimeout     time.Duration
+	IDGenerator            func() string
+	Logger                 *slog.Logger
+	Repository             Repository
+	CapabilityResolver     interface{ SupportsIdempotency(workflow.Node) bool }
+	ResumeExecutionEnabled bool
 }
 
 type SubmitRequest struct {

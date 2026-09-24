@@ -192,7 +192,11 @@ func TestNodeCheckpointIsAtomicAndVersioned(t *testing.T) {
 	if _, err := repository.SaveNodeCheckpoint(ctx, runservice.NodeCheckpoint{RunID: claimRun.Record.ID, NodeID: "answer", Status: workflowruntime.NodeRunning, Attempts: []workflowruntime.Attempt{{Number: 1, Status: workflowruntime.NodeRunning}}}, 0); err != nil {
 		t.Fatal(err)
 	}
-	claimedNode, err := repository.ClaimNode(ctx, runservice.NodeClaim{RunID: claimRun.Record.ID, NodeID: "answer", Owner: "resume-a", LeaseUntil: leaseUntil, ExpectedVersion: 1, LogicalExecutionGeneration: 0, ExecutionKey: runservice.StableNodeExecutionKey(claimRun.Record.ID, "answer", 0)})
+	if _, err := repository.ClaimRun(ctx, claimRun.Record.ID, "resume-a", leaseUntil); err != nil {
+		t.Fatal(err)
+	}
+	claimKey := runservice.StableNodeExecutionKey(claimRun.Record.ID, "answer", 0)
+	claimedNode, err := repository.ClaimNode(ctx, runservice.NodeClaim{RunID: claimRun.Record.ID, NodeID: "answer", Owner: "resume-a", LeaseUntil: leaseUntil, ExpectedVersion: 1, LogicalExecutionGeneration: 0, ExecutionKey: claimKey, ExpectedExecutionKey: claimKey})
 	if err != nil || claimedNode.Status != workflowruntime.NodeRunning || claimedNode.Version != 2 || claimedNode.ExecutionKey == "" {
 		t.Fatalf("ClaimNode() = (%+v, %v)", claimedNode, err)
 	}

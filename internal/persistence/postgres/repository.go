@@ -69,11 +69,13 @@ set status = 'RUNNING', claim_owner = $3, claim_lease_until = $4,
     logical_execution_generation = $5, execution_key = $6,
     version = version + 1, updated_at = now()
 where run_id = $1 and node_id = $2 and version = $7
+  and exists (select 1 from workflow_runs where id = $1 and resume_owner = $3)
   and status in ('PENDING', 'READY', 'RUNNING', 'RETRYING')
   and (claim_owner is null or claim_lease_until < now() or claim_owner = $3)
+  and (execution_key is null or execution_key = $8)
 returning run_id, node_id, status, attempts, output, usage, error, version,
           started_at, completed_at, logical_execution_generation, execution_key`,
-		claim.RunID, claim.NodeID, claim.Owner, claim.LeaseUntil, claim.LogicalExecutionGeneration, claim.ExecutionKey, claim.ExpectedVersion).
+		claim.RunID, claim.NodeID, claim.Owner, claim.LeaseUntil, claim.LogicalExecutionGeneration, claim.ExecutionKey, claim.ExpectedVersion, claim.ExpectedExecutionKey).
 		Scan(&checkpoint.RunID, &checkpoint.NodeID, &status, &attempts, &output, &usage, &checkpoint.Error, &checkpoint.Version, &checkpoint.StartedAt, &checkpoint.CompletedAt, &checkpoint.LogicalExecutionGeneration, &checkpoint.ExecutionKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return runservice.NodeCheckpoint{}, runservice.ErrVersionConflict

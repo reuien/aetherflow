@@ -19,6 +19,7 @@ type RunService interface {
 	Checkpoints(string) ([]runservice.NodeCheckpoint, error)
 	ResumePlan(string) (runservice.ResumePlan, error)
 	PrepareResume(string) (runservice.ResumePreparation, error)
+	Resume(string) (runservice.ResumePreparation, error)
 	Cancel(string) error
 }
 
@@ -213,7 +214,7 @@ func (handler *Handler) resumePlan(writer http.ResponseWriter, request *http.Req
 }
 
 func (handler *Handler) resume(writer http.ResponseWriter, request *http.Request) {
-	preparation, err := handler.service.PrepareResume(request.PathValue("id"))
+	preparation, err := handler.service.Resume(request.PathValue("id"))
 	if err != nil {
 		handler.writeServiceError(writer, err)
 		return
@@ -244,6 +245,8 @@ func (handler *Handler) writeServiceError(writer http.ResponseWriter, err error)
 		writeError(writer, http.StatusConflict, "resume_manual_review", err)
 	case errors.Is(err, runservice.ErrResumeUnsafe):
 		writeError(writer, http.StatusUnprocessableEntity, "resume_unsafe", err)
+	case errors.Is(err, runservice.ErrResumeConflict):
+		writeError(writer, http.StatusConflict, "resume_conflict", err)
 	case errors.Is(err, runservice.ErrPersistence):
 		writeError(writer, http.StatusServiceUnavailable, errorCodeServiceUnavailable, runservice.ErrPersistence)
 	case errors.Is(err, runservice.ErrReconstructionUnavailable):

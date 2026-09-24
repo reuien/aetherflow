@@ -272,6 +272,9 @@ func (service errorRunService) ResumePlan(string) (runservice.ResumePlan, error)
 func (service errorRunService) PrepareResume(string) (runservice.ResumePreparation, error) {
 	return runservice.ResumePreparation{}, service.err
 }
+func (service errorRunService) Resume(string) (runservice.ResumePreparation, error) {
+	return runservice.ResumePreparation{}, service.err
+}
 
 func (service errorRunService) Cancel(string) error { return service.err }
 
@@ -293,6 +296,9 @@ func (service reconstructionAPIService) ResumePlan(string) (runservice.ResumePla
 	return service.plan, nil
 }
 func (service reconstructionAPIService) PrepareResume(string) (runservice.ResumePreparation, error) {
+	return runservice.ResumePreparation{Plan: service.plan, ExecutionEnabled: false}, nil
+}
+func (service reconstructionAPIService) Resume(string) (runservice.ResumePreparation, error) {
 	return runservice.ResumePreparation{Plan: service.plan, ExecutionEnabled: false}, nil
 }
 func (reconstructionAPIService) Cancel(string) error { return nil }
