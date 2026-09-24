@@ -61,6 +61,10 @@ const (
 	errorCodeIdempotencyConflict = "idempotency_conflict"
 	errorCodeRunTerminal         = "run_already_terminal"
 	errorCodeServiceUnavailable  = "service_unavailable"
+	errorCodeResumeManualReview  = "resume_manual_review"
+	errorCodeResumeUnsafe        = "resume_unsafe"
+	errorCodeResumeConflict      = "resume_conflict"
+	errorCodeCorruptCheckpoint   = "corrupt_checkpoint"
 )
 
 const overviewPage = `<!doctype html>
@@ -153,29 +157,29 @@ func (handler *Handler) health(writer http.ResponseWriter, _ *http.Request) {
 func (handler *Handler) submit(writer http.ResponseWriter, request *http.Request) {
 	idempotencyKey := request.Header.Get("Idempotency-Key")
 	if idempotencyKey == "" {
-		writeError(writer, http.StatusBadRequest, errorCodeIdempotencyRequired, runservice.ErrIdempotencyRequired)
+		handler.writeError(request, writer, http.StatusBadRequest, errorCodeIdempotencyRequired, runservice.ErrIdempotencyRequired)
 		return
 	}
 	var payload submitRequest
 	if err := decodeStrictJSON(writer, request, handler.maxRequestBytes, &payload); err != nil {
 		var maxBytesError *http.MaxBytesError
 		if errors.As(err, &maxBytesError) {
-			writeError(writer, http.StatusRequestEntityTooLarge, errorCodeRequestTooLarge, err)
+			handler.writeDiagnosticError(request, writer, http.StatusRequestEntityTooLarge, errorCodeRequestTooLarge, errors.New("request body is too large"), err)
 			return
 		}
-		writeError(writer, http.StatusBadRequest, errorCodeInvalidRequest, err)
+		handler.writeDiagnosticError(request, writer, http.StatusBadRequest, errorCodeInvalidRequest, errors.New("request body is invalid"), err)
 		return
 	}
 	definition, err := workflow.Parse(payload.Workflow, workflow.FormatJSON)
 	if err != nil {
-		writeError(writer, http.StatusBadRequest, errorCodeInvalidWorkflow, err)
+		handler.writeDiagnosticError(request, writer, http.StatusBadRequest, errorCodeInvalidWorkflow, errors.New("workflow definition is invalid"), err)
 		return
 	}
 	record, created, err := handler.service.Submit(runservice.SubmitRequest{
 		IdempotencyKey: idempotencyKey, Definition: definition, Input: payload.Input,
 	})
 	if err != nil {
-		handler.writeServiceError(writer, err)
+		handler.writeServiceError(request, writer, err)
 		return
 	}
 	status := http.StatusOK
@@ -189,7 +193,7 @@ func (handler *Handler) submit(writer http.ResponseWriter, request *http.Request
 func (handler *Handler) get(writer http.ResponseWriter, request *http.Request) {
 	record, err := handler.service.Get(request.PathValue("id"))
 	if err != nil {
-		handler.writeServiceError(writer, err)
+		handler.writeServiceError(request, writer, err)
 		return
 	}
 	writeJSON(writer, http.StatusOK, record)
@@ -198,7 +202,7 @@ func (handler *Handler) get(writer http.ResponseWriter, request *http.Request) {
 func (handler *Handler) checkpoints(writer http.ResponseWriter, request *http.Request) {
 	checkpoints, err := handler.service.Checkpoints(request.PathValue("id"))
 	if err != nil {
-		handler.writeServiceError(writer, err)
+		handler.writeServiceError(request, writer, err)
 		return
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"run_id": request.PathValue("id"), "checkpoints": checkpoints})
@@ -207,7 +211,7 @@ func (handler *Handler) checkpoints(writer http.ResponseWriter, request *http.Re
 func (handler *Handler) resumePlan(writer http.ResponseWriter, request *http.Request) {
 	plan, err := handler.service.ResumePlan(request.PathValue("id"))
 	if err != nil {
-		handler.writeServiceError(writer, err)
+		handler.writeServiceError(request, writer, err)
 		return
 	}
 	writeJSON(writer, http.StatusOK, plan)
@@ -216,7 +220,7 @@ func (handler *Handler) resumePlan(writer http.ResponseWriter, request *http.Req
 func (handler *Handler) resume(writer http.ResponseWriter, request *http.Request) {
 	preparation, err := handler.service.Resume(request.PathValue("id"))
 	if err != nil {
-		handler.writeServiceError(writer, err)
+		handler.writeServiceError(request, writer, err)
 		return
 	}
 	writeJSON(writer, http.StatusOK, preparation)
@@ -225,41 +229,51 @@ func (handler *Handler) resume(writer http.ResponseWriter, request *http.Request
 func (handler *Handler) cancel(writer http.ResponseWriter, request *http.Request) {
 	runID := request.PathValue("id")
 	if err := handler.service.Cancel(runID); err != nil {
-		handler.writeServiceError(writer, err)
+		handler.writeServiceError(request, writer, err)
 		return
 	}
 	writeJSON(writer, http.StatusAccepted, map[string]string{"id": runID, "status": "cancellation_requested"})
 }
 
-func (handler *Handler) writeServiceError(writer http.ResponseWriter, err error) {
+func (handler *Handler) writeServiceError(request *http.Request, writer http.ResponseWriter, err error) {
+	handler.logger.Error("http request failed", "method", request.Method, "path", request.URL.Path, "error", err)
 	switch {
 	case errors.Is(err, runservice.ErrRunNotFound):
-		writeError(writer, http.StatusNotFound, errorCodeRunNotFound, err)
+		handler.writeError(request, writer, http.StatusNotFound, errorCodeRunNotFound, errors.New("run not found"))
 	case errors.Is(err, runservice.ErrCapacity):
-		writeError(writer, http.StatusTooManyRequests, errorCodeCapacityExceeded, err)
+		handler.writeError(request, writer, http.StatusTooManyRequests, errorCodeCapacityExceeded, errors.New("service capacity exceeded"))
 	case errors.Is(err, runservice.ErrIdempotencyConflict):
-		writeError(writer, http.StatusConflict, errorCodeIdempotencyConflict, err)
+		handler.writeError(request, writer, http.StatusConflict, errorCodeIdempotencyConflict, errors.New("idempotency key conflicts with an existing request"))
 	case errors.Is(err, runservice.ErrRunTerminal):
-		writeError(writer, http.StatusConflict, errorCodeRunTerminal, err)
+		handler.writeError(request, writer, http.StatusConflict, errorCodeRunTerminal, errors.New("run is already terminal"))
 	case errors.Is(err, runservice.ErrResumeManualReview):
-		writeError(writer, http.StatusConflict, "resume_manual_review", err)
+		handler.writeError(request, writer, http.StatusConflict, errorCodeResumeManualReview, errors.New("resume requires manual review"))
 	case errors.Is(err, runservice.ErrResumeUnsafe):
-		writeError(writer, http.StatusUnprocessableEntity, "resume_unsafe", err)
+		handler.writeError(request, writer, http.StatusUnprocessableEntity, errorCodeResumeUnsafe, errors.New("resume safety requirements are not satisfied"))
 	case errors.Is(err, runservice.ErrResumeConflict):
-		writeError(writer, http.StatusConflict, "resume_conflict", err)
+		handler.writeError(request, writer, http.StatusConflict, errorCodeResumeConflict, errors.New("another resume operation owns this run"))
 	case errors.Is(err, runservice.ErrPersistence):
-		writeError(writer, http.StatusServiceUnavailable, errorCodeServiceUnavailable, runservice.ErrPersistence)
+		handler.writeError(request, writer, http.StatusServiceUnavailable, errorCodeServiceUnavailable, errors.New("persistence service unavailable"))
 	case errors.Is(err, runservice.ErrReconstructionUnavailable):
-		writeError(writer, http.StatusServiceUnavailable, errorCodeServiceUnavailable, err)
+		handler.writeError(request, writer, http.StatusServiceUnavailable, errorCodeServiceUnavailable, errors.New("resume service unavailable"))
 	case errors.Is(err, runservice.ErrCorruptCheckpoint):
-		writeError(writer, http.StatusInternalServerError, errorCodeServiceUnavailable, runservice.ErrCorruptCheckpoint)
+		handler.writeError(request, writer, http.StatusInternalServerError, errorCodeCorruptCheckpoint, errors.New("durable run state is invalid"))
 	case errors.Is(err, runservice.ErrIdempotencyRequired):
-		writeError(writer, http.StatusBadRequest, errorCodeIdempotencyRequired, err)
+		handler.writeError(request, writer, http.StatusBadRequest, errorCodeIdempotencyRequired, errors.New("Idempotency-Key header is required"))
 	case errors.Is(err, workflow.ErrInvalidInput):
-		writeError(writer, http.StatusBadRequest, errorCodeInvalidInput, err)
+		handler.writeError(request, writer, http.StatusBadRequest, errorCodeInvalidInput, errors.New("workflow input is invalid"))
 	default:
-		writeError(writer, http.StatusBadRequest, errorCodeInvalidWorkflow, err)
+		handler.writeError(request, writer, http.StatusBadRequest, errorCodeInvalidWorkflow, errors.New("workflow request is invalid"))
 	}
+}
+
+func (handler *Handler) writeError(request *http.Request, writer http.ResponseWriter, status int, code string, publicMessage error) {
+	handler.writeDiagnosticError(request, writer, status, code, publicMessage, publicMessage)
+}
+
+func (handler *Handler) writeDiagnosticError(request *http.Request, writer http.ResponseWriter, status int, code string, publicMessage, diagnostic error) {
+	handler.logger.Error("http request failed", "method", request.Method, "path", request.URL.Path, "status", status, "code", code, "error", diagnostic)
+	writeError(writer, status, code, publicMessage)
 }
 
 func (handler *Handler) accessLog(next http.Handler) http.Handler {

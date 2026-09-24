@@ -71,4 +71,5 @@ type Repository interface {
 	ClaimRun(context.Context, string, string, time.Time) (RunClaim, error)
 	ReleaseRun(context.Context, string, string) error
 	ClaimNode(context.Context, NodeClaim) (NodeCheckpoint, error)
+	SaveResumeAttempt(context.Context, NodeCheckpoint, int64, string) (NodeCheckpoint, error)
 }

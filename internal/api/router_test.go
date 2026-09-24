@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -72,6 +73,25 @@ func TestRunAPI_ReturnsServiceUnavailableForPersistenceFailure(t *testing.T) {
 	decodeResponse(t, response, &responseError)
 	if response.Code != http.StatusServiceUnavailable || responseError.Code != errorCodeServiceUnavailable {
 		t.Fatalf("response = status %d, body %+v", response.Code, responseError)
+	}
+}
+
+func TestRunAPI_HidesInternalServiceErrorAndLogsIt(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	handler, err := New(errorRunService{err: fmt.Errorf("%w: database password=secret: connection refused", runservice.ErrPersistence)}, Config{
+		MaxRequestBytes: 1 << 20,
+		Logger:          slog.New(slog.NewJSONHandler(&logs, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := performRequest(handler, http.MethodGet, "/v1/runs/secret-run", "", "")
+	if response.Code != http.StatusServiceUnavailable || strings.Contains(response.Body.String(), "password") {
+		t.Fatalf("response leaked internal error: status=%d body=%s", response.Code, response.Body.String())
+	}
+	if !strings.Contains(logs.String(), "database password=secret") {
+		t.Fatalf("logs do not contain diagnostic error: %s", logs.String())
 	}
 }
 

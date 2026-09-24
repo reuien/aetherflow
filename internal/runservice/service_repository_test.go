@@ -224,6 +224,18 @@ func (repository *memoryRepository) ClaimNode(_ context.Context, claim NodeClaim
 	return NodeCheckpoint{RunID: claim.RunID, NodeID: claim.NodeID, Status: workflowruntime.NodeRunning, Version: claim.ExpectedVersion + 1, ExecutionKey: claim.ExecutionKey, LogicalExecutionGeneration: claim.LogicalExecutionGeneration}, nil
 }
 
+func (repository *memoryRepository) SaveResumeAttempt(_ context.Context, checkpoint NodeCheckpoint, expectedVersion int64, _ string) (NodeCheckpoint, error) {
+	repository.mu.Lock()
+	defer repository.mu.Unlock()
+	current := repository.checkpoints[checkpoint.RunID][checkpoint.NodeID]
+	if current.Version != expectedVersion {
+		return NodeCheckpoint{}, ErrVersionConflict
+	}
+	checkpoint.Version = expectedVersion + 1
+	repository.checkpoints[checkpoint.RunID][checkpoint.NodeID] = checkpoint
+	return checkpoint, nil
+}
+
 func validRunTransition(current, next workflowruntime.RunStatus) bool {
 	switch current {
 	case workflowruntime.RunPending:

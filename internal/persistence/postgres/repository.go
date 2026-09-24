@@ -98,6 +98,29 @@ returning run_id, node_id, status, attempts, output, usage, error, version,
 	return checkpoint, nil
 }
 
+func (repository *RunRepository) SaveResumeAttempt(ctx context.Context, checkpoint runservice.NodeCheckpoint, expectedVersion int64, owner string) (runservice.NodeCheckpoint, error) {
+	attempts, err := json.Marshal(checkpoint.Attempts)
+	if err != nil {
+		return runservice.NodeCheckpoint{}, fmt.Errorf("postgres: encode resume attempts: %w", err)
+	}
+	var rowData postgresql.WorkflowRunNode
+	err = repository.pool.QueryRow(ctx, `update workflow_run_nodes
+set attempts = $3, started_at = $4, version = version + 1, updated_at = now()
+where run_id = $1 and node_id = $2 and version = $5 and status = 'RUNNING' and claim_owner = $6
+returning run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at, logical_execution_generation, execution_key, claim_owner, claim_lease_until`,
+		checkpoint.RunID, checkpoint.NodeID, attempts, nullableTime(checkpoint.StartedAt), expectedVersion, owner).Scan(
+		&rowData.RunID, &rowData.NodeID, &rowData.Status, &rowData.Attempts, &rowData.Output, &rowData.Usage, &rowData.Error,
+		&rowData.Version, &rowData.CreatedAt, &rowData.StartedAt, &rowData.CompletedAt, &rowData.UpdatedAt,
+		&rowData.LogicalExecutionGeneration, &rowData.ExecutionKey, &rowData.ClaimOwner, &rowData.ClaimLeaseUntil)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return runservice.NodeCheckpoint{}, runservice.ErrVersionConflict
+	}
+	if err != nil {
+		return runservice.NodeCheckpoint{}, fmt.Errorf("postgres: save resume attempt: %w", err)
+	}
+	return decodeNodeCheckpoint(rowData)
+}
+
 func (repository *RunRepository) Create(ctx context.Context, run runservice.PersistedRun) (runservice.PersistedRun, bool, error) {
 	parameters, err := createRunParams(run)
 	if err != nil {
