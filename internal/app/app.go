@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/reuien/aetherflow/internal/aigateway"
 	"github.com/reuien/aetherflow/internal/api"
 	"github.com/reuien/aetherflow/internal/executor"
 	postgresstore "github.com/reuien/aetherflow/internal/persistence/postgres"
@@ -61,7 +62,18 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		if err := registry.Register(workflow.NodeTypeLLM, deepSeekExecutor); err != nil {
+		aiGateway, err := aigateway.New(deepSeekExecutor.Name())
+		if err != nil {
+			return err
+		}
+		if err := aiGateway.Register(deepSeekExecutor); err != nil {
+			return err
+		}
+		gatewayExecutor, err := executor.NewGatewayExecutor(aiGateway)
+		if err != nil {
+			return err
+		}
+		if err := registry.Register(workflow.NodeTypeLLM, gatewayExecutor); err != nil {
 			return err
 		}
 	} else {

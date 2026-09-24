@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/reuien/aetherflow/internal/aigateway"
 	"github.com/reuien/aetherflow/internal/workflow"
 )
 
@@ -28,6 +29,9 @@ type DeepSeekConfig struct {
 type DeepSeekExecutor struct {
 	config DeepSeekConfig
 }
+
+// Name identifies this implementation to the AI Gateway.
+func (deepSeekExecutor *DeepSeekExecutor) Name() string { return "deepseek" }
 
 type deepSeekMessage struct {
 	Role    string `json:"role"`
@@ -97,49 +101,71 @@ func (deepSeekExecutor *DeepSeekExecutor) Execute(ctx context.Context, request R
 	if err != nil {
 		return Result{}, err
 	}
-	messages := make([]deepSeekMessage, 0, 2)
+	messages := make([]aigateway.Message, 0, 2)
 	if request.Node.SystemPrompt != "" {
-		messages = append(messages, deepSeekMessage{Role: "system", Content: request.Node.SystemPrompt})
+		messages = append(messages, aigateway.Message{Role: "system", Content: request.Node.SystemPrompt})
 	}
-	messages = append(messages, deepSeekMessage{Role: "user", Content: userPrompt})
+	messages = append(messages, aigateway.Message{Role: "user", Content: userPrompt})
+	response, err := deepSeekExecutor.Generate(ctx, aigateway.GenerateRequest{Model: model, Messages: messages, IdempotencyKey: request.IdempotencyKey})
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Output: response.Content, Usage: Usage{
+		InputTokens: response.Usage.InputTokens, OutputTokens: response.Usage.OutputTokens,
+		CachedInputTokens: response.Usage.CachedInputTokens, ReasoningTokens: response.Usage.ReasoningTokens,
+	}}, nil
+}
+
+func (deepSeekExecutor *DeepSeekExecutor) Generate(ctx context.Context, request aigateway.GenerateRequest) (aigateway.GenerateResponse, error) {
+	model := request.Model
+	if model == "" {
+		model = deepSeekExecutor.config.DefaultModel
+	}
+	if len(request.Messages) == 0 {
+		return aigateway.GenerateResponse{}, errors.New("executor: DeepSeek messages are required")
+	}
+	messages := make([]deepSeekMessage, 0, len(request.Messages))
+	for _, message := range request.Messages {
+		messages = append(messages, deepSeekMessage{Role: message.Role, Content: message.Content})
+	}
 	payload, err := json.Marshal(deepSeekChatRequest{Model: model, Messages: messages, Stream: false})
 	if err != nil {
-		return Result{}, fmt.Errorf("executor: encode DeepSeek request: %w", err)
+		return aigateway.GenerateResponse{}, fmt.Errorf("executor: encode DeepSeek request: %w", err)
 	}
 
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, deepSeekExecutor.config.Endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return Result{}, fmt.Errorf("executor: create DeepSeek request: %w", err)
+		return aigateway.GenerateResponse{}, fmt.Errorf("executor: create DeepSeek request: %w", err)
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Authorization", "Bearer "+deepSeekExecutor.config.APIKey)
 	response, err := deepSeekExecutor.config.Client.Do(httpRequest)
 	if err != nil {
-		return Result{}, fmt.Errorf("executor: perform DeepSeek request: %w", err)
+		return aigateway.GenerateResponse{}, fmt.Errorf("executor: perform DeepSeek request: %w", err)
 	}
 	defer response.Body.Close()
 	responseBody, err := readLimited(response.Body, deepSeekExecutor.config.MaxResponseBytes)
 	if err != nil {
-		return Result{}, err
+		return aigateway.GenerateResponse{}, err
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		statusError := HTTPStatusError{StatusCode: response.StatusCode, Body: string(responseBody)}
 		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500 {
-			return Result{}, Retryable(statusError)
+			return aigateway.GenerateResponse{}, Retryable(statusError)
 		}
-		return Result{}, statusError
+		return aigateway.GenerateResponse{}, statusError
 	}
 
 	var completion deepSeekChatResponse
 	if err := json.Unmarshal(responseBody, &completion); err != nil {
-		return Result{}, fmt.Errorf("%w: %v", ErrInvalidDeepSeekResponse, err)
+		return aigateway.GenerateResponse{}, fmt.Errorf("%w: %v", ErrInvalidDeepSeekResponse, err)
 	}
 	if len(completion.Choices) == 0 {
-		return Result{}, fmt.Errorf("%w: response has no choices", ErrInvalidDeepSeekResponse)
+		return aigateway.GenerateResponse{}, fmt.Errorf("%w: response has no choices", ErrInvalidDeepSeekResponse)
 	}
-	return Result{
-		Output: completion.Choices[0].Message.Content,
-		Usage: Usage{
+	return aigateway.GenerateResponse{
+		Provider: deepSeekExecutor.Name(), Model: model, Content: completion.Choices[0].Message.Content,
+		Usage: aigateway.Usage{
 			InputTokens:       completion.Usage.PromptTokens,
 			OutputTokens:      completion.Usage.CompletionTokens,
 			CachedInputTokens: completion.Usage.PromptCacheHitTokens,

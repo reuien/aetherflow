@@ -15,6 +15,7 @@ V0.1 provides:
 - cancellation, node timeout, bounded retry, and idempotent run submission;
 - HTTP nodes with public-network SSRF protection;
 - DeepSeek Chat Completions nodes;
+- provider-neutral AI Gateway contract with a DeepSeek Provider;
 - per-node and aggregate token usage;
 - asynchronous REST API and structured JSON logs;
 - PostgreSQL run persistence with optimistic locking;
@@ -33,7 +34,7 @@ REST API
   -> DAG Compiler
   -> Scheduler
   -> Bounded Worker Pool
-  -> HTTP / DeepSeek Executor
+  -> AI Gateway -> DeepSeek Provider / HTTP Executor
   -> Runtime Events
   -> Atomic PostgreSQL Checkpoints + Token Usage + JSON Logs
 ```

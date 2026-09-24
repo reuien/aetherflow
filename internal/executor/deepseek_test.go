@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/reuien/aetherflow/internal/aigateway"
 	"github.com/reuien/aetherflow/internal/workflow"
 )
 
@@ -38,6 +39,19 @@ func TestDeepSeekExecutorSendsDeepSeekChatRequest(t *testing.T) {
 	}
 	if result.Output != "final answer" || result.Usage.InputTokens != 12 || result.Usage.OutputTokens != 3 || result.Usage.CachedInputTokens != 5 || result.Usage.ReasoningTokens != 2 {
 		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestDeepSeekProviderGeneratesGatewayResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"model":"deepseek-chat","choices":[{"message":{"role":"assistant","content":"gateway answer"}}],"usage":{"prompt_tokens":4,"completion_tokens":3}}`))
+	}))
+	defer server.Close()
+	provider := mustDeepSeekExecutor(t, DeepSeekConfig{Client: server.Client(), Endpoint: server.URL, APIKey: "test", DefaultModel: "deepseek-chat", MaxResponseBytes: 1024})
+	response, err := provider.Generate(context.Background(), aigateway.GenerateRequest{Messages: []aigateway.Message{{Role: "user", Content: "hello"}}})
+	if err != nil || response.Provider != "deepseek" || response.Model != "deepseek-chat" || response.Content != "gateway answer" || response.Usage.InputTokens != 4 {
+		t.Fatalf("Generate() = (%+v, %v)", response, err)
 	}
 }
 
