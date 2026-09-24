@@ -51,3 +51,26 @@ func TestGatewayRejectsDuplicateProvider(t *testing.T) {
 		t.Fatalf("duplicate Register() error = %v", gateway.Register(provider))
 	}
 }
+
+func TestProviderRegistryListsProvidersDeterministically(t *testing.T) {
+	registry := NewProviderRegistry()
+	for _, name := range []string{"openai", "deepseek", "anthropic"} {
+		if err := registry.Register(testProvider{name: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := registry.List()
+	want := []string{"anthropic", "deepseek", "openai"}
+	if len(got) != len(want) {
+		t.Fatalf("List() = %#v", got)
+	}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Fatalf("List() = %#v, want %#v", got, want)
+		}
+	}
+	provider, err := registry.Get("deepseek")
+	if err != nil || provider.Name() != "deepseek" {
+		t.Fatalf("Get() = (%v, %v)", provider, err)
+	}
+}

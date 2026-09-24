@@ -6,8 +6,6 @@ package aigateway
 import (
 	"context"
 	"errors"
-	"fmt"
-	"sync"
 )
 
 var (
@@ -51,8 +49,7 @@ type Provider interface {
 
 // Gateway selects a provider while keeping callers independent of vendor APIs.
 type Gateway struct {
-	mu              sync.RWMutex
-	providers       map[string]Provider
+	registry        ProviderRegistry
 	defaultProvider string
 }
 
@@ -60,32 +57,23 @@ func New(defaultProvider string) (*Gateway, error) {
 	if defaultProvider == "" {
 		return nil, ErrProviderRequired
 	}
-	return &Gateway{providers: make(map[string]Provider), defaultProvider: defaultProvider}, nil
+	return &Gateway{registry: NewProviderRegistry(), defaultProvider: defaultProvider}, nil
 }
 
 func (gateway *Gateway) Register(provider Provider) error {
-	if provider == nil || provider.Name() == "" {
+	if gateway == nil {
 		return ErrProviderRequired
 	}
-	gateway.mu.Lock()
-	defer gateway.mu.Unlock()
-	if _, exists := gateway.providers[provider.Name()]; exists {
-		return fmt.Errorf("%w: %s", ErrProviderExists, provider.Name())
-	}
-	gateway.providers[provider.Name()] = provider
-	return nil
+	return gateway.registry.Register(provider)
 }
 
 func (gateway *Gateway) Generate(ctx context.Context, request GenerateRequest) (GenerateResponse, error) {
 	if gateway == nil {
 		return GenerateResponse{}, ErrProviderRequired
 	}
-	providerName := gateway.defaultProvider
-	gateway.mu.RLock()
-	provider := gateway.providers[providerName]
-	gateway.mu.RUnlock()
-	if provider == nil {
-		return GenerateResponse{}, fmt.Errorf("%w: %s", ErrProviderNotFound, providerName)
+	provider, err := gateway.registry.Get(gateway.defaultProvider)
+	if err != nil {
+		return GenerateResponse{}, err
 	}
 	return provider.Generate(ctx, request)
 }
