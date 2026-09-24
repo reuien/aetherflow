@@ -221,7 +221,18 @@ func (repository *memoryRepository) ClaimRun(_ context.Context, runID, owner str
 func (repository *memoryRepository) ReleaseRun(_ context.Context, _, _ string) error { return nil }
 
 func (repository *memoryRepository) ClaimNode(_ context.Context, claim NodeClaim) (NodeCheckpoint, error) {
-	return NodeCheckpoint{RunID: claim.RunID, NodeID: claim.NodeID, Status: workflowruntime.NodeRunning, Version: claim.ExpectedVersion + 1, ExecutionKey: claim.ExecutionKey, LogicalExecutionGeneration: claim.LogicalExecutionGeneration}, nil
+	repository.mu.Lock()
+	defer repository.mu.Unlock()
+	current := repository.checkpoints[claim.RunID][claim.NodeID]
+	if current.Version != claim.ExpectedVersion || (current.ExecutionKey != "" && current.ExecutionKey != claim.ExpectedExecutionKey) {
+		return NodeCheckpoint{}, ErrVersionConflict
+	}
+	current.Status = workflowruntime.NodeRunning
+	current.Version++
+	current.ExecutionKey = claim.ExecutionKey
+	current.LogicalExecutionGeneration = claim.LogicalExecutionGeneration
+	repository.checkpoints[claim.RunID][claim.NodeID] = current
+	return current, nil
 }
 
 func (repository *memoryRepository) SaveResumeAttempt(_ context.Context, checkpoint NodeCheckpoint, expectedVersion int64, _ string) (NodeCheckpoint, error) {

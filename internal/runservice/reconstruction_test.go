@@ -162,6 +162,29 @@ func TestPrepareResumeRejectsUnknownInterruptedNode(t *testing.T) {
 	}
 }
 
+func TestResumeGatePersistsClaimAndAttemptBeforeExecutor(t *testing.T) {
+	t.Parallel()
+	repository := reconstructionRepository(t)
+	repository.checkpoints["reconstruction-run"] = map[string]NodeCheckpoint{
+		"search": {RunID: "reconstruction-run", NodeID: "search", Status: workflowruntime.NodeRunning, Version: 1, Attempts: []workflowruntime.Attempt{{Number: 1, Status: workflowruntime.NodeRunning}}},
+	}
+	service := newRepositoryTestService(t, repository, RunnerFunc(func(context.Context, *dag.Graph, map[string]any) (scheduler.RunResult, error) {
+		t.Fatal("executor runner called while execution gate is disabled")
+		return scheduler.RunResult{}, nil
+	}))
+	preparation, err := service.Resume("reconstruction-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preparation.ExecutionEnabled || preparation.OwnerID == "" {
+		t.Fatalf("preparation = %+v", preparation)
+	}
+	checkpoint := repository.checkpoints["reconstruction-run"]["search"]
+	if len(checkpoint.Attempts) != 2 || checkpoint.Attempts[1].Trigger != workflowruntime.AttemptResume {
+		t.Fatalf("checkpoint attempts = %+v", checkpoint.Attempts)
+	}
+}
+
 func reconstructionRepository(t *testing.T) *memoryRepository {
 	t.Helper()
 	return newMemoryRepository(PersistedRun{

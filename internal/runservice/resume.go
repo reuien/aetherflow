@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	runtime "github.com/reuien/aetherflow/internal/runtime"
 	"github.com/reuien/aetherflow/internal/workflow"
 )
 
@@ -58,15 +59,60 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
 		return ResumePreparation{}, err
 	}
+	if err := service.prepareResumeNodes(ctx, runID, ownerID, &preparation.Plan); err != nil {
+		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+		return ResumePreparation{}, err
+	}
 	preparation.OwnerID = claim.Owner
 	preparation.ExecutionEnabled = service.config.ResumeExecutionEnabled
-	if !service.config.ResumeExecutionEnabled {
-		if err := service.repository.ReleaseRun(ctx, runID, ownerID); err != nil {
-			return ResumePreparation{}, persistenceError(err)
-		}
-		preparation.OwnerID = ""
-	}
 	return preparation, nil
+}
+
+// prepareResumeNodes durably claims interrupted candidates and records the
+// resumed attempt before the execution gate. It deliberately stops before an
+// Executor while ResumeExecutionEnabled is false.
+func (service *Service) prepareResumeNodes(ctx context.Context, runID, ownerID string, plan *ResumePlan) error {
+	checkpoints, err := service.reconstructor.Checkpoints(ctx, runID)
+	if err != nil {
+		return persistenceError(err)
+	}
+	byNode := make(map[string]NodeCheckpoint, len(checkpoints))
+	for _, checkpoint := range checkpoints {
+		byNode[checkpoint.NodeID] = checkpoint
+	}
+	for index := range plan.Nodes {
+		node := &plan.Nodes[index]
+		if node.Decision != ResumeReady {
+			continue
+		}
+		checkpoint, exists := byNode[node.NodeID]
+		if !exists || (checkpoint.Status != runtime.NodeRunning && checkpoint.Status != runtime.NodeRetrying) {
+			continue
+		}
+		claimed, err := service.repository.ClaimNode(ctx, NodeClaim{
+			RunID: runID, NodeID: node.NodeID, Owner: ownerID,
+			LeaseUntil: time.Now().UTC().Add(30 * time.Second), ExpectedVersion: checkpoint.Version,
+			LogicalExecutionGeneration: node.LogicalExecutionGeneration, ExecutionKey: node.ExecutionKey,
+			ExpectedExecutionKey: checkpoint.ExecutionKey,
+		})
+		if err != nil {
+			return fmt.Errorf("%w: claim node %s", ErrResumeConflict, node.NodeID)
+		}
+		startedAt := time.Now().UTC()
+		attempts := runtime.NewResumeAttempt(claimed.Attempts, node.LogicalExecutionGeneration, startedAt)
+		resumed, err := service.repository.SaveResumeAttempt(ctx, NodeCheckpoint{
+			RunID: runID, NodeID: node.NodeID, Status: runtime.NodeRunning, Attempts: attempts,
+			Output: claimed.Output, Usage: claimed.Usage, Error: claimed.Error, StartedAt: &startedAt,
+			LogicalExecutionGeneration: node.LogicalExecutionGeneration, ExecutionKey: node.ExecutionKey,
+		}, claimed.Version, ownerID)
+		if err != nil {
+			return fmt.Errorf("%w: persist resume attempt for node %s", ErrPersistence, node.NodeID)
+		}
+		if err := ValidateExecutionAuthorization(*node, resumed, ownerID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (service *Service) validateResumePlan(plan *ResumePlan) error {
