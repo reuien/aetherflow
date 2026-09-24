@@ -34,16 +34,20 @@ type WorkflowRun struct {
 }
 
 type WorkflowRunNode struct {
-	RunID       string             `json:"run_id"`
-	NodeID      string             `json:"node_id"`
-	Status      string             `json:"status"`
-	Attempts    []byte             `json:"attempts"`
-	Output      []byte             `json:"output"`
-	Usage       []byte             `json:"usage"`
-	Error       string             `json:"error"`
-	Version     int64              `json:"version"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	StartedAt   pgtype.Timestamptz `json:"started_at"`
-	CompletedAt pgtype.Timestamptz `json:"completed_at"`
-	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+	RunID                      string             `json:"run_id"`
+	NodeID                     string             `json:"node_id"`
+	Status                     string             `json:"status"`
+	Attempts                   []byte             `json:"attempts"`
+	Output                     []byte             `json:"output"`
+	Usage                      []byte             `json:"usage"`
+	Error                      string             `json:"error"`
+	Version                    int64              `json:"version"`
+	CreatedAt                  pgtype.Timestamptz `json:"created_at"`
+	StartedAt                  pgtype.Timestamptz `json:"started_at"`
+	CompletedAt                pgtype.Timestamptz `json:"completed_at"`
+	UpdatedAt                  pgtype.Timestamptz `json:"updated_at"`
+	LogicalExecutionGeneration int64              `json:"logical_execution_generation"`
+	ExecutionKey               *string            `json:"execution_key"`
+	ClaimOwner                 *string            `json:"claim_owner"`
+	ClaimLeaseUntil            pgtype.Timestamptz `json:"claim_lease_until"`
 }

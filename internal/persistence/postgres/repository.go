@@ -317,6 +317,10 @@ func decodeNodeCheckpoint(row postgresql.WorkflowRunNode) (runservice.NodeCheckp
 	checkpoint := runservice.NodeCheckpoint{
 		RunID: row.RunID, NodeID: row.NodeID, Status: workflowruntime.NodeStatus(row.Status),
 		Error: row.Error, Version: row.Version,
+		LogicalExecutionGeneration: row.LogicalExecutionGeneration,
+	}
+	if row.ExecutionKey != nil {
+		checkpoint.ExecutionKey = *row.ExecutionKey
 	}
 	if row.StartedAt.Valid {
 		checkpoint.StartedAt = &row.StartedAt.Time

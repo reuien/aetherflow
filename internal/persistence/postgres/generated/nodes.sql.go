@@ -12,7 +12,7 @@ import (
 )
 
 const getRunNode = `-- name: GetRunNode :one
-select run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at
+select run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at, logical_execution_generation, execution_key, claim_owner, claim_lease_until
 from workflow_run_nodes
 where run_id = $1 and node_id = $2
 `
@@ -38,12 +38,13 @@ func (q *Queries) GetRunNode(ctx context.Context, arg GetRunNodeParams) (Workflo
 		&i.StartedAt,
 		&i.CompletedAt,
 		&i.UpdatedAt,
+		&i.LogicalExecutionGeneration, &i.ExecutionKey, &i.ClaimOwner, &i.ClaimLeaseUntil,
 	)
 	return i, err
 }
 
 const listRunNodes = `-- name: ListRunNodes :many
-select run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at
+select run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at, logical_execution_generation, execution_key, claim_owner, claim_lease_until
 from workflow_run_nodes
 where run_id = $1
 order by node_id
@@ -71,6 +72,7 @@ func (q *Queries) ListRunNodes(ctx context.Context, runID string) ([]WorkflowRun
 			&i.StartedAt,
 			&i.CompletedAt,
 			&i.UpdatedAt,
+			&i.LogicalExecutionGeneration, &i.ExecutionKey, &i.ClaimOwner, &i.ClaimLeaseUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -111,7 +113,7 @@ where workflow_run_nodes.version = $10
     (workflow_run_nodes.status = 'RUNNING' and excluded.status in ('RETRYING', 'SUCCESS', 'FAILED', 'CANCELLED')) or
     (workflow_run_nodes.status = 'RETRYING' and excluded.status in ('RUNNING', 'FAILED', 'CANCELLED'))
   )
-returning run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at
+returning run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at, logical_execution_generation, execution_key, claim_owner, claim_lease_until
 `
 
 type SaveNodeCheckpointParams struct {
@@ -154,6 +156,7 @@ func (q *Queries) SaveNodeCheckpoint(ctx context.Context, arg SaveNodeCheckpoint
 		&i.StartedAt,
 		&i.CompletedAt,
 		&i.UpdatedAt,
+		&i.LogicalExecutionGeneration, &i.ExecutionKey, &i.ClaimOwner, &i.ClaimLeaseUntil,
 	)
 	return i, err
 }
