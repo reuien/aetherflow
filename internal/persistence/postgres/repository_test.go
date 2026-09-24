@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -178,6 +180,32 @@ func TestNodeCheckpointIsAtomicAndVersioned(t *testing.T) {
 	}
 	if _, err := repository.ClaimRun(ctx, run.Record.ID, "resume-b", leaseUntil); !errors.Is(err, runservice.ErrVersionConflict) {
 		t.Fatalf("concurrent ClaimRun() error = %v", err)
+	}
+	concurrentRun := run
+	concurrentRun.Record.ID = "concurrent-claim-run"
+	concurrentRun.IdempotencyKey = "concurrent-claim-request"
+	concurrentRun.RequestFingerprint = []byte("concurrent-claim-fingerprint")
+	if _, _, err := repository.Create(ctx, concurrentRun); err != nil {
+		t.Fatal(err)
+	}
+	var claimMu sync.Mutex
+	winners := 0
+	var wait sync.WaitGroup
+	for index := 0; index < 50; index++ {
+		index := index
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			if _, err := repository.ClaimRun(ctx, concurrentRun.Record.ID, fmt.Sprintf("owner-%d", index), leaseUntil); err == nil {
+				claimMu.Lock()
+				winners++
+				claimMu.Unlock()
+			}
+		}()
+	}
+	wait.Wait()
+	if winners != 1 {
+		t.Fatalf("concurrent ClaimRun() winners = %d, want 1", winners)
 	}
 	if err := repository.ReleaseRun(ctx, run.Record.ID, "resume-a"); err != nil {
 		t.Fatal(err)

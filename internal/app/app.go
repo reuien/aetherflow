@@ -76,7 +76,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		MaxRecords: config.MaxRuns, MaxConcurrent: config.MaxConcurrentRuns,
 		PersistenceTimeout: time.Duration(config.DatabaseQueryMS) * time.Millisecond,
 		Logger:             logger, Repository: runRepository,
-		CapabilityResolver: registry,
+		CapabilityResolver: registry, ResumeExecutionEnabled: config.ResumeExecutionEnabled,
 	})
 	if err != nil {
 		return err

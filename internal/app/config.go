@@ -23,21 +23,22 @@ type LookupEnv func(string) (string, bool)
 
 // Config contains process-level settings for the single-process runtime.
 type Config struct {
-	Address           string `yaml:"address"`
-	DeepSeekAPIKey    string `yaml:"deepseek_api_key"`
-	DeepSeekEndpoint  string `yaml:"deepseek_endpoint"`
-	DeepSeekModel     string `yaml:"deepseek_model"`
-	MaxRuns           int    `yaml:"max_runs"`
-	MaxConcurrentRuns int    `yaml:"max_concurrent_runs"`
-	MaxParallelism    int    `yaml:"max_parallelism"`
-	QueueCapacity     int    `yaml:"queue_capacity"`
-	MaxRequestBytes   int64  `yaml:"max_request_bytes"`
-	MaxResponseBytes  int64  `yaml:"max_response_bytes"`
-	AllowPrivateHTTP  bool   `yaml:"allow_private_http"`
-	DatabaseURL       string `yaml:"database_url"`
-	DatabaseMaxConns  int32  `yaml:"database_max_connections"`
-	DatabaseAcquireMS int64  `yaml:"database_acquire_timeout_ms"`
-	DatabaseQueryMS   int64  `yaml:"database_query_timeout_ms"`
+	Address                string `yaml:"address"`
+	DeepSeekAPIKey         string `yaml:"deepseek_api_key"`
+	DeepSeekEndpoint       string `yaml:"deepseek_endpoint"`
+	DeepSeekModel          string `yaml:"deepseek_model"`
+	MaxRuns                int    `yaml:"max_runs"`
+	MaxConcurrentRuns      int    `yaml:"max_concurrent_runs"`
+	MaxParallelism         int    `yaml:"max_parallelism"`
+	QueueCapacity          int    `yaml:"queue_capacity"`
+	MaxRequestBytes        int64  `yaml:"max_request_bytes"`
+	MaxResponseBytes       int64  `yaml:"max_response_bytes"`
+	AllowPrivateHTTP       bool   `yaml:"allow_private_http"`
+	ResumeExecutionEnabled bool   `yaml:"resume_execution_enabled"`
+	DatabaseURL            string `yaml:"database_url"`
+	DatabaseMaxConns       int32  `yaml:"database_max_connections"`
+	DatabaseAcquireMS      int64  `yaml:"database_acquire_timeout_ms"`
+	DatabaseQueryMS        int64  `yaml:"database_query_timeout_ms"`
 }
 
 // LoadConfig applies defaults, an optional local YAML file, and environment overrides in that order.
@@ -74,6 +75,13 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 	config.DeepSeekEndpoint = valueOrDefault(lookup, "DEEPSEEK_ENDPOINT", config.DeepSeekEndpoint)
 	config.DeepSeekModel = valueOrDefault(lookup, "DEEPSEEK_MODEL", config.DeepSeekModel)
 	config.DatabaseURL = valueOrDefault(lookup, "AETHERFLOW_DATABASE_URL", config.DatabaseURL)
+	if value, exists := lookup("AETHERFLOW_RESUME_EXECUTION_ENABLED"); exists && value != "" {
+		parsed, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, errors.New("app: AETHERFLOW_RESUME_EXECUTION_ENABLED must be true or false")
+		}
+		config.ResumeExecutionEnabled = parsed
+	}
 	if value, exists := lookup("AETHERFLOW_ALLOW_PRIVATE_HTTP"); exists && value != "" {
 		parsed, err := strconv.ParseBool(value)
 		if err != nil {

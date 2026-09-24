@@ -34,6 +34,7 @@ func TestLoadConfigReadsOverrides(t *testing.T) {
 		"AETHERFLOW_ALLOW_PRIVATE_HTTP":       "true",
 		"AETHERFLOW_DATABASE_URL":             "postgres://aetherflow@localhost/aetherflow",
 		"AETHERFLOW_DATABASE_MAX_CONNECTIONS": "4",
+		"AETHERFLOW_RESUME_EXECUTION_ENABLED": "true",
 	}
 	config, err := LoadConfig(func(name string) (string, bool) {
 		value, exists := values[name]
@@ -42,7 +43,7 @@ func TestLoadConfigReadsOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig() error = %v", err)
 	}
-	if config.Address != ":9090" || config.DeepSeekAPIKey != "secret" || config.MaxConcurrentRuns != 4 || config.QueueCapacity != 0 || !config.AllowPrivateHTTP || config.DatabaseMaxConns != 4 {
+	if config.Address != ":9090" || config.DeepSeekAPIKey != "secret" || config.MaxConcurrentRuns != 4 || config.QueueCapacity != 0 || !config.AllowPrivateHTTP || config.DatabaseMaxConns != 4 || !config.ResumeExecutionEnabled {
 		t.Fatalf("LoadConfig() = %+v", config)
 	}
 }
@@ -103,5 +104,17 @@ func TestLoadConfigRejectsInvalidLimits(t *testing.T) {
 				t.Fatal("LoadConfig() error = nil")
 			}
 		})
+	}
+}
+
+func TestLoadConfigRejectsInvalidResumeExecutionFlag(t *testing.T) {
+	_, err := LoadConfig(func(name string) (string, bool) {
+		if name == "AETHERFLOW_RESUME_EXECUTION_ENABLED" {
+			return "maybe", true
+		}
+		return "", false
+	})
+	if err == nil {
+		t.Fatal("LoadConfig() error = nil")
 	}
 }

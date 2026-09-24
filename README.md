@@ -19,10 +19,10 @@ V0.1 provides:
 - asynchronous REST API and structured JSON logs;
 - PostgreSQL run persistence with optimistic locking;
 - atomic per-node checkpoints containing attempts, output, usage, errors, and timestamps;
-- read-only runtime reconstruction and conservative resume plans;
+- runtime reconstruction, conservative resume plans, and policy-aware safe resume;
 - unit, integration, race, and microbenchmark coverage.
 
-Automatic safe resume, MCP, distributed workers, message queues, adaptive routing, OpenTelemetry, and the visual dashboard are deliberately deferred.
+MCP, distributed workers, message queues, adaptive routing, OpenTelemetry, and the visual dashboard are deliberately deferred. Safe Resume is opt-in and remains conservative: exactly-once execution is not assumed.
 
 ## Runtime path
 
@@ -80,6 +80,8 @@ queue_capacity: 8
 max_request_bytes: 1048576
 max_response_bytes: 4194304
 
+resume_execution_enabled: false
+
 allow_private_http: false
 
 database_url: ""
@@ -88,7 +90,7 @@ database_acquire_timeout_ms: 5000
 database_query_timeout_ms: 10000
 ```
 
-Configuration precedence is: defaults, local YAML, then environment variables. `AETHERFLOW_CONFIG` selects another YAML file. Environment overrides include `DEEPSEEK_API_KEY`, `DEEPSEEK_ENDPOINT`, `DEEPSEEK_MODEL`, `AETHERFLOW_ADDRESS`, and each limit shown above.
+Configuration precedence is: defaults, local YAML, then environment variables. `AETHERFLOW_CONFIG` selects another YAML file. Environment overrides include `DEEPSEEK_API_KEY`, `DEEPSEEK_ENDPOINT`, `DEEPSEEK_MODEL`, `AETHERFLOW_ADDRESS`, `AETHERFLOW_RESUME_EXECUTION_ENABLED`, and each limit shown above.
 
 Never commit the local file or place a key in a workflow definition. AetherFlow does not return or log the configured key.
 
@@ -121,7 +123,7 @@ POST   /v1/runs/{id}/resume
 DELETE /v1/runs/{id}
 ```
 
-The resume-plan endpoint is diagnostic and read-only. `POST /resume` currently performs the same fresh reconstruction and safety validation as a dry-run; it does not claim the Run or call an Executor. It classifies durable nodes as `PRESERVE`, `READY`, `BLOCKED`, `REQUIRES_IDEMPOTENCY`, or `MANUAL_REVIEW`. Workflow nodes may declare `execution_policy` as `replay_safe` or `idempotent`; an idempotent HTTP node must also declare `idempotency_header`. An omitted policy is treated as `unknown`.
+The resume-plan endpoint is diagnostic and read-only. `POST /resume` always reloads and re-plans from the latest durable state. With `resume_execution_enabled: false` it stops after validation and ownership preparation; with it enabled, it atomically claims the eligible node, reconstructs the existing Scheduler state, and executes only `replay_safe` or capability-verified `idempotent` nodes. Workflow nodes may declare `execution_policy` as `replay_safe` or `idempotent`; an idempotent HTTP node must also declare `idempotency_header`. An omitted policy is treated as `unknown`.
 
 Error responses contain both a stable machine code and a readable message:
 
@@ -207,7 +209,7 @@ No license has been selected yet.
 
 AetherFlow 是一个使用 Go 编写的高性能 AI 工作流编排与执行引擎。它不是简单的“拖拽节点 + 调用模型 API”演示项目，而是围绕 DAG 调度、并发执行、资源边界、失败处理、状态管理、模型接入和性能分析构建的 AI Infrastructure 项目。
 
-当前版本已经完成 **V0.1 单进程 Runtime**，并进入 PostgreSQL 持久化与恢复基础阶段。Run 权威状态、逐节点原子 Checkpoint 和只读 Runtime Reconstruction 已实现；自动 Safe Resume、MCP、分布式 Worker、消息队列、自适应调度、完整可观测性和前端 Dashboard 尚未实现。
+当前版本已完成 **V0.1 单进程 Runtime**，并完成 **V0.2 持久化与 Safe Resume 基础闭环**：Run 权威状态、逐节点原子 Checkpoint、Runtime Reconstruction、Run/Node 原子抢占、稳定执行键、策略化恢复和现有 Scheduler 复用均已实现。MCP、分布式 Worker、消息队列、自适应调度、完整可观测性和前端 Dashboard 尚未实现。
 
 ## 当前执行链路
 
@@ -419,4 +421,4 @@ Workflow Definition
 → API Result
 ```
 
-这代表 **V0.1 核心 Runtime 已形成可运行闭环**，并具备 Durable Run、Per-node Durable Checkpoint 和 Runtime Reconstruction。它仍不代表完整 V1.0：下一阶段需要显式定义稳定幂等键和恢复命令，才能实现 Safe Resume；当前不会自动重跑崩溃时处于 `RUNNING` 的节点，也不声称 exactly-once。
+这代表 **V0.2 Persistence + Safe Resume 已形成可验证闭环**，具备 Durable Run、Per-node Durable Checkpoint、Runtime Reconstruction、Atomic Claim 和 policy-aware Resume。它仍不代表完整 V1.0：外部副作用必须依赖 replay-safe 或可验证幂等语义，系统不声称 exactly-once。
