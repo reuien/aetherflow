@@ -1,14 +1,17 @@
 package executor
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/reuien/aetherflow/internal/aigateway"
 	"github.com/reuien/aetherflow/internal/workflow"
@@ -172,6 +175,128 @@ func (deepSeekExecutor *DeepSeekExecutor) Generate(ctx context.Context, request 
 			ReasoningTokens:   completion.Usage.CompletionTokensDetails.ReasoningTokens,
 		},
 	}, nil
+}
+
+type deepSeekStream struct {
+	reader    *bufio.Reader
+	closer    func() error
+	provider  string
+	model     string
+	done      bool
+	closeOnce sync.Once
+	closeErr  error
+}
+
+type deepSeekStreamResponse struct {
+	Model   string `json:"model"`
+	Choices []struct {
+		Delta struct {
+			Content string `json:"content"`
+		} `json:"delta"`
+	} `json:"choices"`
+	Usage struct {
+		PromptTokens     int64 `json:"prompt_tokens"`
+		CompletionTokens int64 `json:"completion_tokens"`
+	} `json:"usage"`
+}
+
+func (deepSeekExecutor *DeepSeekExecutor) Stream(ctx context.Context, request aigateway.GenerateRequest) (aigateway.Stream, error) {
+	model := request.Model
+	if model == "" {
+		model = deepSeekExecutor.config.DefaultModel
+	}
+	if len(request.Messages) == 0 {
+		return nil, errors.New("executor: DeepSeek messages are required")
+	}
+	messages := make([]deepSeekMessage, 0, len(request.Messages))
+	for _, message := range request.Messages {
+		messages = append(messages, deepSeekMessage{Role: message.Role, Content: message.Content})
+	}
+	payload, err := json.Marshal(deepSeekChatRequest{Model: model, Messages: messages, Stream: true})
+	if err != nil {
+		return nil, fmt.Errorf("executor: encode DeepSeek stream request: %w", err)
+	}
+	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, deepSeekExecutor.config.Endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return nil, fmt.Errorf("executor: create DeepSeek stream request: %w", err)
+	}
+	httpRequest.Header.Set("Content-Type", "application/json")
+	httpRequest.Header.Set("Authorization", "Bearer "+deepSeekExecutor.config.APIKey)
+	response, err := deepSeekExecutor.config.Client.Do(httpRequest)
+	if err != nil {
+		return nil, fmt.Errorf("executor: perform DeepSeek stream request: %w", err)
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		body, readErr := readLimited(response.Body, deepSeekExecutor.config.MaxResponseBytes)
+		response.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		statusError := HTTPStatusError{StatusCode: response.StatusCode, Body: string(body)}
+		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500 {
+			return nil, Retryable(statusError)
+		}
+		return nil, statusError
+	}
+	return &deepSeekStream{reader: bufio.NewReader(response.Body), closer: response.Body.Close, provider: deepSeekExecutor.Name(), model: model}, nil
+}
+
+func (stream *deepSeekStream) Recv(ctx context.Context) (aigateway.StreamChunk, error) {
+	if stream.done {
+		return aigateway.StreamChunk{}, io.EOF
+	}
+	for {
+		lineCh := make(chan []byte, 1)
+		errCh := make(chan error, 1)
+		go func() {
+			line, err := stream.reader.ReadBytes('\n')
+			if err != nil {
+				errCh <- err
+				return
+			}
+			lineCh <- line
+		}()
+		select {
+		case <-ctx.Done():
+			_ = stream.Close()
+			return aigateway.StreamChunk{}, ctx.Err()
+		case err := <-errCh:
+			if errors.Is(err, io.EOF) {
+				stream.done = true
+				return aigateway.StreamChunk{Provider: stream.provider, Model: stream.model, Done: true}, nil
+			}
+			return aigateway.StreamChunk{}, err
+		case line := <-lineCh:
+			line = bytes.TrimSpace(line)
+			if len(line) == 0 || !bytes.HasPrefix(line, []byte("data:")) {
+				continue
+			}
+			data := bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
+			if bytes.Equal(data, []byte("[DONE]")) {
+				stream.done = true
+				return aigateway.StreamChunk{Provider: stream.provider, Model: stream.model, Done: true}, nil
+			}
+			var chunk deepSeekStreamResponse
+			if err := json.Unmarshal(data, &chunk); err != nil {
+				return aigateway.StreamChunk{}, fmt.Errorf("invalid DeepSeek stream response: %w", err)
+			}
+			result := aigateway.StreamChunk{Provider: stream.provider, Model: stream.model}
+			if chunk.Model != "" {
+				result.Model = chunk.Model
+			}
+			if len(chunk.Choices) > 0 {
+				result.Delta = chunk.Choices[0].Delta.Content
+			}
+			result.Usage = aigateway.Usage{InputTokens: chunk.Usage.PromptTokens, OutputTokens: chunk.Usage.CompletionTokens}
+			return result, nil
+		}
+	}
+}
+
+func (stream *deepSeekStream) Close() error {
+	stream.done = true
+	stream.closeOnce.Do(func() { stream.closeErr = stream.closer() })
+	return stream.closeErr
 }
 
 func buildPrompt(request Request) (string, error) {

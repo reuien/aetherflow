@@ -1,3 +1,4 @@
+// Package dag 负责把工作流定义转换成可执行的节点关系图。
 package dag
 
 import (

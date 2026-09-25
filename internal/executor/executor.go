@@ -1,3 +1,4 @@
+// Package executor 提供节点执行器及其注册表，封装外部调用细节。
 package executor
 
 import (

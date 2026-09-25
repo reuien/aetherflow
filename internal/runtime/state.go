@@ -1,3 +1,4 @@
+// Package runtime 保存 Workflow 和节点在执行过程中的状态模型。
 package runtime
 
 import (

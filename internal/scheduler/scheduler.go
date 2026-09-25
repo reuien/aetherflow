@@ -1,3 +1,4 @@
+// Package scheduler 根据节点依赖安排执行，并控制并发、重试和取消。
 package scheduler
 
 import (

@@ -1,3 +1,4 @@
+// Package runservice 管理 Workflow Run 的生命周期、持久化和恢复入口。
 package runservice
 
 import (

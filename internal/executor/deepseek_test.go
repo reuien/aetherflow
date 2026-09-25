@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -52,6 +53,36 @@ func TestDeepSeekProviderGeneratesGatewayResponse(t *testing.T) {
 	response, err := provider.Generate(context.Background(), aigateway.GenerateRequest{Messages: []aigateway.Message{{Role: "user", Content: "hello"}}})
 	if err != nil || response.Provider != "deepseek" || response.Model != "deepseek-chat" || response.Content != "gateway answer" || response.Usage.InputTokens != 4 {
 		t.Fatalf("Generate() = (%+v, %v)", response, err)
+	}
+}
+
+func TestDeepSeekProviderStreamsSSEChunks(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(writer, "data: {\"model\":\"deepseek-chat\",\"choices\":[{\"delta\":{\"content\":\"hello \"}}]}\n\n")
+		_, _ = io.WriteString(writer, "data: {\"choices\":[{\"delta\":{\"content\":\"world\"}}]}\n\n")
+		_, _ = io.WriteString(writer, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+	provider := mustDeepSeekExecutor(t, DeepSeekConfig{Client: server.Client(), Endpoint: server.URL, APIKey: "test", DefaultModel: "deepseek-chat", MaxResponseBytes: 1024})
+	stream, err := provider.Stream(context.Background(), aigateway.GenerateRequest{Messages: []aigateway.Message{{Role: "user", Content: "hello"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	var content string
+	for {
+		chunk, recvErr := stream.Recv(context.Background())
+		if recvErr != nil {
+			t.Fatal(recvErr)
+		}
+		content += chunk.Delta
+		if chunk.Done {
+			break
+		}
+	}
+	if content != "hello world" {
+		t.Fatalf("stream content = %q", content)
 	}
 }
 

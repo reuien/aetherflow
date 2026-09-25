@@ -1,3 +1,4 @@
+// Package api 提供 AetherFlow 的 HTTP 接口和统一错误响应。
 package api
 
 import (
