@@ -154,10 +154,11 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 		remainingDependencies[nodeID] = len(graph.Dependencies(nodeID))
 	}
 
+	initialNodes := state.Snapshot().Nodes
 	ready := make([]string, 0, graph.Len())
 	completed := 0
 	for _, nodeID := range graph.TopologicalOrder() {
-		status := state.Snapshot().Nodes[nodeID].Status
+		status := initialNodes[nodeID].Status
 		if status == workflowruntime.NodeSuccess || status == workflowruntime.NodeSkipped {
 			completed++
 			for _, dependentID := range graph.Dependents(nodeID) {
@@ -166,7 +167,7 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 		}
 	}
 	for _, nodeID := range graph.TopologicalOrder() {
-		status := state.Snapshot().Nodes[nodeID].Status
+		status := initialNodes[nodeID].Status
 		if (status == workflowruntime.NodePending || status == workflowruntime.NodeReady) && remainingDependencies[nodeID] == 0 {
 			if status == workflowruntime.NodePending {
 				if err := state.TransitionNode(nodeID, workflowruntime.NodeReady); err != nil {
@@ -358,11 +359,13 @@ func (scheduler *Scheduler) dispatch(
 	if runID != "" {
 		resolvedInput.IdempotencyKey = workflow.StableNodeExecutionKey(runID, nodeID, 0)
 	}
-	attempt := len(state.Snapshot().Nodes[nodeID].Attempts)
-	if len(checkpointAttempts[nodeID]) > attempt {
-		attempt = checkpointAttempts[nodeID][len(checkpointAttempts[nodeID])-1].Number
-	}
 	if executor.HasDeltaObserver(ctx) {
+		attempt := 0
+		if attempts := checkpointAttempts[nodeID]; len(attempts) > 0 {
+			attempt = attempts[len(attempts)-1].Number
+		} else {
+			attempt = len(state.Snapshot().Nodes[nodeID].Attempts)
+		}
 		resolvedInput.OnDelta = func(delta string) { executor.ObserveDelta(ctx, nodeID, attempt, delta) }
 	}
 	future, err := pool.Submit(ctx, Task{
@@ -383,7 +386,7 @@ func (scheduler *Scheduler) dispatch(
 	go func() {
 		select {
 		case completion := <-future:
-			events <- schedulerEvent{nodeID: nodeID, completion: completion}
+			sendSchedulerEvent(ctx, events, schedulerEvent{nodeID: nodeID, completion: completion})
 		case <-ctx.Done():
 		}
 	}()
@@ -396,7 +399,7 @@ func scheduleRetry(ctx context.Context, nodeID string, backoff time.Duration, ev
 		defer timer.Stop()
 		select {
 		case <-timer.C:
-			events <- schedulerEvent{nodeID: nodeID, retryReady: true}
+			sendSchedulerEvent(ctx, events, schedulerEvent{nodeID: nodeID, retryReady: true})
 		case <-ctx.Done():
 		}
 	}()
@@ -529,4 +532,13 @@ func addUsage(total *executor.Usage, usage executor.Usage) {
 	total.OutputTokens += usage.OutputTokens
 	total.CachedInputTokens += usage.CachedInputTokens
 	total.ReasoningTokens += usage.ReasoningTokens
+}
+
+// sendSchedulerEvent must remain cancellable even after a timer or completion
+// becomes ready: a run may already have returned and stopped draining events.
+func sendSchedulerEvent(ctx context.Context, events chan<- schedulerEvent, event schedulerEvent) {
+	select {
+	case events <- event:
+	case <-ctx.Done():
+	}
 }
