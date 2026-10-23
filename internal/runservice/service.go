@@ -23,6 +23,7 @@ import (
 )
 
 var (
+	ErrServiceClosed       = errors.New("run service closed")
 	ErrRunNotFound         = errors.New("run not found")
 	ErrCapacity            = errors.New("run registry capacity reached")
 	ErrIdempotencyRequired = errors.New("idempotency key is required")
@@ -109,6 +110,7 @@ type Service struct {
 
 	submitMu    sync.Mutex
 	mu          sync.RWMutex
+	active      map[string]context.CancelFunc
 	records     map[string]*storedRecord
 	idempotency map[string]string
 	order       []string
@@ -135,7 +137,7 @@ func New(parent context.Context, runner Runner, config Config) (*Service, error)
 	ctx, cancel := context.WithCancel(parent)
 	service := &Service{
 		ctx: ctx, cancel: cancel, runner: runner, config: config, events: newEventHub(config.MaxEventSubscribers, config.EventBuffer),
-		sem: make(chan struct{}, config.MaxConcurrent), records: make(map[string]*storedRecord),
+		sem: make(chan struct{}, config.MaxConcurrent), records: make(map[string]*storedRecord), active: make(map[string]context.CancelFunc),
 		idempotency: make(map[string]string), order: make([]string, 0, config.MaxRecords), repository: config.Repository,
 	}
 	if config.Repository != nil {
@@ -194,6 +196,9 @@ func (service *Service) ResumePlan(runID string) (ResumePlan, error) {
 func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
 	service.submitMu.Lock()
 	defer service.submitMu.Unlock()
+	if service.ctx.Err() != nil {
+		return Record{}, false, ErrServiceClosed
+	}
 
 	if request.IdempotencyKey == "" {
 		return Record{}, false, ErrIdempotencyRequired
@@ -294,6 +299,11 @@ func (service *Service) Get(runID string) (Record, error) {
 
 func (service *Service) Cancel(runID string) error {
 	service.mu.RLock()
+	if cancel, ok := service.active[runID]; ok {
+		service.mu.RUnlock()
+		cancel()
+		return nil
+	}
 	stored, exists := service.records[runID]
 	if !exists {
 		service.mu.RUnlock()
@@ -320,12 +330,17 @@ func (service *Service) Cancel(runID string) error {
 
 func (service *Service) Close() {
 	service.closeOnce.Do(func() {
+		service.submitMu.Lock()
 		service.cancel()
+		service.submitMu.Unlock()
 		service.wg.Wait()
 	})
 }
 
 func (service *Service) startExecution(ctx context.Context, stored *storedRecord, graph *dag.Graph, input map[string]any) {
+	service.mu.Lock()
+	service.active[stored.record.ID] = stored.cancel
+	service.mu.Unlock()
 	service.wg.Add(1)
 	go service.execute(ctx, stored, graph, input)
 }
@@ -415,6 +430,7 @@ func (service *Service) recover() error {
 
 func (service *Service) execute(ctx context.Context, stored *storedRecord, graph *dag.Graph, input map[string]any) {
 	defer service.wg.Done()
+	defer func() { service.mu.Lock(); delete(service.active, stored.record.ID); service.mu.Unlock() }()
 	select {
 	case service.sem <- struct{}{}:
 		defer func() { <-service.sem }()
@@ -468,6 +484,9 @@ func (service *Service) finishCancelled(stored *storedRecord, cause error) {
 		record.State = workflowruntime.Snapshot{Status: workflowruntime.RunCancelled}
 		record.CompletedAt = &completed
 		record.Error = cause.Error()
+		if record.StartedAt == nil {
+			record.StartedAt = &completed
+		}
 	}); err != nil {
 		service.config.Logger.Error("workflow cancellation persistence failed", "run_id", stored.record.ID, "error", err)
 	}

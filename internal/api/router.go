@@ -254,6 +254,8 @@ func (handler *Handler) writeServiceError(request *http.Request, writer http.Res
 		handler.writeError(request, writer, http.StatusUnprocessableEntity, errorCodeResumeUnsafe, errors.New("resume safety requirements are not satisfied"))
 	case errors.Is(err, runservice.ErrResumeConflict):
 		handler.writeError(request, writer, http.StatusConflict, errorCodeResumeConflict, errors.New("another resume operation owns this run"))
+	case errors.Is(err, runservice.ErrServiceClosed):
+		handler.writeError(request, writer, http.StatusServiceUnavailable, errorCodeServiceUnavailable, errors.New("run service closed"))
 	case errors.Is(err, runservice.ErrPersistence):
 		handler.writeError(request, writer, http.StatusServiceUnavailable, errorCodeServiceUnavailable, errors.New("persistence service unavailable"))
 	case errors.Is(err, runservice.ErrReconstructionUnavailable):

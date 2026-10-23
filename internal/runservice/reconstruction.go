@@ -66,7 +66,7 @@ func (reconstructor *Reconstructor) Runtime(ctx context.Context, runID string) (
 			state.CheckpointVersion[node.NodeID] = checkpoint.Version
 			state.Attempts[node.NodeID] = append([]workflowruntime.Attempt(nil), checkpoint.Attempts...)
 		}
-		if node.Decision == ResumeReady {
+		if node.Decision == ResumeReady || node.Decision == ResumeRequiresIdempotency {
 			status = workflowruntime.NodeReady
 			// The resume attempt was persisted before reconstruction. The
 			// scheduler must start from the historical attempts and create the
@@ -74,16 +74,28 @@ func (reconstructor *Reconstructor) Runtime(ctx context.Context, runID string) (
 			// already contains that attempt for the completion event.
 		}
 		snapshotAttempts := state.Attempts[node.NodeID]
-		if node.Decision == ResumeReady && len(snapshotAttempts) > 0 && snapshotAttempts[len(snapshotAttempts)-1].Trigger == workflowruntime.AttemptResume {
+		if (node.Decision == ResumeReady || node.Decision == ResumeRequiresIdempotency) && len(snapshotAttempts) > 0 && snapshotAttempts[len(snapshotAttempts)-1].Trigger == workflowruntime.AttemptResume {
 			snapshotAttempts = snapshotAttempts[:len(snapshotAttempts)-1]
 		}
 		snapshot.Nodes[node.NodeID] = workflowruntime.NodeSnapshot{Status: status, Attempts: snapshotAttempts}
+	}
+	state.Usage = executor.Usage{}
+	state.NodeUsage = make(map[string]executor.Usage)
+	for nodeID, checkpoint := range byNode {
+		if checkpoint.Status == workflowruntime.NodeSuccess {
+			state.NodeUsage[nodeID] = checkpoint.Usage
+			state.Usage.InputTokens += checkpoint.Usage.InputTokens
+			state.Usage.OutputTokens += checkpoint.Usage.OutputTokens
+			state.Usage.CachedInputTokens += checkpoint.Usage.CachedInputTokens
+			state.Usage.ReasoningTokens += checkpoint.Usage.ReasoningTokens
+		}
 	}
 	state.Snapshot = snapshot
 	return persisted.Definition, state, plan, nil
 }
 
 type ResumePlanNode struct {
+	Type                       workflow.NodeType          `json:"type"`
 	NodeID                     string                     `json:"node_id"`
 	Status                     workflowruntime.NodeStatus `json:"status"`
 	ExecutionPolicy            workflow.ExecutionPolicy   `json:"execution_policy"`
@@ -180,7 +192,7 @@ func (reconstructor *Reconstructor) Plan(ctx context.Context, runID string) (Res
 		decision, reason := decideResume(status, normalizedPolicy(node.ExecutionPolicy), dependenciesPreserved)
 		decisions[nodeID] = decision
 		plan.Nodes = append(plan.Nodes, ResumePlanNode{
-			NodeID: nodeID, Status: status, ExecutionPolicy: normalizedPolicy(node.ExecutionPolicy),
+			Type: node.Type, NodeID: nodeID, Status: status, ExecutionPolicy: normalizedPolicy(node.ExecutionPolicy),
 			Decision: decision, Reason: reason, Dependencies: dependencies,
 			LogicalExecutionGeneration: 0,
 			ExecutionKey:               StableNodeExecutionKey(runID, nodeID, 0),

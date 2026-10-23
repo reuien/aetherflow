@@ -2,8 +2,6 @@ package runservice
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -16,8 +14,7 @@ import (
 // StableNodeExecutionKey identifies a logical node execution, not an attempt.
 // A crash and a later resume therefore produce the same key.
 func StableNodeExecutionKey(runID, nodeID string, generation int64) string {
-	digest := sha256.Sum256([]byte(fmt.Sprintf("aetherflow/node/%s/%s/%d", runID, nodeID, generation)))
-	return "af_" + hex.EncodeToString(digest[:])
+	return workflow.StableNodeExecutionKey(runID, nodeID, generation)
 }
 
 // ResumePreparation is the result of a validated Resume command. It never
@@ -31,6 +28,31 @@ type ResumePreparation struct {
 // Resume acquires a database-backed owner after fresh reconstruction. It does
 // not call an Executor while ResumeExecutionEnabled is false.
 func (service *Service) Resume(runID string) (ResumePreparation, error) {
+	service.submitMu.Lock()
+	if service.ctx.Err() != nil {
+		service.submitMu.Unlock()
+		return ResumePreparation{}, ErrServiceClosed
+	}
+	service.mu.Lock()
+	if _, ok := service.active[runID]; ok {
+		service.mu.Unlock()
+		service.submitMu.Unlock()
+		return ResumePreparation{}, ErrResumeConflict
+	}
+	ctx, cancel := context.WithTimeout(service.ctx, 2*time.Minute)
+	service.active[runID] = cancel
+	service.mu.Unlock()
+	service.wg.Add(1)
+	service.submitMu.Unlock()
+	defer service.wg.Done()
+	defer cancel()
+	defer func() { service.mu.Lock(); delete(service.active, runID); service.mu.Unlock() }()
+	select {
+	case service.sem <- struct{}{}:
+		defer func() { <-service.sem }()
+	default:
+		return ResumePreparation{}, ErrCapacity
+	}
 	preparation, err := service.PrepareResume(runID)
 	if err != nil {
 		return ResumePreparation{}, err
@@ -39,9 +61,7 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 		return ResumePreparation{}, ErrReconstructionUnavailable
 	}
 	ownerID := randomID()
-	ctx, cancel := service.persistenceContext()
-	defer cancel()
-	claim, err := service.repository.ClaimRun(ctx, runID, ownerID, time.Now().UTC().Add(30*time.Second))
+	claim, err := service.repository.ClaimRun(ctx, runID, ownerID, time.Now().UTC().Add(3*time.Minute))
 	if err != nil {
 		if errors.Is(err, ErrVersionConflict) {
 			return ResumePreparation{}, ErrResumeConflict
@@ -52,16 +72,16 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 	// acquired. This closes the stale-plan window between validation and claim.
 	latest, err := service.ResumePlan(runID)
 	if err != nil {
-		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+		_ = service.releaseResumeClaim(runID, ownerID)
 		return ResumePreparation{}, err
 	}
 	preparation.Plan = latest
 	if err := service.validateResumePlan(&preparation.Plan); err != nil {
-		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+		_ = service.releaseResumeClaim(runID, ownerID)
 		return ResumePreparation{}, err
 	}
 	if err := service.prepareResumeNodes(ctx, runID, ownerID, &preparation.Plan); err != nil {
-		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+		_ = service.releaseResumeClaim(runID, ownerID)
 		return ResumePreparation{}, err
 	}
 	preparation.OwnerID = claim.Owner
@@ -71,35 +91,37 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 	}
 	runner, ok := service.runner.(resumeRuntimeRunner)
 	if !ok || service.checkpoint == nil {
-		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+		_ = service.releaseResumeClaim(runID, ownerID)
 		return ResumePreparation{}, errors.New("resume execution is unavailable")
 	}
 	persisted, err := service.repository.Get(ctx, runID)
 	if err != nil {
-		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+		_ = service.releaseResumeClaim(runID, ownerID)
 		return ResumePreparation{}, persistenceError(err)
 	}
 	definition, resumeState, latest, err := service.reconstructor.Runtime(ctx, runID)
 	if err != nil {
-		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+		_ = service.releaseResumeClaim(runID, ownerID)
 		return ResumePreparation{}, persistenceError(err)
 	}
 	if err := service.validateResumePlan(&latest); err != nil {
-		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+		_ = service.releaseResumeClaim(runID, ownerID)
 		return ResumePreparation{}, err
 	}
 	graph, err := dag.Compile(definition)
 	if err != nil {
-		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+		_ = service.releaseResumeClaim(runID, ownerID)
 		return ResumePreparation{}, err
 	}
 	if persisted.Record.Status != runtime.RunRunning {
 		restarted := persisted.Record
 		restarted.Status = runtime.RunRunning
 		restarted.State.Status = runtime.RunRunning
+		restarted.Error = ""
+		restarted.CompletedAt = nil
 		persisted, err = service.repository.Update(ctx, restarted, persisted.Version)
 		if err != nil {
-			_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+			_ = service.releaseResumeClaim(runID, ownerID)
 			return ResumePreparation{}, persistenceError(err)
 		}
 	}
@@ -115,11 +137,13 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 	if runErr != nil {
 		record.Error = runErr.Error()
 	}
-	if _, err := service.repository.Update(ctx, record, persisted.Version); err != nil {
-		_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+	finishCtx, finishCancel := service.persistenceContext()
+	defer finishCancel()
+	if _, err := service.repository.Update(finishCtx, record, persisted.Version); err != nil {
+		_ = service.releaseResumeClaim(runID, ownerID)
 		return ResumePreparation{}, persistenceError(err)
 	}
-	_ = service.repository.ReleaseRun(ctx, runID, ownerID)
+	_ = service.releaseResumeClaim(runID, ownerID)
 	preparation.Plan = latest
 	return preparation, nil
 }
@@ -147,7 +171,7 @@ func (service *Service) prepareResumeNodes(ctx context.Context, runID, ownerID s
 		}
 		claimed, err := service.repository.ClaimNode(ctx, NodeClaim{
 			RunID: runID, NodeID: node.NodeID, Owner: ownerID,
-			LeaseUntil: time.Now().UTC().Add(30 * time.Second), ExpectedVersion: checkpoint.Version,
+			LeaseUntil: time.Now().UTC().Add(3 * time.Minute), ExpectedVersion: checkpoint.Version,
 			LogicalExecutionGeneration: node.LogicalExecutionGeneration, ExecutionKey: node.ExecutionKey,
 			ExpectedExecutionKey: checkpoint.ExecutionKey,
 		})
@@ -178,10 +202,11 @@ func (service *Service) validateResumePlan(plan *ResumePlan) error {
 		case ResumeManualReview:
 			return fmt.Errorf("%w: node %s", ErrResumeManualReview, node.NodeID)
 		case ResumeRequiresIdempotency:
-			if service.config.CapabilityResolver == nil || !service.config.CapabilityResolver.SupportsIdempotency(workflow.Node{ID: node.NodeID, ExecutionPolicy: node.ExecutionPolicy, IdempotencyHeader: node.IdempotencyHeader}) {
+			if service.config.CapabilityResolver == nil || !service.config.CapabilityResolver.SupportsIdempotency(workflow.Node{ID: node.NodeID, Type: node.Type, ExecutionPolicy: node.ExecutionPolicy, IdempotencyHeader: node.IdempotencyHeader}) {
 				return fmt.Errorf("%w: node %s", ErrResumeUnsafe, node.NodeID)
 			}
 			node.IdempotencyCapable = true
+			node.Decision = ResumeReady
 		}
 	}
 	return nil
@@ -204,10 +229,11 @@ func (service *Service) PrepareResume(runID string) (ResumePreparation, error) {
 		case ResumeManualReview:
 			return ResumePreparation{}, fmt.Errorf("%w: node %s", ErrResumeManualReview, node.NodeID)
 		case ResumeRequiresIdempotency:
-			if service.config.CapabilityResolver == nil || !service.config.CapabilityResolver.SupportsIdempotency(workflow.Node{ID: node.NodeID, ExecutionPolicy: node.ExecutionPolicy, IdempotencyHeader: node.IdempotencyHeader}) {
+			if service.config.CapabilityResolver == nil || !service.config.CapabilityResolver.SupportsIdempotency(workflow.Node{ID: node.NodeID, Type: node.Type, ExecutionPolicy: node.ExecutionPolicy, IdempotencyHeader: node.IdempotencyHeader}) {
 				return ResumePreparation{}, fmt.Errorf("%w: node %s", ErrResumeUnsafe, node.NodeID)
 			}
 			node.IdempotencyCapable = true
+			node.Decision = ResumeReady
 		}
 	}
 	return ResumePreparation{Plan: plan, ExecutionEnabled: false}, nil
@@ -218,4 +244,10 @@ func (service *Service) ResumePreparationContext(ctx context.Context, runID stri
 		return ResumePreparation{}, errors.New("resume: context is required")
 	}
 	return service.PrepareResume(runID)
+}
+
+func (service *Service) releaseResumeClaim(runID, owner string) error {
+	ctx, cancel := service.persistenceContext()
+	defer cancel()
+	return service.repository.ReleaseRun(ctx, runID, owner)
 }

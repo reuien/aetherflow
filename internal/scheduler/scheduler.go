@@ -331,7 +331,7 @@ func (scheduler *Scheduler) dispatch(
 		started := time.Now().UTC()
 		startedAt[nodeID] = started
 		attempts := cloneAttempts(checkpointAttempts[nodeID])
-		if !resuming || len(attempts) == 0 || attempts[len(attempts)-1].Trigger != workflowruntime.AttemptResume {
+		if !resuming || len(attempts) == 0 || (attempts[len(attempts)-1].Trigger != workflowruntime.AttemptResume || attempts[len(attempts)-1].Status != workflowruntime.NodeRunning) {
 			attempts = append(attempts, workflowruntime.Attempt{
 				Number: len(attempts) + 1, Status: workflowruntime.NodeRunning, StartedAt: &started,
 			})
@@ -340,7 +340,7 @@ func (scheduler *Scheduler) dispatch(
 		// SaveResumeAttempt already durably records the resumed RUNNING attempt.
 		// Re-emitting AttemptStarted would be a duplicate state transition and
 		// would violate the checkpoint state machine.
-		if resuming && len(attempts) > 0 && attempts[len(attempts)-1].Trigger == workflowruntime.AttemptResume {
+		if resuming && len(attempts) > 0 && attempts[len(attempts)-1].Trigger == workflowruntime.AttemptResume && attempts[len(attempts)-1].Status == workflowruntime.NodeRunning {
 			startedAt[nodeID] = started
 		} else if err := emitNodeEvent(ctx, sink, checkpointVersions, workflowruntime.RuntimeEvent{
 			Type: workflowruntime.EventAttemptStarted, RunID: runID, NodeID: nodeID,
@@ -355,6 +355,9 @@ func (scheduler *Scheduler) dispatch(
 		return err
 	}
 	resolvedInput.Inputs = inputs
+	if runID != "" {
+		resolvedInput.IdempotencyKey = workflow.StableNodeExecutionKey(runID, nodeID, 0)
+	}
 	attempt := len(state.Snapshot().Nodes[nodeID].Attempts)
 	if len(checkpointAttempts[nodeID]) > attempt {
 		attempt = checkpointAttempts[nodeID][len(checkpointAttempts[nodeID])-1].Number

@@ -69,7 +69,7 @@ set status = 'RUNNING', claim_owner = $3, claim_lease_until = $4,
     logical_execution_generation = $5, execution_key = $6,
     version = version + 1, updated_at = now()
 where run_id = $1 and node_id = $2 and version = $7
-  and exists (select 1 from workflow_runs where id = $1 and resume_owner = $3)
+  and exists (select 1 from workflow_runs where id = $1 and resume_owner = $3 and resume_lease_until > now())
   and status in ('PENDING', 'READY', 'RUNNING', 'RETRYING')
   and (claim_owner is null or claim_lease_until < now() or claim_owner = $3)
   and (execution_key is null or execution_key = $8)
@@ -106,7 +106,8 @@ func (repository *RunRepository) SaveResumeAttempt(ctx context.Context, checkpoi
 	var rowData postgresql.WorkflowRunNode
 	err = repository.pool.QueryRow(ctx, `update workflow_run_nodes
 set attempts = $3, started_at = $4, version = version + 1, updated_at = now()
-where run_id = $1 and node_id = $2 and version = $5 and status = 'RUNNING' and claim_owner = $6
+where run_id = $1 and node_id = $2 and version = $5 and status = 'RUNNING' and claim_owner = $6 and claim_lease_until > now()
+ and exists (select 1 from workflow_runs where id=$1 and resume_owner=$6 and resume_lease_until > now())
 returning run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at, logical_execution_generation, execution_key, claim_owner, claim_lease_until`,
 		checkpoint.RunID, checkpoint.NodeID, attempts, nullableTime(checkpoint.StartedAt), expectedVersion, owner).Scan(
 		&rowData.RunID, &rowData.NodeID, &rowData.Status, &rowData.Attempts, &rowData.Output, &rowData.Usage, &rowData.Error,
