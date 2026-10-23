@@ -449,3 +449,27 @@ Events are transient and cannot be replayed. Reconnecting returns a current snap
 Limits default to 128 global subscriptions and 64 events per subscriber. Configure `max_event_subscribers` / `event_buffer` in YAML or `AETHERFLOW_MAX_EVENT_SUBSCRIBERS` / `AETHERFLOW_EVENT_BUFFER` in the environment. Overflow disconnects only the slow subscriber and never blocks workflow execution.
 
 流式执行已通过 Gateway 接入工作流。使用 `GET /v1/runs/{id}/events` 订阅 SSE；文本片段为临时数据，不持久化、不重放，最终结果与 Usage 以运行查询为准。断开订阅不会取消运行；不同 attempt 的文本须分开处理。使用 `POST /v1/runs/{id}/resume` 恢复运行，恢复执行仍由配置开关和安全策略控制。
+
+## Operations and LAN clients
+
+- `GET /healthz`: process liveness, independent of database availability.
+- `GET /readyz`: `200` when accepting work is safe; `503` during shutdown, a database outage, or after a durable transition failure that needs reconciliation and restart. A database probe is bounded to two seconds.
+- `GET /v1/status`: in-memory counts and configured limits for registered, active, executing, queued runs and SSE subscriptions, plus slow-consumer disconnects and persistence-fault indication. These are operational snapshots, not durable run history or production capacity measurements.
+
+To accept LAN clients, set `address: 0.0.0.0:8080` (or `AETHERFLOW_ADDRESS`) and have clients use `http://<server-LAN-IP>:8080`. Keep the default loopback address for local-only use. Allow the port on the host firewall only for the intended network. Binding a server to LAN does not require `allow_private_http`; that option controls workflow nodes calling private destinations. This API currently has no built-in authentication or TLS. Use an authenticated trusted reverse proxy/VPN when network users are untrusted; do not expose it directly to the public internet. Browser clients from a different origin need a same-origin proxy; permissive CORS is not enabled.
+
+For reverse-proxied SSE, disable response buffering and caching on `/v1/runs/*/events`, and set the proxy idle timeout above the 10-second heartbeat interval. Reconnect by querying run state and opening a new subscription. Streams do not replay missed fragments.
+
+Recovery execution shares the normal concurrency limit and supports explicit cancellation and shutdown. Concurrent recovery of a locally active run is rejected. Synchronous recovery is bounded to two minutes, with a three-minute ownership lease; it no longer inherits the short database-query timeout. Successful checkpoint outputs and usage are reconstructed, and HTTP idempotency keys remain stable across execution and recovery. Longer recovery requirements need a revised execution/lease design. The supported deployment remains one process per database execution authority.
+
+### Repeatable validation
+
+With Go, Python 3 and PostgreSQL tools (`initdb`, `pg_ctl`, `createdb`, `psql`) installed:
+
+```bash
+./scripts/verify-local.sh
+```
+
+This creates and removes its own temporary database cluster and runs uncached full tests, vet and race checks, then a process-level HTTP/SSE smoke test with a fake model provider, database outage/restart and graceful shutdown. Database integration fixtures drop their tables: **never point `AETHERFLOW_TEST_DATABASE_URL` at a database containing real data**. CI uses a disposable PostgreSQL service and enables these same integration tests; a default test run without the variable still skips database tests.
+
+运维接入：局域网客户端使用服务端的局域网 IP 访问 HTTP/SSE；先检查 `/readyz`，用 `/v1/status` 查看容量和订阅情况。`/healthz` 仅表示进程存活。数据库异常与持久化状态故障不能仅靠健康检查判断。验证脚本使用独立临时数据库，不依赖真实模型或密钥。
