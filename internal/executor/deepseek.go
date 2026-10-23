@@ -50,6 +50,15 @@ type deepSeekChatRequest struct {
 	} `json:"stream_options,omitempty"`
 }
 
+type deepSeekUsage struct {
+	PromptTokens            int64 `json:"prompt_tokens"`
+	CompletionTokens        int64 `json:"completion_tokens"`
+	PromptCacheHitTokens    int64 `json:"prompt_cache_hit_tokens"`
+	CompletionTokensDetails struct {
+		ReasoningTokens int64 `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
+}
+
 type deepSeekChatResponse struct {
 	Choices []struct {
 		FinishReason string `json:"finish_reason"`
@@ -59,14 +68,7 @@ type deepSeekChatResponse struct {
 			ReasoningContent string `json:"reasoning_content"`
 		} `json:"message"`
 	} `json:"choices"`
-	Usage struct {
-		PromptTokens            int64 `json:"prompt_tokens"`
-		CompletionTokens        int64 `json:"completion_tokens"`
-		PromptCacheHitTokens    int64 `json:"prompt_cache_hit_tokens"`
-		CompletionTokensDetails struct {
-			ReasoningTokens int64 `json:"reasoning_tokens"`
-		} `json:"completion_tokens_details"`
-	} `json:"usage"`
+	Usage deepSeekUsage `json:"usage"`
 }
 
 func NewDeepSeekExecutor(config DeepSeekConfig) (*DeepSeekExecutor, error) {
@@ -197,10 +199,7 @@ type deepSeekStreamResponse struct {
 			Content string `json:"content"`
 		} `json:"delta"`
 	} `json:"choices"`
-	Usage struct {
-		PromptTokens     int64 `json:"prompt_tokens"`
-		CompletionTokens int64 `json:"completion_tokens"`
-	} `json:"usage"`
+	Usage deepSeekUsage `json:"usage"`
 }
 
 func (deepSeekExecutor *DeepSeekExecutor) Stream(ctx context.Context, request aigateway.GenerateRequest) (aigateway.Stream, error) {
@@ -292,7 +291,7 @@ func (stream *deepSeekStream) Recv(ctx context.Context) (aigateway.StreamChunk, 
 			if len(chunk.Choices) > 0 {
 				result.Delta = chunk.Choices[0].Delta.Content
 			}
-			result.Usage = aigateway.Usage{InputTokens: chunk.Usage.PromptTokens, OutputTokens: chunk.Usage.CompletionTokens}
+			result.Usage = aigateway.Usage{InputTokens: chunk.Usage.PromptTokens, OutputTokens: chunk.Usage.CompletionTokens, CachedInputTokens: chunk.Usage.PromptCacheHitTokens, ReasoningTokens: chunk.Usage.CompletionTokensDetails.ReasoningTokens}
 			return result, nil
 		}
 	}
