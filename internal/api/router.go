@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,11 +26,13 @@ type RunService interface {
 }
 
 type Config struct {
+	Readiness       func(context.Context) error
 	MaxRequestBytes int64
 	Logger          *slog.Logger
 }
 
 type Handler struct {
+	readiness       func(context.Context) error
 	service         RunService
 	maxRequestBytes int64
 	logger          *slog.Logger
@@ -126,10 +129,12 @@ func New(service RunService, config Config) (*Handler, error) {
 	if config.Logger == nil {
 		config.Logger = slog.Default()
 	}
-	handler := &Handler{service: service, maxRequestBytes: config.MaxRequestBytes, logger: config.Logger}
+	handler := &Handler{readiness: config.Readiness, service: service, maxRequestBytes: config.MaxRequestBytes, logger: config.Logger}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", handler.overview)
 	mux.HandleFunc("GET /healthz", handler.health)
+	mux.HandleFunc("GET /readyz", handler.ready)
+	mux.HandleFunc("GET /v1/status", handler.status)
 	mux.HandleFunc("POST /v1/runs", handler.submit)
 	mux.HandleFunc("GET /v1/runs/{id}/checkpoints", handler.checkpoints)
 	mux.HandleFunc("GET /v1/runs/{id}/resume-plan", handler.resumePlan)

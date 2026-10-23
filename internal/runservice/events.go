@@ -22,6 +22,7 @@ type Event struct {
 type eventHub struct {
 	mu            sync.Mutex
 	limit, buffer int
+	dropped       uint64
 	subscribers   map[chan Event]string
 }
 
@@ -42,6 +43,7 @@ func (hub *eventHub) publish(event Event) {
 			select {
 			case ch <- event:
 			default:
+				hub.dropped++
 				delete(hub.subscribers, ch)
 				close(ch)
 			}
@@ -72,6 +74,7 @@ func (service *Service) Subscribe(runID string) (<-chan Event, func(), error) {
 			hub.mu.Lock()
 			defer hub.mu.Unlock()
 			if _, ok := hub.subscribers[ch]; ok {
+				hub.dropped++
 				delete(hub.subscribers, ch)
 				close(ch)
 			}
@@ -91,6 +94,7 @@ func (service *Service) eventSink() runtime.RuntimeEventSink { return notificati
 func (sink notificationSink) Handle(ctx context.Context, event runtime.RuntimeEvent) error {
 	if sink.service.checkpoint != nil {
 		if err := sink.service.checkpoint.Handle(ctx, event); err != nil {
+			sink.service.persistenceFault.Store(true)
 			return err
 		}
 	}

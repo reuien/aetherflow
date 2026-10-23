@@ -40,3 +40,13 @@ func TestSubscriptionsCapacityOverflowAndCleanup(t *testing.T) {
 	}
 	stop2()
 }
+
+func TestPersistenceFaultIsVisibleToOperations(t *testing.T) {
+	service := newTestService(t, RunnerFunc(func(context.Context, *dag.Graph, map[string]any) (scheduler.RunResult, error) {
+		return successfulResult("node"), nil
+	}), 10, 1)
+	service.persistenceFault.Store(true)
+	if service.Ready(context.Background()) == nil || !service.Stats().PersistenceFault {
+		t.Fatal("persistence fault hidden")
+	}
+}

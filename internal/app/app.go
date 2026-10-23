@@ -22,6 +22,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		return errors.New("app: context and logger are required")
 	}
 	var runRepository runservice.Repository
+	var databaseReady func(context.Context) error
 	if config.DatabaseURL != "" {
 		databasePool, err := postgresstore.Open(ctx, postgresstore.PoolConfig{
 			URL: config.DatabaseURL, MaxConnections: config.DatabaseMaxConns,
@@ -32,6 +33,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 			return err
 		}
 		defer databasePool.Close()
+		databaseReady = databasePool.Ping
 		if err := postgresstore.Migrate(ctx, databasePool); err != nil {
 			return err
 		}
@@ -96,7 +98,15 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	}
 	defer runService.Close()
 
-	handler, err := api.New(runService, api.Config{MaxRequestBytes: config.MaxRequestBytes, Logger: logger})
+	handler, err := api.New(runService, api.Config{Readiness: func(probe context.Context) error {
+		if err := runService.Ready(probe); err != nil {
+			return err
+		}
+		if databaseReady != nil {
+			return databaseReady(probe)
+		}
+		return nil
+	}, MaxRequestBytes: config.MaxRequestBytes, Logger: logger})
 	if err != nil {
 		return err
 	}
@@ -109,6 +119,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		IdleTimeout:       60 * time.Second,
 	}
 
+	defer server.Close()
 	serverErrors := make(chan error, 1)
 	go func() {
 		logger.Info("AetherFlow API listening", "address", config.Address)

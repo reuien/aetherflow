@@ -141,8 +141,15 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 	defer finishCancel()
 	if _, err := service.repository.Update(finishCtx, record, persisted.Version); err != nil {
 		_ = service.releaseResumeClaim(runID, ownerID)
+		service.persistenceFault.Store(true)
 		return ResumePreparation{}, persistenceError(err)
 	}
+	service.mu.Lock()
+	if stored, ok := service.records[runID]; ok {
+		stored.record = cloneRecord(record)
+		stored.version = persisted.Version + 1
+	}
+	service.mu.Unlock()
 	_ = service.releaseResumeClaim(runID, ownerID)
 	preparation.Plan = latest
 	return preparation, nil

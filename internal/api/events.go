@@ -55,7 +55,14 @@ func (handler *Handler) events(writer http.ResponseWriter, request *http.Request
 		if _, err = fmt.Fprintf(writer, "event: %s\ndata: %s\n\n", kind, data); err != nil {
 			return err
 		}
-		return controller.Flush()
+		if err := controller.Flush(); err != nil {
+			return err
+		}
+		// A deadline bounds a write, not the idle interval until the next heartbeat.
+		if err := controller.SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return err
+		}
+		return nil
 	}
 	defer controller.SetWriteDeadline(time.Time{})
 	// Snapshot deliberately excludes inputs and outputs; GET run provides the full authoritative result.

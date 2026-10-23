@@ -98,15 +98,16 @@ type storedRecord struct {
 }
 
 type Service struct {
-	events        *eventHub
-	ctx           context.Context
-	cancel        context.CancelFunc
-	runner        Runner
-	config        Config
-	sem           chan struct{}
-	repository    Repository
-	checkpoint    workflowruntime.RuntimeEventSink
-	reconstructor *Reconstructor
+	persistenceFault atomic.Bool
+	events           *eventHub
+	ctx              context.Context
+	cancel           context.CancelFunc
+	runner           Runner
+	config           Config
+	sem              chan struct{}
+	repository       Repository
+	checkpoint       workflowruntime.RuntimeEventSink
+	reconstructor    *Reconstructor
 
 	submitMu    sync.Mutex
 	mu          sync.RWMutex
@@ -200,6 +201,9 @@ func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
 		return Record{}, false, ErrServiceClosed
 	}
 
+	if service.persistenceFault.Load() {
+		return Record{}, false, ErrPersistence
+	}
 	if request.IdempotencyKey == "" {
 		return Record{}, false, ErrIdempotencyRequired
 	}
@@ -360,6 +364,7 @@ func (service *Service) updateRecord(stored *storedRecord, change func(*Record))
 		persisted, err := service.repository.Update(persistenceCtx, next, expectedVersion)
 		cancelPersistence()
 		if err != nil {
+			service.persistenceFault.Store(true)
 			return err
 		}
 		next = persisted.Record
