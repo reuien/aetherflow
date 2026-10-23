@@ -93,5 +93,24 @@ func resolveFieldPath(value any, path []string) (any, bool) {
 	if !current.IsValid() || !current.CanInterface() {
 		return nil, false
 	}
+	// Inspect terminal indirection without changing the value delivered to executors.
+	// An interface containing a nil pointer is not itself equal to nil.
+	terminal := current
+	var seen map[reflect.Value]struct{}
+	for terminal.Kind() == reflect.Interface || terminal.Kind() == reflect.Pointer {
+		if terminal.IsNil() {
+			return nil, false
+		}
+		if terminal.Kind() == reflect.Pointer {
+			if _, exists := seen[terminal]; exists {
+				return nil, false
+			}
+			if seen == nil {
+				seen = make(map[reflect.Value]struct{})
+			}
+			seen[terminal] = struct{}{}
+		}
+		terminal = terminal.Elem()
+	}
 	return current.Interface(), true
 }
