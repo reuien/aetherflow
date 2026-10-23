@@ -107,6 +107,29 @@ func TestParseExecutionPolicy(t *testing.T) {
 	}
 }
 
+func TestParseNodeInputBindings(t *testing.T) {
+	t.Parallel()
+	definition, err := Parse([]byte(`
+name: bindings
+input:
+  topic: string
+nodes:
+  - id: summarize
+    type: llm
+    inputs:
+      prompt:
+        from: workflow.topic
+        type: string
+`), FormatYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := InputBinding{From: "workflow.topic", Type: "string"}
+	if got := definition.Nodes[0].Inputs["prompt"]; got != want {
+		t.Fatalf("binding = %#v, want %#v", got, want)
+	}
+}
+
 func parseFixture(t *testing.T, name string) Definition {
 	t.Helper()
 

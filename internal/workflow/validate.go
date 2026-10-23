@@ -135,6 +135,27 @@ func Validate(definition Definition) error {
 			}
 		}
 
+		bindingNames := make([]string, 0, len(node.Inputs))
+		for name := range node.Inputs {
+			bindingNames = append(bindingNames, name)
+		}
+		sort.Strings(bindingNames)
+		for _, name := range bindingNames {
+			binding := node.Inputs[name]
+			field := "inputs." + name
+			if name == "" {
+				validationErrors = append(validationErrors, ValidationError{Code: CodeRequired, NodeID: node.ID, Field: field})
+			}
+			if binding.From == "" {
+				validationErrors = append(validationErrors, ValidationError{Code: CodeRequired, NodeID: node.ID, Field: field + ".from"})
+			} else if !validBindingSource(binding.From, definition.Input, seenDependencies) {
+				validationErrors = append(validationErrors, ValidationError{Code: CodeInvalid, NodeID: node.ID, Field: field + ".from", Value: binding.From})
+			}
+			if binding.Type != "" && !isSupportedInputType(binding.Type) {
+				validationErrors = append(validationErrors, ValidationError{Code: CodeUnsupported, NodeID: node.ID, Field: field + ".type", Value: binding.Type})
+			}
+		}
+
 		if node.Timeout < 0 {
 			validationErrors = append(validationErrors, ValidationError{Code: CodeInvalid, NodeID: node.ID, Field: "timeout"})
 		}
@@ -161,6 +182,28 @@ func Validate(definition Definition) error {
 		return validationErrors
 	}
 	return nil
+}
+
+func validBindingSource(source string, workflowInput map[string]string, dependencies map[string]struct{}) bool {
+	parts := strings.Split(source, ".")
+	if len(parts) >= 2 && parts[0] == "workflow" {
+		_, declared := workflowInput[parts[1]]
+		return declared && nonEmptyPath(parts[1:])
+	}
+	if len(parts) >= 2 && parts[0] == "dependencies" {
+		_, direct := dependencies[parts[1]]
+		return direct && nonEmptyPath(parts[1:])
+	}
+	return false
+}
+
+func nonEmptyPath(parts []string) bool {
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func isSupportedExecutionPolicy(policy ExecutionPolicy) bool {

@@ -47,6 +47,13 @@ func (graph *Graph) TopologicalOrder() []string {
 
 func cloneNode(node workflow.Node) workflow.Node {
 	node.DependsOn = cloneStrings(node.DependsOn)
+	if node.Inputs != nil {
+		inputs := make(map[string]workflow.InputBinding, len(node.Inputs))
+		for key, value := range node.Inputs {
+			inputs[key] = value
+		}
+		node.Inputs = inputs
+	}
 	if node.Headers != nil {
 		headers := make(map[string]string, len(node.Headers))
 		for key, value := range node.Headers {

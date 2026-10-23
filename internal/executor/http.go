@@ -27,9 +27,9 @@ type HTTPExecutor struct {
 }
 
 type HTTPResponse struct {
-	StatusCode int
-	Header     http.Header
-	Body       []byte
+	StatusCode int         `json:"status_code"`
+	Header     http.Header `json:"header"`
+	Body       string      `json:"body"`
 }
 
 type HTTPStatusError struct {
@@ -105,7 +105,7 @@ func (httpExecutor *HTTPExecutor) Execute(ctx context.Context, request Request) 
 	return Result{Output: HTTPResponse{
 		StatusCode: response.StatusCode,
 		Header:     response.Header.Clone(),
-		Body:       responseBody,
+		Body:       string(responseBody),
 	}}, nil
 }
 
@@ -116,6 +116,8 @@ func httpRequestBody(method string, request Request) (io.Reader, error) {
 	var payload any
 	if request.Node.Body != nil {
 		payload = request.Node.Body
+	} else if len(request.Node.Inputs) > 0 {
+		payload = request.Inputs
 	} else {
 		payload = struct {
 			WorkflowInput     map[string]any `json:"workflow_input"`

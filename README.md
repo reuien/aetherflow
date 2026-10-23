@@ -9,6 +9,7 @@ AetherFlow compiles validated JSON/YAML workflow definitions into dependency gra
 V0.1 provides:
 
 - strict JSON/YAML workflow parsing and runtime input validation;
+- explicit, typed node input bindings for workflow fields and direct dependency outputs;
 - deterministic DAG compilation, cycle detection, and topological ordering;
 - dependency-aware scheduling and parallel node execution;
 - bounded workers, queues, and active runs;
@@ -106,8 +107,9 @@ curl -X POST http://127.0.0.1:8080/v1/runs \
       "name": "research",
       "input": {"query": "string"},
       "nodes": [
-        {"id": "draft", "type": "llm", "prompt": "Draft a concise answer."},
-        {"id": "review", "type": "llm", "depends_on": ["draft"], "prompt": "Review the draft."}
+        {"id": "draft", "type": "llm", "inputs": {"prompt": {"from": "workflow.query", "type": "string"}}},
+        {"id": "review", "type": "llm", "depends_on": ["draft"], "prompt": "Review the draft.",
+         "inputs": {"draft": {"from": "dependencies.draft", "type": "string"}}}
       ]
     },
     "input": {"query": "How does DAG scheduling work?"}
@@ -123,6 +125,8 @@ GET    /v1/runs/{id}/resume-plan
 POST   /v1/runs/{id}/resume
 DELETE /v1/runs/{id}
 ```
+
+Node `inputs` are optional. A binding source is either `workflow.<field-path>` or `dependencies.<direct-node-id>.<field-path>`; the latter must name a node in `depends_on`. Bindings are required at runtime, may declare one of the workflow input types (`string`, `boolean`, `integer`, `number`, `object`, or `array`), and fail with a path-only error when missing or mismatched. LLM nodes may bind `prompt`; their other bound inputs form the context. HTTP nodes without a fixed `body` send only their bound inputs. Definitions without `inputs` retain the legacy implicit behavior.
 
 The resume-plan endpoint is diagnostic and read-only. `POST /resume` always reloads and re-plans from the latest durable state. With `resume_execution_enabled: false` it stops after validation and ownership preparation; with it enabled, it atomically claims the eligible node, reconstructs the existing Scheduler state, and executes only `replay_safe` or capability-verified `idempotent` nodes. Workflow nodes may declare `execution_policy` as `replay_safe` or `idempotent`; an idempotent HTTP node must also declare `idempotency_header`. An omitted policy is treated as `unknown`.
 
@@ -233,6 +237,7 @@ Workflow 定义经过严格解析和校验后进入 DAG Compiler。Scheduler 根
 - JSON/YAML Workflow DSL；
 - 严格字段解析和确定性错误；
 - Workflow 输入类型校验；
+- 工作流输入与直接依赖输出的显式、可选类型节点绑定；
 - 重复节点、缺失依赖、非法类型和循环依赖检测；
 - 确定性拓扑排序与 Ready Node 发现；
 - Workflow 和 Node 运行状态机；
@@ -371,7 +376,7 @@ Resume Plan 仅用于诊断，不会启动节点。它把节点分类为 `PRESER
 
 本次节点只执行 1 个 Attempt，执行时间约 964ms。API Key 未出现在请求结果和运行日志中，Token Usage 能够从 DeepSeek 响应传递到节点记录和 Workflow 汇总。
 
-当前已知提示词语义限制：节点声明固定 `prompt` 时，该文本会覆盖 `input.prompt`/`input.query` 的默认选择逻辑，不会自动拼接 Workflow Input。后续需要引入明确的模板或上下文装配规则，避免依赖隐式字符串拼接。
+节点现在可通过 `inputs.<名称>.from` 显式绑定 `workflow.<字段路径>` 或 `dependencies.<直接依赖节点>.<字段路径>`，并用可选 `type` 声明类型。依赖来源必须出现在节点的 `depends_on` 中，缺失字段和类型错误会定位到节点、绑定名和来源路径，但不会输出敏感值。LLM 可绑定 `prompt`，其他绑定作为上下文；未设置固定 `body` 的 HTTP 节点只发送显式绑定。未声明 `inputs` 的旧工作流继续使用原有隐式装配逻辑。
 
 ## Benchmark
 

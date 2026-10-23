@@ -40,7 +40,7 @@ func TestHTTPExecutorBuildsRequestAndReturnsResponse(t *testing.T) {
 		t.Fatalf("Execute() error = %v", err)
 	}
 	response := result.Output.(HTTPResponse)
-	if response.StatusCode != http.StatusCreated || response.Header.Get("X-Result") != "ok" || string(response.Body) != `{"id":"result"}` {
+	if response.StatusCode != http.StatusCreated || response.Header.Get("X-Result") != "ok" || response.Body != `{"id":"result"}` {
 		t.Fatalf("response = %+v", response)
 	}
 }
@@ -71,6 +71,30 @@ func TestHTTPExecutorBuildsDynamicBodyWhenNodeBodyIsEmpty(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
+	}
+}
+
+func TestHTTPExecutorUsesExplicitInputsAsDynamicBody(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var payload map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		if len(payload) != 1 || payload["query"] != "bound" {
+			t.Errorf("payload = %#v", payload)
+		}
+		_, _ = writer.Write([]byte(`{}`))
+	}))
+	defer server.Close()
+	httpExecutor := mustHTTPExecutor(t, HTTPConfig{Client: server.Client(), MaxResponseBytes: 1024})
+	_, err := httpExecutor.Execute(context.Background(), Request{
+		Node: workflow.Node{ID: "request", Type: workflow.NodeTypeHTTP, Method: http.MethodPost, URL: server.URL,
+			Inputs: map[string]workflow.InputBinding{"query": {From: "workflow.query"}}},
+		Inputs: map[string]any{"query": "bound"}, WorkflowInput: map[string]any{"query": "unbound", "secret": "hidden"},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

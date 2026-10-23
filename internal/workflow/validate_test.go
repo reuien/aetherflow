@@ -109,6 +109,35 @@ func TestValidateRejectsUnsupportedExecutionPolicy(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsInvalidInputBindings(t *testing.T) {
+	t.Parallel()
+	definition := Definition{Name: "bindings", Input: map[string]string{"topic": "string"}, Nodes: []Node{
+		{ID: "source", Type: NodeTypeLLM},
+		{ID: "target", Type: NodeTypeLLM, Inputs: map[string]InputBinding{
+			"":           {From: "workflow.topic"},
+			"empty":      {},
+			"indirect":   {From: "dependencies.source.value"},
+			"root":       {From: "other.value"},
+			"undeclared": {From: "workflow.missing"},
+			"bad_type":   {From: "workflow.topic", Type: "text"},
+			"short_path": {From: "workflow"},
+		}},
+	}}
+	err := Validate(definition)
+	var validationErrors ValidationErrors
+	if !errors.As(err, &validationErrors) {
+		t.Fatalf("Validate() error type = %T, want ValidationErrors", err)
+	}
+	fields := make([]string, 0, len(validationErrors))
+	for _, validationError := range validationErrors {
+		fields = append(fields, validationError.Field)
+	}
+	want := []string{"inputs.", "inputs.bad_type.type", "inputs.empty.from", "inputs.indirect.from", "inputs.root.from", "inputs.short_path.from", "inputs.undeclared.from"}
+	if !reflect.DeepEqual(fields, want) {
+		t.Fatalf("binding error fields = %#v, want %#v", fields, want)
+	}
+}
+
 func validDefinition() Definition {
 	return Definition{
 		Name: "research-workflow",

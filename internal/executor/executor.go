@@ -48,6 +48,7 @@ func IsRetryable(err error) bool {
 // Request contains the immutable node definition and resolved inputs for one attempt.
 type Request struct {
 	Node              workflow.Node
+	Inputs            map[string]any
 	WorkflowInput     map[string]any
 	DependencyOutputs map[string]any
 	// IdempotencyKey is stable for a logical node execution and must not change per attempt.

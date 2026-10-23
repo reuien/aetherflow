@@ -302,7 +302,11 @@ func (stream *deepSeekStream) Close() error {
 func buildPrompt(request Request) (string, error) {
 	prompt := request.Node.Prompt
 	if prompt == "" {
-		if value, ok := request.WorkflowInput["prompt"].(string); ok {
+		if value, ok := request.Inputs["prompt"].(string); ok {
+			prompt = value
+		} else if len(request.Node.Inputs) > 0 {
+			return "", errors.New("executor: bound LLM input prompt is required and must be a string")
+		} else if value, ok := request.WorkflowInput["prompt"].(string); ok {
 			prompt = value
 		} else if value, ok := request.WorkflowInput["query"].(string); ok {
 			prompt = value
@@ -311,12 +315,23 @@ func buildPrompt(request Request) (string, error) {
 	if prompt == "" {
 		return "", errors.New("executor: LLM prompt is required")
 	}
-	if len(request.DependencyOutputs) == 0 {
+	contextValues := request.DependencyOutputs
+	contextLabel := "Dependency outputs"
+	if len(request.Node.Inputs) > 0 {
+		contextValues = make(map[string]any, len(request.Inputs))
+		for name, value := range request.Inputs {
+			if name != "prompt" {
+				contextValues[name] = value
+			}
+		}
+		contextLabel = "Inputs"
+	}
+	if len(contextValues) == 0 {
 		return prompt, nil
 	}
-	contextJSON, err := json.Marshal(request.DependencyOutputs)
+	contextJSON, err := json.Marshal(contextValues)
 	if err != nil {
-		return "", fmt.Errorf("executor: encode dependency outputs: %w", err)
+		return "", fmt.Errorf("executor: encode LLM context: %w", err)
 	}
-	return strings.TrimSpace(prompt) + "\n\nDependency outputs:\n" + string(contextJSON), nil
+	return strings.TrimSpace(prompt) + "\n\n" + contextLabel + ":\n" + string(contextJSON), nil
 }

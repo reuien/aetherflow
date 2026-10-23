@@ -10,6 +10,7 @@ import (
 	"github.com/reuien/aetherflow/internal/dag"
 	"github.com/reuien/aetherflow/internal/executor"
 	workflowruntime "github.com/reuien/aetherflow/internal/runtime"
+	"github.com/reuien/aetherflow/internal/workflow"
 )
 
 var (
@@ -349,6 +350,11 @@ func (scheduler *Scheduler) dispatch(
 			return err
 		}
 	}
+	inputs, err := workflow.ResolveNodeInputs(node, resolvedInput.WorkflowInput, resolvedInput.DependencyOutputs)
+	if err != nil {
+		return err
+	}
+	resolvedInput.Inputs = inputs
 	future, err := pool.Submit(ctx, Task{
 		ID: nodeID,
 		Execute: func(taskContext context.Context) (executor.Result, error) {

@@ -14,6 +14,7 @@ type Node struct {
 	ID              string
 	Type            NodeType
 	DependsOn       []string
+	Inputs          map[string]InputBinding
 	Tool            string
 	Model           string
 	Method          string
@@ -28,6 +29,12 @@ type Node struct {
 	// IdempotencyHeader names the HTTP header that carries a stable execution key.
 	// It is required before an HTTP node can be considered safely idempotent.
 	IdempotencyHeader string
+}
+
+// InputBinding maps one executor-local input name to a workflow or direct-dependency field.
+type InputBinding struct {
+	From string
+	Type string
 }
 
 // ExecutionPolicy describes how a node may be considered during future recovery.
