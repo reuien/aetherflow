@@ -27,6 +27,8 @@ type Config struct {
 	DeepSeekAPIKey         string `yaml:"deepseek_api_key"`
 	DeepSeekEndpoint       string `yaml:"deepseek_endpoint"`
 	DeepSeekModel          string `yaml:"deepseek_model"`
+	MaxEventSubscribers    int    `yaml:"max_event_subscribers"`
+	EventBuffer            int    `yaml:"event_buffer"`
 	MaxRuns                int    `yaml:"max_runs"`
 	MaxConcurrentRuns      int    `yaml:"max_concurrent_runs"`
 	MaxParallelism         int    `yaml:"max_parallelism"`
@@ -47,9 +49,10 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 		return Config{}, errors.New("app: environment lookup is required")
 	}
 	config := Config{
-		Address:           defaultAddress,
-		DeepSeekModel:     defaultDeepSeekModel,
-		MaxRuns:           1_000,
+		Address:             defaultAddress,
+		DeepSeekModel:       defaultDeepSeekModel,
+		MaxRuns:             1_000,
+		MaxEventSubscribers: 128, EventBuffer: 64,
 		MaxConcurrentRuns: 16,
 		MaxParallelism:    8,
 		QueueCapacity:     8,
@@ -91,6 +94,12 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 	}
 
 	var err error
+	if config.MaxEventSubscribers, err = intSetting(lookup, "AETHERFLOW_MAX_EVENT_SUBSCRIBERS", config.MaxEventSubscribers, 1); err != nil {
+		return Config{}, err
+	}
+	if config.EventBuffer, err = intSetting(lookup, "AETHERFLOW_EVENT_BUFFER", config.EventBuffer, 1); err != nil {
+		return Config{}, err
+	}
 	if config.MaxRuns, err = intSetting(lookup, "AETHERFLOW_MAX_RUNS", config.MaxRuns, 1); err != nil {
 		return Config{}, err
 	}
@@ -157,7 +166,7 @@ func validateConfig(config Config) error {
 	if config.Address == "" || config.DeepSeekModel == "" {
 		return errors.New("app: address and DeepSeek model are required")
 	}
-	if config.MaxRuns <= 0 || config.MaxConcurrentRuns <= 0 || config.MaxParallelism <= 0 || config.QueueCapacity < 0 || config.MaxRequestBytes <= 0 || config.MaxResponseBytes <= 0 || config.DatabaseMaxConns <= 0 || config.DatabaseAcquireMS <= 0 || config.DatabaseQueryMS <= 0 {
+	if config.MaxEventSubscribers < 0 || config.EventBuffer < 0 || config.MaxRuns <= 0 || config.MaxConcurrentRuns <= 0 || config.MaxParallelism <= 0 || config.QueueCapacity < 0 || config.MaxRequestBytes <= 0 || config.MaxResponseBytes <= 0 || config.DatabaseMaxConns <= 0 || config.DatabaseAcquireMS <= 0 || config.DatabaseQueryMS <= 0 {
 		return errors.New("app: configuration limits must be positive; queue capacity may be zero")
 	}
 	if config.MaxConcurrentRuns > config.MaxRuns {

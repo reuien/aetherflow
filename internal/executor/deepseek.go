@@ -42,9 +42,12 @@ type deepSeekMessage struct {
 }
 
 type deepSeekChatRequest struct {
-	Model    string            `json:"model"`
-	Messages []deepSeekMessage `json:"messages"`
-	Stream   bool              `json:"stream"`
+	Model         string            `json:"model"`
+	Messages      []deepSeekMessage `json:"messages"`
+	Stream        bool              `json:"stream"`
+	StreamOptions *struct {
+		IncludeUsage bool `json:"include_usage"`
+	} `json:"stream_options,omitempty"`
 }
 
 type deepSeekChatResponse struct {
@@ -212,7 +215,9 @@ func (deepSeekExecutor *DeepSeekExecutor) Stream(ctx context.Context, request ai
 	for _, message := range request.Messages {
 		messages = append(messages, deepSeekMessage{Role: message.Role, Content: message.Content})
 	}
-	payload, err := json.Marshal(deepSeekChatRequest{Model: model, Messages: messages, Stream: true})
+	payload, err := json.Marshal(deepSeekChatRequest{Model: model, Messages: messages, Stream: true, StreamOptions: &struct {
+		IncludeUsage bool `json:"include_usage"`
+	}{true}})
 	if err != nil {
 		return nil, fmt.Errorf("executor: encode DeepSeek stream request: %w", err)
 	}
@@ -238,7 +243,7 @@ func (deepSeekExecutor *DeepSeekExecutor) Stream(ctx context.Context, request ai
 		}
 		return nil, statusError
 	}
-	return &deepSeekStream{reader: bufio.NewReader(response.Body), closer: response.Body.Close, provider: deepSeekExecutor.Name(), model: model}, nil
+	return &deepSeekStream{reader: bufio.NewReader(io.LimitReader(response.Body, deepSeekExecutor.config.MaxResponseBytes+1)), closer: response.Body.Close, provider: deepSeekExecutor.Name(), model: model}, nil
 }
 
 func (stream *deepSeekStream) Recv(ctx context.Context) (aigateway.StreamChunk, error) {
@@ -263,7 +268,7 @@ func (stream *deepSeekStream) Recv(ctx context.Context) (aigateway.StreamChunk, 
 		case err := <-errCh:
 			if errors.Is(err, io.EOF) {
 				stream.done = true
-				return aigateway.StreamChunk{Provider: stream.provider, Model: stream.model, Done: true}, nil
+				return aigateway.StreamChunk{}, io.ErrUnexpectedEOF
 			}
 			return aigateway.StreamChunk{}, err
 		case line := <-lineCh:

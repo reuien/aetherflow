@@ -47,6 +47,7 @@ func IsRetryable(err error) bool {
 
 // Request contains the immutable node definition and resolved inputs for one attempt.
 type Request struct {
+	OnDelta           func(string)
 	Node              workflow.Node
 	Inputs            map[string]any
 	WorkflowInput     map[string]any

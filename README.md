@@ -329,6 +329,8 @@ POST   /v1/runs
 GET    /v1/runs/{id}
 GET    /v1/runs/{id}/checkpoints
 GET    /v1/runs/{id}/resume-plan
+POST   /v1/runs/{id}/resume
+GET    /v1/runs/{id}/events
 DELETE /v1/runs/{id}
 ```
 
@@ -428,3 +430,22 @@ Workflow Definition
 ```
 
 这代表 **V0.2 Persistence + Safe Resume 已形成可验证闭环**，具备 Durable Run、Per-node Durable Checkpoint、Runtime Reconstruction、Atomic Claim 和 policy-aware Resume。它仍不代表完整 V1.0：外部副作用必须依赖 replay-safe 或可验证幂等语义，系统不声称 exactly-once。
+
+
+## Streaming execution and event API
+
+`GET /v1/runs/{id}/events` subscribes to live SSE notifications:
+
+```bash
+curl -N http://127.0.0.1:8080/v1/runs/RUN_ID/events
+```
+
+The connection begins with `snapshot` (run ID, status and usage), followed by node lifecycle events (`ATTEMPT_STARTED`, `ATTEMPT_FAILED`, `NODE_SUCCEEDED`, `NODE_FAILED`, `NODE_CANCELLED`) and provisional `text_delta` events containing `node_id`, `attempt`, and `delta`. A `run_terminal` event ends the connection after the authoritative run reaches a terminal state. Query `GET /v1/runs/{id}` for final outputs and usage. Node success notifications follow checkpoint acceptance when persistence is enabled.
+
+LLM execution through Gateway uses provider streaming and aggregates successful output; providers without streaming fall back to Generate. Streaming is independent of whether a subscriber is connected. Interrupted streams fail the attempt; fragments are not successful outputs. Retries keep separate attempt numbers; clients must discard or separate failed-attempt text. Only successful completion contributes final usage. Aggregated text is limited to 4 MiB; DeepSeek wire responses also use `max_response_bytes` and existing provider/node timeouts.
+
+Events are transient and cannot be replayed. Reconnecting returns a current snapshot; `Last-Event-ID` is rejected. Disconnecting does not cancel the run; use the cancellation endpoint. Heartbeats run every 10 seconds, stalled writes time out after 10 seconds, and terminal-state checks run every second. Slow consumers receive `subscription_closed` when possible and must query run state. Service shutdown closes SSE handlers.
+
+Limits default to 128 global subscriptions and 64 events per subscriber. Configure `max_event_subscribers` / `event_buffer` in YAML or `AETHERFLOW_MAX_EVENT_SUBSCRIBERS` / `AETHERFLOW_EVENT_BUFFER` in the environment. Overflow disconnects only the slow subscriber and never blocks workflow execution.
+
+流式执行已通过 Gateway 接入工作流。使用 `GET /v1/runs/{id}/events` 订阅 SSE；文本片段为临时数据，不持久化、不重放，最终结果与 Usage 以运行查询为准。断开订阅不会取消运行；不同 attempt 的文本须分开处理。使用 `POST /v1/runs/{id}/resume` 恢复运行，恢复执行仍由配置开关和安全策略控制。

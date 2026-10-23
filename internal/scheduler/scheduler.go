@@ -355,6 +355,13 @@ func (scheduler *Scheduler) dispatch(
 		return err
 	}
 	resolvedInput.Inputs = inputs
+	attempt := len(state.Snapshot().Nodes[nodeID].Attempts)
+	if len(checkpointAttempts[nodeID]) > attempt {
+		attempt = checkpointAttempts[nodeID][len(checkpointAttempts[nodeID])-1].Number
+	}
+	if executor.HasDeltaObserver(ctx) {
+		resolvedInput.OnDelta = func(delta string) { executor.ObserveDelta(ctx, nodeID, attempt, delta) }
+	}
 	future, err := pool.Submit(ctx, Task{
 		ID: nodeID,
 		Execute: func(taskContext context.Context) (executor.Result, error) {

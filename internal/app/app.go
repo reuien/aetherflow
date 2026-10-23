@@ -86,6 +86,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	}
 	runService, err := runservice.New(ctx, runScheduler, runservice.Config{
 		MaxRecords: config.MaxRuns, MaxConcurrent: config.MaxConcurrentRuns,
+		MaxEventSubscribers: config.MaxEventSubscribers, EventBuffer: config.EventBuffer,
 		PersistenceTimeout: time.Duration(config.DatabaseQueryMS) * time.Millisecond,
 		Logger:             logger, Repository: runRepository,
 		CapabilityResolver: registry, ResumeExecutionEnabled: config.ResumeExecutionEnabled,

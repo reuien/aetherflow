@@ -1,0 +1,103 @@
+package runservice
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/reuien/aetherflow/internal/executor"
+	runtime "github.com/reuien/aetherflow/internal/runtime"
+)
+
+// Event is a transient notification, never a durable checkpoint or replay record.
+type Event struct {
+	Type    string    `json:"type"`
+	RunID   string    `json:"run_id"`
+	NodeID  string    `json:"node_id,omitempty"`
+	Attempt int       `json:"attempt,omitempty"`
+	Delta   string    `json:"delta,omitempty"`
+	Status  string    `json:"status,omitempty"`
+	Time    time.Time `json:"time"`
+}
+type eventHub struct {
+	mu            sync.Mutex
+	limit, buffer int
+	subscribers   map[chan Event]string
+}
+
+func newEventHub(limit, buffer int) *eventHub {
+	if limit <= 0 {
+		limit = 128
+	}
+	if buffer <= 0 {
+		buffer = 64
+	}
+	return &eventHub{limit: limit, buffer: buffer, subscribers: make(map[chan Event]string)}
+}
+func (hub *eventHub) publish(event Event) {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	for ch, runID := range hub.subscribers {
+		if runID == event.RunID {
+			select {
+			case ch <- event:
+			default:
+				delete(hub.subscribers, ch)
+				close(ch)
+			}
+		}
+	}
+}
+
+// Subscribe registers before the caller fetches its initial snapshot to avoid missing completion.
+// Overflow closes the subscription. Consumers must query the authoritative run on reconnect.
+func (service *Service) Subscribe(runID string) (<-chan Event, func(), error) {
+	if _, err := service.Get(runID); err != nil {
+		return nil, nil, err
+	}
+	hub := service.events
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	if service.ctx.Err() != nil {
+		return nil, nil, context.Canceled
+	}
+	if len(hub.subscribers) >= hub.limit {
+		return nil, nil, ErrCapacity
+	}
+	ch := make(chan Event, hub.buffer)
+	hub.subscribers[ch] = runID
+	var once sync.Once
+	return ch, func() {
+		once.Do(func() {
+			hub.mu.Lock()
+			defer hub.mu.Unlock()
+			if _, ok := hub.subscribers[ch]; ok {
+				delete(hub.subscribers, ch)
+				close(ch)
+			}
+		})
+	}, nil
+}
+func (service *Service) Done() <-chan struct{} { return service.ctx.Done() }
+func (service *Service) streamContext(ctx context.Context, runID string) context.Context {
+	return executor.WithDeltaObserver(ctx, func(nodeID string, attempt int, delta string) {
+		service.events.publish(Event{Type: "text_delta", RunID: runID, NodeID: nodeID, Attempt: attempt, Delta: delta, Time: time.Now().UTC()})
+	})
+}
+
+type notificationSink struct{ service *Service }
+
+func (service *Service) eventSink() runtime.RuntimeEventSink { return notificationSink{service} }
+func (sink notificationSink) Handle(ctx context.Context, event runtime.RuntimeEvent) error {
+	if sink.service.checkpoint != nil {
+		if err := sink.service.checkpoint.Handle(ctx, event); err != nil {
+			return err
+		}
+	}
+	attempt := 0
+	if len(event.Attempts) > 0 {
+		attempt = event.Attempts[len(event.Attempts)-1].Number
+	}
+	sink.service.events.publish(Event{Type: string(event.Type), RunID: event.RunID, NodeID: event.NodeID, Attempt: attempt, Status: string(event.Status), Time: time.Now().UTC()})
+	return nil
+}

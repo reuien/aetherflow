@@ -103,7 +103,7 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 			return ResumePreparation{}, persistenceError(err)
 		}
 	}
-	result, runErr := runner.RunWithResume(ctx, runID, graph, persisted.Input, resumeState, service.checkpoint)
+	result, runErr := runner.RunWithResume(service.streamContext(ctx, runID), runID, graph, persisted.Input, resumeState, service.eventSink())
 	completed := time.Now().UTC()
 	record := persisted.Record
 	record.State = result.State

@@ -55,6 +55,8 @@ func (runner RunnerFunc) Run(ctx context.Context, graph *dag.Graph, input map[st
 }
 
 type Config struct {
+	MaxEventSubscribers    int
+	EventBuffer            int
 	MaxRecords             int
 	MaxConcurrent          int
 	PersistenceTimeout     time.Duration
@@ -95,6 +97,7 @@ type storedRecord struct {
 }
 
 type Service struct {
+	events        *eventHub
 	ctx           context.Context
 	cancel        context.CancelFunc
 	runner        Runner
@@ -131,7 +134,7 @@ func New(parent context.Context, runner Runner, config Config) (*Service, error)
 	}
 	ctx, cancel := context.WithCancel(parent)
 	service := &Service{
-		ctx: ctx, cancel: cancel, runner: runner, config: config,
+		ctx: ctx, cancel: cancel, runner: runner, config: config, events: newEventHub(config.MaxEventSubscribers, config.EventBuffer),
 		sem: make(chan struct{}, config.MaxConcurrent), records: make(map[string]*storedRecord),
 		idempotency: make(map[string]string), order: make([]string, 0, config.MaxRecords), repository: config.Repository,
 	}
@@ -435,8 +438,8 @@ func (service *Service) execute(ctx context.Context, stored *storedRecord, graph
 
 	var result scheduler.RunResult
 	var runErr error
-	if runner, ok := service.runner.(runtimeEventRunner); ok && service.checkpoint != nil {
-		result, runErr = runner.RunWithEvents(ctx, runID, graph, input, service.checkpoint)
+	if runner, ok := service.runner.(runtimeEventRunner); ok {
+		result, runErr = runner.RunWithEvents(service.streamContext(ctx, runID), runID, graph, input, service.eventSink())
 	} else {
 		result, runErr = service.runner.Run(ctx, graph, input)
 	}
