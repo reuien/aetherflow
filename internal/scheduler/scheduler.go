@@ -388,16 +388,9 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 				return failNode(ctx, runID, state, results, event.nodeID, event.completion.Err, event.completion.Result, sink, checkpointVersions, checkpointAttempts, startedAt[event.nodeID])
 			}
 
-			if err := state.TransitionNode(event.nodeID, workflowruntime.NodeSuccess); err != nil {
-				return failRun(state, results, err)
-			}
-			results.outputs[event.nodeID] = event.completion.Result.Output
-			results.nodeUsage[event.nodeID] = event.completion.Result.Usage
-			addUsage(&results.usage, event.completion.Result.Usage)
 			if sink != nil {
 				completedAt := time.Now().UTC()
 				attempts := completeCheckpointAttempt(checkpointAttempts[event.nodeID], workflowruntime.NodeSuccess, "", completedAt)
-				checkpointAttempts[event.nodeID] = attempts
 				if err := emitNodeEvent(ctx, sink, checkpointVersions, workflowruntime.RuntimeEvent{
 					Type: workflowruntime.EventNodeSucceeded, RunID: runID, NodeID: event.nodeID,
 					Status: workflowruntime.NodeSuccess, Attempts: attempts,
@@ -406,7 +399,14 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 				}); err != nil {
 					return failRun(state, results, err)
 				}
+				checkpointAttempts[event.nodeID] = attempts
 			}
+			if err := state.TransitionNode(event.nodeID, workflowruntime.NodeSuccess); err != nil {
+				return failRun(state, results, err)
+			}
+			results.outputs[event.nodeID] = event.completion.Result.Output
+			results.nodeUsage[event.nodeID] = event.completion.Result.Usage
+			addUsage(&results.usage, event.completion.Result.Usage)
 			completed++
 			for _, dependentID := range graph.Dependents(event.nodeID) {
 				remainingDependencies[dependentID]--
@@ -494,17 +494,10 @@ func (scheduler *Scheduler) dispatch(
 		}
 		resolvedInput.OnDelta = func(delta string) { executor.ObserveDelta(ctx, nodeID, attempt, delta) }
 	}
-	timeout := node.Timeout
-	var task Task
-	task.ID = nodeID
+	task := Task{ID: nodeID, Timeout: node.Timeout}
 	var stopRelease func() bool
 	if prepared == nil {
 		task.Execute = func(taskContext context.Context) (executor.Result, error) {
-			if timeout > 0 {
-				var cancel context.CancelFunc
-				taskContext, cancel = context.WithTimeout(taskContext, timeout)
-				defer cancel()
-			}
 			return scheduler.registry.Execute(taskContext, resolvedInput)
 		}
 	} else {
@@ -513,11 +506,6 @@ func (scheduler *Scheduler) dispatch(
 		task.Execute = func(taskContext context.Context) (executor.Result, error) {
 			defer stopRelease()
 			defer prepared.Release()
-			if timeout > 0 {
-				var cancel context.CancelFunc
-				taskContext, cancel = context.WithTimeout(taskContext, timeout)
-				defer cancel()
-			}
 			return prepared.Execute(taskContext, onDelta)
 		}
 	}

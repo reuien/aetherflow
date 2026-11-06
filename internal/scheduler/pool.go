@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/reuien/aetherflow/internal/executor"
 )
@@ -18,6 +19,7 @@ var (
 // Task is one bounded unit of executable work.
 type Task struct {
 	ID      string
+	Timeout time.Duration
 	Execute func(context.Context) (executor.Result, error)
 }
 
@@ -152,7 +154,24 @@ func (pool *Pool) execute(queued queuedTask) (result executor.Result, err error)
 			err = fmt.Errorf("%w: %v", ErrTaskPanic, recovered)
 		}
 	}()
-	return queued.task.Execute(ctx)
+	if err := ctx.Err(); err != nil {
+		return executor.Result{}, err
+	}
+	if queued.task.Timeout > 0 {
+		var cancelTimeout context.CancelFunc
+		ctx, cancelTimeout = context.WithTimeout(ctx, queued.task.Timeout)
+		defer cancelTimeout()
+	}
+	result, err = queued.task.Execute(ctx)
+	if err == nil {
+		if contextErr := ctx.Err(); contextErr != nil {
+			return executor.Result{}, contextErr
+		}
+		if poolErr := pool.ctx.Err(); poolErr != nil {
+			return executor.Result{}, poolErr
+		}
+	}
+	return result, err
 }
 
 func (pool *Pool) rejectQueued() {
