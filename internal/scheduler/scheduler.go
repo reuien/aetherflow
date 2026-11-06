@@ -22,6 +22,7 @@ var (
 type Config struct {
 	MaxParallelism int
 	QueueCapacity  int
+	QuotaWait      time.Duration
 }
 
 // Scheduler coordinates DAG state and delegates side effects to registered executors.
@@ -81,6 +82,11 @@ func New(registry *executor.Registry, config Config) (*Scheduler, error) {
 		return nil, errors.New("scheduler: queue capacity cannot be negative")
 	}
 	return &Scheduler{registry: registry, config: config}, nil
+}
+
+type quotaDelay struct {
+	nodeID string
+	wake   time.Time
 }
 
 type schedulerEvent struct {
@@ -197,6 +203,14 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 	}
 	inFlight := 0
 	waitingRetries := 0
+	var delayed []quotaDelay
+	var quotaTimer *time.Timer
+	defer func() {
+		if quotaTimer != nil {
+			quotaTimer.Stop()
+		}
+	}()
+	quotaDeadlines := make(map[string]time.Time)
 
 	for {
 		if ctx.Err() != nil {
@@ -207,7 +221,45 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 			nodeID := ready[0]
 			ready = ready[1:]
 			resolvedInput := resolveInput(inputs, graph.Dependencies(nodeID), results.outputs)
-			if err := scheduler.dispatch(runCtx, runID, pool, state, graph, nodeID, resolvedInput, events, sink, checkpointVersions, startedAt, checkpointAttempts, resume != nil); err != nil {
+			var prepared *executor.PreparedAttempt
+			if scheduler.config.QuotaWait > 0 {
+				node, _ := graph.Node(nodeID)
+				if prepare := scheduler.registry.Admission(node.Type); prepare != nil {
+					deadline := quotaDeadlines[nodeID]
+					if !deadline.IsZero() && !time.Now().Before(deadline) {
+						return failRun(state, results, NodeExecutionError{NodeID: nodeID, Err: errors.New("model quota wait expired")})
+					}
+					resolvedInput.Node = node
+					if err := bindNodeRequest(runID, &resolvedInput); err != nil {
+						return failRun(state, results, NodeExecutionError{NodeID: nodeID, Err: err})
+					}
+					var next time.Time
+					prepared, next, err = prepare(resolvedInput)
+					if err != nil {
+						return failRun(state, results, NodeExecutionError{NodeID: nodeID, Err: err})
+					}
+					if prepared == nil {
+						if deadline.IsZero() {
+							deadline = time.Now().Add(scheduler.config.QuotaWait)
+							quotaDeadlines[nodeID] = deadline
+						}
+						if deadline.Before(next) {
+							next = deadline
+						}
+						delayed = append(delayed, quotaDelay{nodeID: nodeID, wake: next})
+						continue
+					}
+					if !deadline.IsZero() && !time.Now().Before(deadline) {
+						prepared.Release()
+						return failRun(state, results, NodeExecutionError{NodeID: nodeID, Err: errors.New("model quota wait expired")})
+					}
+					delete(quotaDeadlines, nodeID)
+				}
+			}
+			if err := scheduler.dispatch(runCtx, runID, pool, state, graph, nodeID, resolvedInput, prepared, events, sink, checkpointVersions, startedAt, checkpointAttempts, resume != nil); err != nil {
+				if prepared != nil {
+					prepared.Release()
+				}
 				if ctx.Err() != nil {
 					return cancelRun(context.WithoutCancel(ctx), runID, state, results, ctx.Err(), sink, checkpointVersions, checkpointAttempts)
 				}
@@ -228,13 +280,39 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 			}
 			return resultSnapshot(state, results), nil
 		}
-		if inFlight == 0 && waitingRetries == 0 && len(ready) == 0 {
+		if inFlight == 0 && waitingRetries == 0 && len(ready) == 0 && len(delayed) == 0 {
 			return failRun(state, results, ErrSchedulerStalled)
 		}
 
+		var quotaWake <-chan time.Time
+		if len(delayed) > 0 {
+			next := delayed[0].wake
+			for _, entry := range delayed[1:] {
+				if entry.wake.Before(next) {
+					next = entry.wake
+				}
+			}
+			if quotaTimer == nil {
+				quotaTimer = time.NewTimer(time.Until(next))
+			} else {
+				quotaTimer.Reset(time.Until(next))
+			}
+			quotaWake = quotaTimer.C
+		}
 		select {
 		case <-ctx.Done():
 			return cancelRun(context.WithoutCancel(ctx), runID, state, results, ctx.Err(), sink, checkpointVersions, checkpointAttempts)
+		case <-quotaWake:
+			now := time.Now()
+			remaining := delayed[:0]
+			for _, entry := range delayed {
+				if entry.wake.After(now) {
+					remaining = append(remaining, entry)
+				} else {
+					ready = append(ready, entry.nodeID)
+				}
+			}
+			delayed = remaining
 		case event := <-events:
 			if event.retryReady {
 				waitingRetries--
@@ -314,6 +392,7 @@ func (scheduler *Scheduler) dispatch(
 	graph *dag.Graph,
 	nodeID string,
 	resolvedInput executor.Request,
+	prepared *executor.PreparedAttempt,
 	events chan<- schedulerEvent,
 	sink workflowruntime.RuntimeEventSink,
 	checkpointVersions map[string]int64,
@@ -351,13 +430,11 @@ func (scheduler *Scheduler) dispatch(
 			return err
 		}
 	}
-	inputs, err := workflow.ResolveNodeInputs(node, resolvedInput.WorkflowInput, resolvedInput.DependencyOutputs)
-	if err != nil {
-		return err
-	}
-	resolvedInput.Inputs = inputs
-	if runID != "" {
-		resolvedInput.IdempotencyKey = workflow.StableNodeExecutionKey(runID, nodeID, 0)
+	resolvedInput.Node = node
+	if prepared == nil {
+		if err := bindNodeRequest(runID, &resolvedInput); err != nil {
+			return err
+		}
 	}
 	if executor.HasDeltaObserver(ctx) {
 		attempt := 0
@@ -376,7 +453,9 @@ func (scheduler *Scheduler) dispatch(
 				taskContext, cancel = context.WithTimeout(taskContext, node.Timeout)
 				defer cancel()
 			}
-			resolvedInput.Node = node
+			if prepared != nil {
+				return prepared.Execute(taskContext, resolvedInput.OnDelta)
+			}
 			return scheduler.registry.Execute(taskContext, resolvedInput)
 		},
 	})
@@ -384,6 +463,9 @@ func (scheduler *Scheduler) dispatch(
 		return err
 	}
 	go func() {
+		if prepared != nil {
+			defer prepared.Release()
+		}
 		select {
 		case completion := <-future:
 			sendSchedulerEvent(ctx, events, schedulerEvent{nodeID: nodeID, completion: completion})
@@ -501,6 +583,18 @@ func failRun(state *workflowruntime.State, results executionResults, cause error
 		return resultSnapshot(state, results), errors.Join(cause, err)
 	}
 	return resultSnapshot(state, results), cause
+}
+
+func bindNodeRequest(runID string, request *executor.Request) error {
+	inputs, err := workflow.ResolveNodeInputs(request.Node, request.WorkflowInput, request.DependencyOutputs)
+	if err != nil {
+		return err
+	}
+	request.Inputs = inputs
+	if runID != "" {
+		request.IdempotencyKey = workflow.StableNodeExecutionKey(runID, request.Node.ID, 0)
+	}
+	return nil
 }
 
 func resolveInput(workflowInput map[string]any, dependencies []string, outputs map[string]any) executor.Request {
