@@ -21,6 +21,9 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	if ctx == nil || logger == nil {
 		return errors.New("app: context and logger are required")
 	}
+	if err := validateResumePreparationLimit(config); err != nil {
+		return err
+	}
 	if err := validateModelQuota(config); err != nil {
 		return err
 	}
@@ -111,6 +114,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		PersistenceTimeout: time.Duration(config.DatabaseQueryMS) * time.Millisecond,
 		Logger:             logger, Repository: runRepository,
 		CapabilityResolver: registry, ResumeExecutionEnabled: config.ResumeExecutionEnabled,
+		MaxResumePreparations: config.MaxResumePreparations,
 	})
 	if err != nil {
 		return err

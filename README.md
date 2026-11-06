@@ -497,3 +497,17 @@ The first minute after startup is a quota cooldown. Quota waits use in-memory
 timers and are bounded by `max_wait_ms` per admission sequence. This option
 requires a configured DeepSeek provider and is incompatible with
 `resume_execution_enabled`. Omit `model_quota` and restart to disable it.
+
+### Optional resume preparation limit
+
+Set `max_resume_preparations` in YAML or `AETHERFLOW_MAX_RESUME_PREPARATIONS`
+in the environment to limit concurrent recovery preparation. The limit defaults
+to zero (disabled). A positive value requires PostgreSQL and must be smaller
+than `database_max_connections`. With a four-connection pool, two is a starting
+point to evaluate under mixed recovery and normal workflow load.
+
+When all preparation slots are busy, the resume endpoint returns HTTP 429
+before it reads or claims the run. Clients can retry with bounded backoff.
+The slot is released before resumed node execution. Read-only resume plans and
+normal checkpoint writes do not use these slots. `GET /v1/status` reports current
+preparations, the configured maximum, and cumulative preparation rejections.

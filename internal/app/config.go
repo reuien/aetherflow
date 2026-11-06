@@ -37,6 +37,7 @@ type Config struct {
 	MaxRequestBytes        int64             `yaml:"max_request_bytes"`
 	MaxResponseBytes       int64             `yaml:"max_response_bytes"`
 	AllowPrivateHTTP       bool              `yaml:"allow_private_http"`
+	MaxResumePreparations  int               `yaml:"max_resume_preparations"`
 	ResumeExecutionEnabled bool              `yaml:"resume_execution_enabled"`
 	DatabaseURL            string            `yaml:"database_url"`
 	DatabaseMaxConns       int32             `yaml:"database_max_connections"`
@@ -103,6 +104,9 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 	}
 
 	var err error
+	if config.MaxResumePreparations, err = intSetting(lookup, "AETHERFLOW_MAX_RESUME_PREPARATIONS", config.MaxResumePreparations, 0); err != nil {
+		return Config{}, err
+	}
 	if config.MaxEventSubscribers, err = intSetting(lookup, "AETHERFLOW_MAX_EVENT_SUBSCRIBERS", config.MaxEventSubscribers, 1); err != nil {
 		return Config{}, err
 	}
@@ -181,7 +185,18 @@ func validateConfig(config Config) error {
 	if config.MaxConcurrentRuns > config.MaxRuns {
 		return errors.New("app: maximum concurrent runs cannot exceed maximum runs")
 	}
+	if err := validateResumePreparationLimit(config); err != nil {
+		return err
+	}
 	return validateModelQuota(config)
+}
+
+func validateResumePreparationLimit(config Config) error {
+	limit := config.MaxResumePreparations
+	if limit < 0 || (limit > 0 && (config.DatabaseURL == "" || limit >= int(config.DatabaseMaxConns))) {
+		return errors.New("app: max_resume_preparations must be zero or smaller than the configured PostgreSQL connection limit")
+	}
+	return nil
 }
 
 func validateModelQuota(config Config) error {
