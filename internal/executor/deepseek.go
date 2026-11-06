@@ -44,6 +44,7 @@ type deepSeekMessage struct {
 type deepSeekChatRequest struct {
 	Model         string            `json:"model"`
 	Messages      []deepSeekMessage `json:"messages"`
+	MaxTokens     int64             `json:"max_tokens,omitempty"`
 	Stream        bool              `json:"stream"`
 	StreamOptions *struct {
 		IncludeUsage bool `json:"include_usage"`
@@ -136,7 +137,7 @@ func (deepSeekExecutor *DeepSeekExecutor) Generate(ctx context.Context, request 
 	for _, message := range request.Messages {
 		messages = append(messages, deepSeekMessage{Role: message.Role, Content: message.Content})
 	}
-	payload, err := json.Marshal(deepSeekChatRequest{Model: model, Messages: messages, Stream: false})
+	payload, err := json.Marshal(deepSeekChatRequest{Model: model, Messages: messages, MaxTokens: request.MaxTokens, Stream: false})
 	if err != nil {
 		return aigateway.GenerateResponse{}, fmt.Errorf("executor: encode DeepSeek request: %w", err)
 	}
@@ -214,7 +215,7 @@ func (deepSeekExecutor *DeepSeekExecutor) Stream(ctx context.Context, request ai
 	for _, message := range request.Messages {
 		messages = append(messages, deepSeekMessage{Role: message.Role, Content: message.Content})
 	}
-	payload, err := json.Marshal(deepSeekChatRequest{Model: model, Messages: messages, Stream: true, StreamOptions: &struct {
+	payload, err := json.Marshal(deepSeekChatRequest{Model: model, Messages: messages, MaxTokens: request.MaxTokens, Stream: true, StreamOptions: &struct {
 		IncludeUsage bool `json:"include_usage"`
 	}{true}})
 	if err != nil {

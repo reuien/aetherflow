@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/reuien/aetherflow/internal/workflow"
 )
@@ -128,4 +129,26 @@ func (registry *Registry) Execute(ctx context.Context, request Request) (Result,
 		return Result{}, fmt.Errorf("%w: %s", ErrExecutorNotFound, request.Node.Type)
 	}
 	return executor.Execute(ctx, request)
+}
+
+// PreparedAttempt carries an admitted operation and its cleanup.
+type PreparedAttempt struct {
+	Execute func(context.Context, func(string)) (Result, error)
+	Release func()
+}
+
+type admissionExecutor interface {
+	requiresAdmission() bool
+	prepare(Request) (*PreparedAttempt, time.Time, error)
+}
+
+// Admission exposes preflight preparation only for adapters with quotas enabled.
+func (registry *Registry) Admission(nodeType workflow.NodeType) func(Request) (*PreparedAttempt, time.Time, error) {
+	registry.mu.RLock()
+	adapter, ok := registry.executors[nodeType].(admissionExecutor)
+	registry.mu.RUnlock()
+	if !ok || !adapter.requiresAdmission() {
+		return nil
+	}
+	return adapter.prepare
 }

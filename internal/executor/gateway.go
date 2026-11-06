@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
+	"time"
 
 	"github.com/reuien/aetherflow/internal/aigateway"
 	"github.com/reuien/aetherflow/internal/workflow"
@@ -13,7 +15,10 @@ import (
 // GatewayExecutor adapts the provider-neutral AI Gateway to the workflow
 // Executor contract used by the Scheduler.
 type GatewayExecutor struct {
-	gateway *aigateway.Gateway
+	gateway   *aigateway.Gateway
+	quota     *aigateway.Quota
+	model     string
+	maxTokens int64
 }
 
 func NewGatewayExecutor(gateway *aigateway.Gateway) (*GatewayExecutor, error) {
@@ -24,24 +29,91 @@ func NewGatewayExecutor(gateway *aigateway.Gateway) (*GatewayExecutor, error) {
 }
 
 func (executor *GatewayExecutor) Execute(ctx context.Context, request Request) (Result, error) {
+	generation, err := modelRequest(request)
+	if err != nil {
+		return Result{}, err
+	}
+	if executor.quota != nil {
+		return Result{}, errors.New("executor: model call requires quota reservation")
+	}
+	return executor.generate(ctx, generation, request.OnDelta)
+}
+
+// NewQuotaGatewayExecutor restricts model calls to the configured quota scope.
+func NewQuotaGatewayExecutor(gateway *aigateway.Gateway, quota *aigateway.Quota, model string, maxTokens int64) (*GatewayExecutor, error) {
+	if gateway == nil || quota == nil || model == "" || maxTokens <= 0 {
+		return nil, errors.New("executor: gateway, quota, model and output limit are required")
+	}
+	return &GatewayExecutor{gateway: gateway, quota: quota, model: model, maxTokens: maxTokens}, nil
+}
+
+func (executor *GatewayExecutor) requiresAdmission() bool { return executor.quota != nil }
+
+func (executor *GatewayExecutor) prepare(request Request) (*PreparedAttempt, time.Time, error) {
+	generation, err := modelRequest(request)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if generation.Model != "" && generation.Model != executor.model {
+		return nil, time.Time{}, errors.New("executor: model outside configured quota scope")
+	}
+	generation.Model = executor.model
+	generation.MaxTokens = executor.maxTokens
+	// Bytes plus per-message framing conservatively approximate input tokens.
+	estimated := int64(16)
+	for _, message := range generation.Messages {
+		estimated += int64(len(message.Content) + len(message.Role) + 16)
+	}
+	if estimated > math.MaxInt64-generation.MaxTokens {
+		return nil, time.Time{}, aigateway.ErrQuotaCost
+	}
+	reservation, next, err := executor.quota.Reserve(estimated + generation.MaxTokens)
+	if reservation == nil {
+		return nil, next, err
+	}
+	return &PreparedAttempt{
+		Execute: func(ctx context.Context, onDelta func(string)) (Result, error) {
+			defer reservation.Finish(0)
+			if err := ctx.Err(); err != nil {
+				return Result{}, err
+			}
+			if !reservation.Start() {
+				return Result{}, errors.New("executor: model reservation no longer available")
+			}
+			result, err := executor.generate(ctx, generation, onDelta)
+			if err == nil && result.Usage.InputTokens > 0 && result.Usage.OutputTokens >= 0 &&
+				result.Usage.OutputTokens <= math.MaxInt64-result.Usage.InputTokens {
+				reservation.Finish(result.Usage.InputTokens + result.Usage.OutputTokens)
+			}
+			return result, err
+		},
+		Release: func() { reservation.Finish(0) },
+	}, time.Time{}, nil
+}
+
+func modelRequest(request Request) (aigateway.GenerateRequest, error) {
 	if request.Node.Type != workflow.NodeTypeLLM {
-		return Result{}, fmt.Errorf("executor: AI Gateway cannot execute node type %q", request.Node.Type)
+		return aigateway.GenerateRequest{}, fmt.Errorf("executor: AI Gateway cannot execute node type %q", request.Node.Type)
 	}
 	prompt, err := buildPrompt(request)
 	if err != nil {
-		return Result{}, err
+		return aigateway.GenerateRequest{}, err
 	}
 	messages := make([]aigateway.Message, 0, 2)
 	if request.Node.SystemPrompt != "" {
 		messages = append(messages, aigateway.Message{Role: "system", Content: request.Node.SystemPrompt})
 	}
 	messages = append(messages, aigateway.Message{Role: "user", Content: prompt})
-	generation := aigateway.GenerateRequest{
+	return aigateway.GenerateRequest{
 		Model: request.Node.Model, Messages: messages, IdempotencyKey: request.IdempotencyKey,
-	}
+	}, nil
+}
+
+func (executor *GatewayExecutor) generate(ctx context.Context, generation aigateway.GenerateRequest, onDelta func(string)) (Result, error) {
+	var err error
 	var response aigateway.GenerateResponse
-	if request.OnDelta != nil {
-		response, err = executor.generateStream(ctx, generation, request.OnDelta)
+	if onDelta != nil {
+		response, err = executor.generateStream(ctx, generation, onDelta)
 	} else {
 		response, err = executor.gateway.Generate(ctx, generation)
 	}
