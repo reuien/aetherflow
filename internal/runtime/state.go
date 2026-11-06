@@ -140,7 +140,7 @@ func NewStateFromSnapshot(snapshot Snapshot, nodeIDs []string) (*State, error) {
 	state.version = snapshot.Version
 	for _, nodeID := range nodeIDs {
 		if node, exists := snapshot.Nodes[nodeID]; exists {
-			state.nodes[nodeID] = nodeState{status: node.Status, attempts: append([]Attempt(nil), node.Attempts...)}
+			state.nodes[nodeID] = nodeState{status: node.Status, attempts: cloneStateAttempts(node.Attempts)}
 		}
 	}
 	return state, nil
@@ -153,11 +153,32 @@ func (state *State) Snapshot() Snapshot {
 
 	nodes := make(map[string]NodeSnapshot, len(state.nodes))
 	for nodeID, node := range state.nodes {
-		attempts := make([]Attempt, len(node.attempts))
-		copy(attempts, node.attempts)
-		nodes[nodeID] = NodeSnapshot{Status: node.status, Attempts: attempts}
+		nodes[nodeID] = NodeSnapshot{Status: node.status, Attempts: cloneStateAttempts(node.attempts)}
 	}
 	return Snapshot{Status: state.status, Version: state.version, Nodes: nodes}
+}
+
+// AttemptCount reads one node's attempt count without copying the run.
+func (state *State) AttemptCount(nodeID string) int {
+	state.mu.RLock()
+	defer state.mu.RUnlock()
+	return len(state.nodes[nodeID].attempts)
+}
+
+func cloneStateAttempts(attempts []Attempt) []Attempt {
+	cloned := make([]Attempt, len(attempts))
+	copy(cloned, attempts)
+	for index := range cloned {
+		if started := cloned[index].StartedAt; started != nil {
+			value := *started
+			cloned[index].StartedAt = &value
+		}
+		if completed := cloned[index].CompletedAt; completed != nil {
+			value := *completed
+			cloned[index].CompletedAt = &value
+		}
+	}
+	return cloned
 }
 
 // TransitionRun advances the workflow run if the transition is allowed.

@@ -363,7 +363,7 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 					return cancelRun(context.WithoutCancel(ctx), runID, state, results, ctx.Err(), sink, checkpointVersions, checkpointAttempts)
 				}
 				node, _ := graph.Node(event.nodeID)
-				attemptCount := len(state.Snapshot().Nodes[event.nodeID].Attempts)
+				attemptCount := state.AttemptCount(event.nodeID)
 				if executor.IsRetryable(event.completion.Err) && attemptCount < maxAttempts(node.Retry.MaxAttempts) {
 					if err := state.TransitionNode(event.nodeID, workflowruntime.NodeRetrying); err != nil {
 						return failRun(state, results, err)
@@ -490,7 +490,7 @@ func (scheduler *Scheduler) dispatch(
 		if attempts := checkpointAttempts[nodeID]; len(attempts) > 0 {
 			attempt = attempts[len(attempts)-1].Number
 		} else {
-			attempt = len(state.Snapshot().Nodes[nodeID].Attempts)
+			attempt = state.AttemptCount(nodeID)
 		}
 		resolvedInput.OnDelta = func(delta string) { executor.ObserveDelta(ctx, nodeID, attempt, delta) }
 	}
