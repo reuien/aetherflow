@@ -60,12 +60,7 @@ func ResolveNodeInputs(node Node, workflowInput, dependencyOutputs map[string]an
 func resolveFieldPath(value any, path []string) (any, bool) {
 	current := reflect.ValueOf(value)
 	for _, field := range path {
-		for current.IsValid() && (current.Kind() == reflect.Interface || current.Kind() == reflect.Pointer) {
-			if current.IsNil() {
-				return nil, false
-			}
-			current = current.Elem()
-		}
+		current = bindingTarget(current)
 		if !current.IsValid() {
 			return nil, false
 		}
@@ -79,7 +74,10 @@ func resolveFieldPath(value any, path []string) (any, bool) {
 			var found reflect.Value
 			for index := 0; index < current.NumField(); index++ {
 				structField := current.Type().Field(index)
-				jsonName := strings.Split(structField.Tag.Get("json"), ",")[0]
+				jsonName, _, _ := strings.Cut(structField.Tag.Get("json"), ",")
+				if !structField.IsExported() || jsonName == "-" {
+					continue
+				}
 				if structField.Name == field || jsonName == field {
 					found = current.Field(index)
 					break
@@ -93,24 +91,29 @@ func resolveFieldPath(value any, path []string) (any, bool) {
 	if !current.IsValid() || !current.CanInterface() {
 		return nil, false
 	}
-	// Inspect terminal indirection without changing the value delivered to executors.
-	// An interface containing a nil pointer is not itself equal to nil.
-	terminal := current
+	// Check terminal indirection without changing the value delivered to executors.
+	if !bindingTarget(current).IsValid() {
+		return nil, false
+	}
+	return current.Interface(), true
+}
+
+func bindingTarget(value reflect.Value) reflect.Value {
 	var seen map[reflect.Value]struct{}
-	for terminal.Kind() == reflect.Interface || terminal.Kind() == reflect.Pointer {
-		if terminal.IsNil() {
-			return nil, false
+	for value.Kind() == reflect.Interface || value.Kind() == reflect.Pointer {
+		if value.IsNil() {
+			return reflect.Value{}
 		}
-		if terminal.Kind() == reflect.Pointer {
-			if _, exists := seen[terminal]; exists {
-				return nil, false
+		if value.Kind() == reflect.Pointer {
+			if _, exists := seen[value]; exists {
+				return reflect.Value{}
 			}
 			if seen == nil {
 				seen = make(map[reflect.Value]struct{})
 			}
-			seen[terminal] = struct{}{}
+			seen[value] = struct{}{}
 		}
-		terminal = terminal.Elem()
+		value = value.Elem()
 	}
-	return current.Interface(), true
+	return value
 }
