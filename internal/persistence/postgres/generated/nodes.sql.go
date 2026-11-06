@@ -12,7 +12,7 @@ import (
 )
 
 const getRunNode = `-- name: GetRunNode :one
-select run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at, logical_execution_generation, execution_key, claim_owner, claim_lease_until
+select run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at, logical_execution_generation, execution_key, claim_owner, claim_lease_until, quota_not_before, quota_deadline
 from workflow_run_nodes
 where run_id = $1 and node_id = $2
 `
@@ -38,13 +38,18 @@ func (q *Queries) GetRunNode(ctx context.Context, arg GetRunNodeParams) (Workflo
 		&i.StartedAt,
 		&i.CompletedAt,
 		&i.UpdatedAt,
-		&i.LogicalExecutionGeneration, &i.ExecutionKey, &i.ClaimOwner, &i.ClaimLeaseUntil,
+		&i.LogicalExecutionGeneration,
+		&i.ExecutionKey,
+		&i.ClaimOwner,
+		&i.ClaimLeaseUntil,
+		&i.QuotaNotBefore,
+		&i.QuotaDeadline,
 	)
 	return i, err
 }
 
 const listRunNodes = `-- name: ListRunNodes :many
-select run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at, logical_execution_generation, execution_key, claim_owner, claim_lease_until
+select run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at, logical_execution_generation, execution_key, claim_owner, claim_lease_until, quota_not_before, quota_deadline
 from workflow_run_nodes
 where run_id = $1
 order by node_id
@@ -72,7 +77,12 @@ func (q *Queries) ListRunNodes(ctx context.Context, runID string) ([]WorkflowRun
 			&i.StartedAt,
 			&i.CompletedAt,
 			&i.UpdatedAt,
-			&i.LogicalExecutionGeneration, &i.ExecutionKey, &i.ClaimOwner, &i.ClaimLeaseUntil,
+			&i.LogicalExecutionGeneration,
+			&i.ExecutionKey,
+			&i.ClaimOwner,
+			&i.ClaimLeaseUntil,
+			&i.QuotaNotBefore,
+			&i.QuotaDeadline,
 		); err != nil {
 			return nil, err
 		}
@@ -92,11 +102,14 @@ insert into workflow_run_nodes (
     $1, $2, $3, $4,
     $5, $6, $7, 1,
     $8, $9
-where ($10::bigint = 0 and $3::text in ('RUNNING', 'CANCELLED'))
+where ($10::text = '' or exists (
+    select 1 from workflow_runs where id = $1
+      and resume_owner = $10 and resume_lease_until > now()
+)) and (($11::bigint = 0 and $3::text in ('RUNNING', 'CANCELLED'))
    or exists (
        select 1 from workflow_run_nodes
        where run_id = $1 and node_id = $2
-   )
+   ))
 on conflict (run_id, node_id) do update
 set status = excluded.status,
     attempts = excluded.attempts,
@@ -105,15 +118,18 @@ set status = excluded.status,
     error = excluded.error,
     started_at = coalesce(excluded.started_at, workflow_run_nodes.started_at),
     completed_at = excluded.completed_at,
+    quota_not_before = null,
+    quota_deadline = null,
     version = workflow_run_nodes.version + 1,
     updated_at = now()
-where workflow_run_nodes.version = $10
+where workflow_run_nodes.version = $11
   and (
-    (workflow_run_nodes.status = 'PENDING' and excluded.status in ('RUNNING', 'CANCELLED')) or
+    (workflow_run_nodes.status in ('PENDING', 'READY') and excluded.status in ('RUNNING', 'CANCELLED'))
+    or (workflow_run_nodes.quota_deadline is not null and excluded.status = 'FAILED') or
     (workflow_run_nodes.status = 'RUNNING' and excluded.status in ('RETRYING', 'SUCCESS', 'FAILED', 'CANCELLED')) or
     (workflow_run_nodes.status = 'RETRYING' and excluded.status in ('RUNNING', 'FAILED', 'CANCELLED'))
   )
-returning run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at, logical_execution_generation, execution_key, claim_owner, claim_lease_until
+returning run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at, logical_execution_generation, execution_key, claim_owner, claim_lease_until, quota_not_before, quota_deadline
 `
 
 type SaveNodeCheckpointParams struct {
@@ -126,6 +142,7 @@ type SaveNodeCheckpointParams struct {
 	Error           string             `json:"error"`
 	StartedAt       pgtype.Timestamptz `json:"started_at"`
 	CompletedAt     pgtype.Timestamptz `json:"completed_at"`
+	ResumeOwner     string             `json:"resume_owner"`
 	ExpectedVersion int64              `json:"expected_version"`
 }
 
@@ -140,6 +157,7 @@ func (q *Queries) SaveNodeCheckpoint(ctx context.Context, arg SaveNodeCheckpoint
 		arg.Error,
 		arg.StartedAt,
 		arg.CompletedAt,
+		arg.ResumeOwner,
 		arg.ExpectedVersion,
 	)
 	var i WorkflowRunNode
@@ -156,7 +174,81 @@ func (q *Queries) SaveNodeCheckpoint(ctx context.Context, arg SaveNodeCheckpoint
 		&i.StartedAt,
 		&i.CompletedAt,
 		&i.UpdatedAt,
-		&i.LogicalExecutionGeneration, &i.ExecutionKey, &i.ClaimOwner, &i.ClaimLeaseUntil,
+		&i.LogicalExecutionGeneration,
+		&i.ExecutionKey,
+		&i.ClaimOwner,
+		&i.ClaimLeaseUntil,
+		&i.QuotaNotBefore,
+		&i.QuotaDeadline,
+	)
+	return i, err
+}
+
+const saveQuotaDeferral = `-- name: SaveQuotaDeferral :one
+insert into workflow_run_nodes (
+    run_id, node_id, status, version, quota_not_before, quota_deadline
+)
+select $1, $2, 'READY', 1, $3, $4
+where exists (
+    select 1 from workflow_runs
+    where id = $1 and status = 'RUNNING'
+      and ($5::text = '' or
+        (resume_owner = $5 and resume_lease_until > now()))
+) and ($6::bigint = 0 or exists (
+    select 1 from workflow_run_nodes
+    where run_id = $1 and node_id = $2
+))
+on conflict (run_id, node_id) do update
+set quota_not_before = excluded.quota_not_before,
+    quota_deadline = excluded.quota_deadline,
+    version = workflow_run_nodes.version + 1,
+    updated_at = now()
+where workflow_run_nodes.version = $6
+  and (workflow_run_nodes.status in ('READY', 'RETRYING')
+    or (workflow_run_nodes.status = 'RUNNING' and $5 <> ''))
+  and (workflow_run_nodes.quota_deadline is null
+    or workflow_run_nodes.quota_deadline = excluded.quota_deadline)
+returning run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at, logical_execution_generation, execution_key, claim_owner, claim_lease_until, quota_not_before, quota_deadline
+`
+
+type SaveQuotaDeferralParams struct {
+	RunID           string             `json:"run_id"`
+	NodeID          string             `json:"node_id"`
+	QuotaNotBefore  pgtype.Timestamptz `json:"quota_not_before"`
+	QuotaDeadline   pgtype.Timestamptz `json:"quota_deadline"`
+	ResumeOwner     string             `json:"resume_owner"`
+	ExpectedVersion int64              `json:"expected_version"`
+}
+
+func (q *Queries) SaveQuotaDeferral(ctx context.Context, arg SaveQuotaDeferralParams) (WorkflowRunNode, error) {
+	row := q.db.QueryRow(ctx, saveQuotaDeferral,
+		arg.RunID,
+		arg.NodeID,
+		arg.QuotaNotBefore,
+		arg.QuotaDeadline,
+		arg.ResumeOwner,
+		arg.ExpectedVersion,
+	)
+	var i WorkflowRunNode
+	err := row.Scan(
+		&i.RunID,
+		&i.NodeID,
+		&i.Status,
+		&i.Attempts,
+		&i.Output,
+		&i.Usage,
+		&i.Error,
+		&i.Version,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.UpdatedAt,
+		&i.LogicalExecutionGeneration,
+		&i.ExecutionKey,
+		&i.ClaimOwner,
+		&i.ClaimLeaseUntil,
+		&i.QuotaNotBefore,
+		&i.QuotaDeadline,
 	)
 	return i, err
 }

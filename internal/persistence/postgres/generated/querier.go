@@ -16,6 +16,8 @@ type Querier interface {
 	ListRecoverableRuns(ctx context.Context, resultLimit int32) ([]WorkflowRun, error)
 	ListRunNodes(ctx context.Context, runID string) ([]WorkflowRunNode, error)
 	SaveNodeCheckpoint(ctx context.Context, arg SaveNodeCheckpointParams) (WorkflowRunNode, error)
+	SaveQuotaDeferral(ctx context.Context, arg SaveQuotaDeferralParams) (WorkflowRunNode, error)
+	SaveResumeAttempt(ctx context.Context, arg SaveResumeAttemptParams) (SaveResumeAttemptRow, error)
 	UpdateRunState(ctx context.Context, arg UpdateRunStateParams) (WorkflowRun, error)
 }
 

@@ -105,7 +105,7 @@ func (repository *RunRepository) SaveResumeAttempt(ctx context.Context, checkpoi
 	}
 	var rowData postgresql.WorkflowRunNode
 	err = repository.pool.QueryRow(ctx, `update workflow_run_nodes
-set attempts = $3, started_at = $4, version = version + 1, updated_at = now()
+set attempts = $3, started_at = $4, quota_not_before = null, quota_deadline = null, version = version + 1, updated_at = now()
 where run_id = $1 and node_id = $2 and version = $5 and status = 'RUNNING' and claim_owner = $6 and claim_lease_until > now()
  and exists (select 1 from workflow_runs where id=$1 and resume_owner=$6 and resume_lease_until > now())
 returning run_id, node_id, status, attempts, output, usage, error, version, created_at, started_at, completed_at, updated_at, logical_execution_generation, execution_key, claim_owner, claim_lease_until`,
@@ -169,6 +169,20 @@ func (repository *RunRepository) GetByIdempotencyKey(ctx context.Context, key st
 }
 
 func (repository *RunRepository) SaveNodeCheckpoint(ctx context.Context, checkpoint runservice.NodeCheckpoint, expectedVersion int64) (runservice.NodeCheckpoint, error) {
+	if delay := checkpoint.QuotaDelay; delay != nil {
+		row, err := repository.queries.SaveQuotaDeferral(ctx, postgresql.SaveQuotaDeferralParams{
+			RunID: checkpoint.RunID, NodeID: checkpoint.NodeID, ExpectedVersion: expectedVersion,
+			QuotaNotBefore: nullableTime(&delay.NotBefore), QuotaDeadline: nullableTime(&delay.Deadline),
+			ResumeOwner: checkpoint.ResumeOwner,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return runservice.NodeCheckpoint{}, runservice.ErrVersionConflict
+		}
+		if err != nil {
+			return runservice.NodeCheckpoint{}, fmt.Errorf("postgres: save quota deferral: %w", err)
+		}
+		return decodeNodeCheckpoint(row)
+	}
 	attempts, err := json.Marshal(checkpoint.Attempts)
 	if err != nil {
 		return runservice.NodeCheckpoint{}, fmt.Errorf("postgres: encode node attempts: %w", err)
@@ -185,7 +199,7 @@ func (repository *RunRepository) SaveNodeCheckpoint(ctx context.Context, checkpo
 		RunID: checkpoint.RunID, NodeID: checkpoint.NodeID, Status: string(checkpoint.Status),
 		Attempts: attempts, Output: output, Usage: usage, Error: checkpoint.Error,
 		StartedAt: nullableTime(checkpoint.StartedAt), CompletedAt: nullableTime(checkpoint.CompletedAt),
-		ExpectedVersion: expectedVersion,
+		ExpectedVersion: expectedVersion, ResumeOwner: checkpoint.ResumeOwner,
 	})
 	if err == nil {
 		return decodeNodeCheckpoint(row)
@@ -344,6 +358,9 @@ func decodeNodeCheckpoint(row postgresql.WorkflowRunNode) (runservice.NodeCheckp
 		RunID: row.RunID, NodeID: row.NodeID, Status: workflowruntime.NodeStatus(row.Status),
 		Error: row.Error, Version: row.Version,
 		LogicalExecutionGeneration: row.LogicalExecutionGeneration,
+	}
+	if row.QuotaNotBefore.Valid && row.QuotaDeadline.Valid {
+		checkpoint.QuotaDelay = &workflowruntime.QuotaDelay{NotBefore: row.QuotaNotBefore.Time, Deadline: row.QuotaDeadline.Time}
 	}
 	if row.ExecutionKey != nil {
 		checkpoint.ExecutionKey = *row.ExecutionKey

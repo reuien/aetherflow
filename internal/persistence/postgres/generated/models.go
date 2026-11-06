@@ -31,6 +31,9 @@ type WorkflowRun struct {
 	StartedAt          pgtype.Timestamptz `json:"started_at"`
 	CompletedAt        pgtype.Timestamptz `json:"completed_at"`
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+	ResumeGeneration   int64              `json:"resume_generation"`
+	ResumeOwner        *string            `json:"resume_owner"`
+	ResumeLeaseUntil   pgtype.Timestamptz `json:"resume_lease_until"`
 }
 
 type WorkflowRunNode struct {
@@ -50,4 +53,6 @@ type WorkflowRunNode struct {
 	ExecutionKey               *string            `json:"execution_key"`
 	ClaimOwner                 *string            `json:"claim_owner"`
 	ClaimLeaseUntil            pgtype.Timestamptz `json:"claim_lease_until"`
+	QuotaNotBefore             pgtype.Timestamptz `json:"quota_not_before"`
+	QuotaDeadline              pgtype.Timestamptz `json:"quota_deadline"`
 }

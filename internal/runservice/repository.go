@@ -27,18 +27,20 @@ type PersistedRun struct {
 
 // NodeCheckpoint is the complete durable recovery state for one node.
 type NodeCheckpoint struct {
-	RunID                      string                     `json:"run_id"`
-	NodeID                     string                     `json:"node_id"`
-	Status                     workflowruntime.NodeStatus `json:"status"`
-	Attempts                   []workflowruntime.Attempt  `json:"attempts"`
-	Output                     any                        `json:"output,omitempty"`
-	Usage                      executor.Usage             `json:"usage"`
-	Error                      string                     `json:"error,omitempty"`
-	Version                    int64                      `json:"version"`
-	StartedAt                  *time.Time                 `json:"started_at,omitempty"`
-	CompletedAt                *time.Time                 `json:"completed_at,omitempty"`
-	LogicalExecutionGeneration int64                      `json:"logical_execution_generation"`
-	ExecutionKey               string                     `json:"execution_key,omitempty"`
+	RunID                      string                      `json:"run_id"`
+	NodeID                     string                      `json:"node_id"`
+	Status                     workflowruntime.NodeStatus  `json:"status"`
+	Attempts                   []workflowruntime.Attempt   `json:"attempts"`
+	Output                     any                         `json:"output,omitempty"`
+	Usage                      executor.Usage              `json:"usage"`
+	Error                      string                      `json:"error,omitempty"`
+	Version                    int64                       `json:"version"`
+	StartedAt                  *time.Time                  `json:"started_at,omitempty"`
+	CompletedAt                *time.Time                  `json:"completed_at,omitempty"`
+	LogicalExecutionGeneration int64                       `json:"logical_execution_generation"`
+	QuotaDelay                 *workflowruntime.QuotaDelay `json:"quota_delay,omitempty"`
+	ResumeOwner                string                      `json:"-"`
+	ExecutionKey               string                      `json:"execution_key,omitempty"`
 }
 
 type RunClaim struct {

@@ -11,6 +11,8 @@ import (
 type EventType string
 
 const (
+	EventQuotaDeferred  EventType = "QUOTA_DEFERRED"
+	EventQuotaExpired   EventType = "QUOTA_EXPIRED"
 	EventAttemptStarted EventType = "ATTEMPT_STARTED"
 	EventAttemptFailed  EventType = "ATTEMPT_FAILED"
 	EventNodeSucceeded  EventType = "NODE_SUCCEEDED"
@@ -29,6 +31,8 @@ type RuntimeEvent struct {
 	Usage           executor.Usage
 	Error           string
 	ExpectedVersion int64
+	QuotaDelay      *QuotaDelay
+	ResumeOwner     string
 	StartedAt       *time.Time
 	CompletedAt     *time.Time
 }
@@ -36,4 +40,10 @@ type RuntimeEvent struct {
 // RuntimeEventSink durably handles recovery-critical scheduler events.
 type RuntimeEventSink interface {
 	Handle(context.Context, RuntimeEvent) error
+}
+
+// QuotaDelay is a persisted admission window, independent of attempts.
+type QuotaDelay struct {
+	NotBefore time.Time `json:"not_before"`
+	Deadline  time.Time `json:"deadline"`
 }
