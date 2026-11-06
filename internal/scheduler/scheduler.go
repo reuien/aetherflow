@@ -150,8 +150,12 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 		cancel()
 		return resultSnapshot(state, results), err
 	}
+	var quotaTimer *time.Timer
 	defer func() {
 		cancel()
+		if quotaTimer != nil {
+			quotaTimer.Stop()
+		}
 		pool.Close()
 	}()
 
@@ -204,13 +208,10 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 	inFlight := 0
 	waitingRetries := 0
 	var delayed []quotaDelay
-	var quotaTimer *time.Timer
-	defer func() {
-		if quotaTimer != nil {
-			quotaTimer.Stop()
-		}
-	}()
-	quotaDeadlines := make(map[string]time.Time)
+	var quotaDeadlines map[string]time.Time
+	if scheduler.config.QuotaWait > 0 {
+		quotaDeadlines = make(map[string]time.Time)
+	}
 
 	for {
 		if ctx.Err() != nil {
@@ -445,27 +446,41 @@ func (scheduler *Scheduler) dispatch(
 		}
 		resolvedInput.OnDelta = func(delta string) { executor.ObserveDelta(ctx, nodeID, attempt, delta) }
 	}
-	future, err := pool.Submit(ctx, Task{
-		ID: nodeID,
-		Execute: func(taskContext context.Context) (executor.Result, error) {
-			if node.Timeout > 0 {
+	timeout := node.Timeout
+	var task Task
+	task.ID = nodeID
+	var stopRelease func() bool
+	if prepared == nil {
+		task.Execute = func(taskContext context.Context) (executor.Result, error) {
+			if timeout > 0 {
 				var cancel context.CancelFunc
-				taskContext, cancel = context.WithTimeout(taskContext, node.Timeout)
+				taskContext, cancel = context.WithTimeout(taskContext, timeout)
 				defer cancel()
 			}
-			if prepared != nil {
-				return prepared.Execute(taskContext, resolvedInput.OnDelta)
-			}
 			return scheduler.registry.Execute(taskContext, resolvedInput)
-		},
-	})
+		}
+	} else {
+		stopRelease = context.AfterFunc(ctx, prepared.Release)
+		onDelta := resolvedInput.OnDelta
+		task.Execute = func(taskContext context.Context) (executor.Result, error) {
+			defer stopRelease()
+			defer prepared.Release()
+			if timeout > 0 {
+				var cancel context.CancelFunc
+				taskContext, cancel = context.WithTimeout(taskContext, timeout)
+				defer cancel()
+			}
+			return prepared.Execute(taskContext, onDelta)
+		}
+	}
+	future, err := pool.Submit(ctx, task)
 	if err != nil {
+		if stopRelease != nil {
+			stopRelease()
+		}
 		return err
 	}
 	go func() {
-		if prepared != nil {
-			defer prepared.Release()
-		}
 		select {
 		case completion := <-future:
 			sendSchedulerEvent(ctx, events, schedulerEvent{nodeID: nodeID, completion: completion})
