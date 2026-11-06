@@ -66,6 +66,7 @@ type Config struct {
 	Repository             Repository
 	CapabilityResolver     interface{ SupportsIdempotency(workflow.Node) bool }
 	ResumeExecutionEnabled bool
+	MaxResumePreparations  int
 }
 
 type SubmitRequest struct {
@@ -98,16 +99,18 @@ type storedRecord struct {
 }
 
 type Service struct {
-	persistenceFault atomic.Bool
-	events           *eventHub
-	ctx              context.Context
-	cancel           context.CancelFunc
-	runner           Runner
-	config           Config
-	sem              chan struct{}
-	repository       Repository
-	checkpoint       workflowruntime.RuntimeEventSink
-	reconstructor    *Reconstructor
+	persistenceFault            atomic.Bool
+	resumePreparationRejections atomic.Uint64
+	resumePreparations          chan struct{}
+	events                      *eventHub
+	ctx                         context.Context
+	cancel                      context.CancelFunc
+	runner                      Runner
+	config                      Config
+	sem                         chan struct{}
+	repository                  Repository
+	checkpoint                  workflowruntime.RuntimeEventSink
+	reconstructor               *Reconstructor
 
 	submitMu    sync.Mutex
 	mu          sync.RWMutex
@@ -126,6 +129,9 @@ func New(parent context.Context, runner Runner, config Config) (*Service, error)
 	if config.MaxRecords <= 0 || config.MaxConcurrent <= 0 || config.MaxConcurrent > config.MaxRecords {
 		return nil, errors.New("runservice: invalid capacity configuration")
 	}
+	if config.MaxResumePreparations < 0 || (config.MaxResumePreparations > 0 && config.Repository == nil) {
+		return nil, errors.New("runservice: invalid resume preparation limit")
+	}
 	if config.IDGenerator == nil {
 		config.IDGenerator = randomID
 	}
@@ -140,6 +146,9 @@ func New(parent context.Context, runner Runner, config Config) (*Service, error)
 		ctx: ctx, cancel: cancel, runner: runner, config: config, events: newEventHub(config.MaxEventSubscribers, config.EventBuffer),
 		sem: make(chan struct{}, config.MaxConcurrent), records: make(map[string]*storedRecord), active: make(map[string]context.CancelFunc),
 		idempotency: make(map[string]string), order: make([]string, 0, config.MaxRecords), repository: config.Repository,
+	}
+	if config.MaxResumePreparations > 0 {
+		service.resumePreparations = make(chan struct{}, config.MaxResumePreparations)
 	}
 	if config.Repository != nil {
 		checkpoint, err := NewCheckpointService(config.Repository)
@@ -179,10 +188,14 @@ func (service *Service) Checkpoints(runID string) ([]NodeCheckpoint, error) {
 }
 
 func (service *Service) ResumePlan(runID string) (ResumePlan, error) {
+	return service.resumePlan(context.WithoutCancel(service.ctx), runID)
+}
+
+func (service *Service) resumePlan(parent context.Context, runID string) (ResumePlan, error) {
 	if service.reconstructor == nil {
 		return ResumePlan{}, ErrReconstructionUnavailable
 	}
-	ctx, cancel := service.persistenceContext()
+	ctx, cancel := context.WithTimeout(parent, service.config.PersistenceTimeout)
 	defer cancel()
 	plan, err := service.reconstructor.Plan(ctx, runID)
 	if err != nil {

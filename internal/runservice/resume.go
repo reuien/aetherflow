@@ -53,7 +53,22 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 	default:
 		return ResumePreparation{}, ErrCapacity
 	}
-	preparation, err := service.PrepareResume(runID)
+	preparing := false
+	if service.resumePreparations != nil {
+		select {
+		case service.resumePreparations <- struct{}{}:
+			preparing = true
+			defer func() {
+				if preparing {
+					<-service.resumePreparations
+				}
+			}()
+		default:
+			service.resumePreparationRejections.Add(1)
+			return ResumePreparation{}, ErrCapacity
+		}
+	}
+	preparation, err := service.ResumePreparationContext(ctx, runID)
 	if err != nil {
 		return ResumePreparation{}, err
 	}
@@ -70,7 +85,7 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 	}
 	// The plan used for the claim is intentionally rebuilt after ownership is
 	// acquired. This closes the stale-plan window between validation and claim.
-	latest, err := service.ResumePlan(runID)
+	latest, err := service.resumePlan(ctx, runID)
 	if err != nil {
 		_ = service.releaseResumeClaim(runID, ownerID)
 		return ResumePreparation{}, err
@@ -124,6 +139,10 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 			_ = service.releaseResumeClaim(runID, ownerID)
 			return ResumePreparation{}, persistenceError(err)
 		}
+	}
+	if preparing {
+		<-service.resumePreparations
+		preparing = false
 	}
 	result, runErr := runner.RunWithResume(service.streamContext(ctx, runID), runID, graph, persisted.Input, resumeState, service.eventSink())
 	completed := time.Now().UTC()
@@ -220,10 +239,14 @@ func (service *Service) validateResumePlan(plan *ResumePlan) error {
 }
 
 func (service *Service) PrepareResume(runID string) (ResumePreparation, error) {
-	if service.reconstructor == nil {
-		return ResumePreparation{}, ErrReconstructionUnavailable
+	return service.ResumePreparationContext(context.WithoutCancel(service.ctx), runID)
+}
+
+func (service *Service) ResumePreparationContext(ctx context.Context, runID string) (ResumePreparation, error) {
+	if ctx == nil {
+		return ResumePreparation{}, errors.New("resume: context is required")
 	}
-	plan, err := service.ResumePlan(runID)
+	plan, err := service.resumePlan(ctx, runID)
 	if err != nil {
 		return ResumePreparation{}, err
 	}
@@ -244,13 +267,6 @@ func (service *Service) PrepareResume(runID string) (ResumePreparation, error) {
 		}
 	}
 	return ResumePreparation{Plan: plan, ExecutionEnabled: false}, nil
-}
-
-func (service *Service) ResumePreparationContext(ctx context.Context, runID string) (ResumePreparation, error) {
-	if ctx == nil {
-		return ResumePreparation{}, errors.New("resume: context is required")
-	}
-	return service.PrepareResume(runID)
 }
 
 func (service *Service) releaseResumeClaim(runID, owner string) error {
