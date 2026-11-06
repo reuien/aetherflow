@@ -23,24 +23,33 @@ type LookupEnv func(string) (string, bool)
 
 // Config contains process-level settings for the single-process runtime.
 type Config struct {
-	Address                string `yaml:"address"`
-	DeepSeekAPIKey         string `yaml:"deepseek_api_key"`
-	DeepSeekEndpoint       string `yaml:"deepseek_endpoint"`
-	DeepSeekModel          string `yaml:"deepseek_model"`
-	MaxEventSubscribers    int    `yaml:"max_event_subscribers"`
-	EventBuffer            int    `yaml:"event_buffer"`
-	MaxRuns                int    `yaml:"max_runs"`
-	MaxConcurrentRuns      int    `yaml:"max_concurrent_runs"`
-	MaxParallelism         int    `yaml:"max_parallelism"`
-	QueueCapacity          int    `yaml:"queue_capacity"`
-	MaxRequestBytes        int64  `yaml:"max_request_bytes"`
-	MaxResponseBytes       int64  `yaml:"max_response_bytes"`
-	AllowPrivateHTTP       bool   `yaml:"allow_private_http"`
-	ResumeExecutionEnabled bool   `yaml:"resume_execution_enabled"`
-	DatabaseURL            string `yaml:"database_url"`
-	DatabaseMaxConns       int32  `yaml:"database_max_connections"`
-	DatabaseAcquireMS      int64  `yaml:"database_acquire_timeout_ms"`
-	DatabaseQueryMS        int64  `yaml:"database_query_timeout_ms"`
+	ModelQuota             *ModelQuotaConfig `yaml:"model_quota"`
+	Address                string            `yaml:"address"`
+	DeepSeekAPIKey         string            `yaml:"deepseek_api_key"`
+	DeepSeekEndpoint       string            `yaml:"deepseek_endpoint"`
+	DeepSeekModel          string            `yaml:"deepseek_model"`
+	MaxEventSubscribers    int               `yaml:"max_event_subscribers"`
+	EventBuffer            int               `yaml:"event_buffer"`
+	MaxRuns                int               `yaml:"max_runs"`
+	MaxConcurrentRuns      int               `yaml:"max_concurrent_runs"`
+	MaxParallelism         int               `yaml:"max_parallelism"`
+	QueueCapacity          int               `yaml:"queue_capacity"`
+	MaxRequestBytes        int64             `yaml:"max_request_bytes"`
+	MaxResponseBytes       int64             `yaml:"max_response_bytes"`
+	AllowPrivateHTTP       bool              `yaml:"allow_private_http"`
+	ResumeExecutionEnabled bool              `yaml:"resume_execution_enabled"`
+	DatabaseURL            string            `yaml:"database_url"`
+	DatabaseMaxConns       int32             `yaml:"database_max_connections"`
+	DatabaseAcquireMS      int64             `yaml:"database_acquire_timeout_ms"`
+	DatabaseQueryMS        int64             `yaml:"database_query_timeout_ms"`
+}
+
+// ModelQuotaConfig enables admission for the configured DeepSeek model.
+type ModelQuotaConfig struct {
+	RPM             int   `yaml:"rpm"`
+	TPM             int64 `yaml:"tpm"`
+	MaxOutputTokens int64 `yaml:"max_output_tokens"`
+	MaxWaitMS       int64 `yaml:"max_wait_ms"`
 }
 
 // LoadConfig applies defaults, an optional local YAML file, and environment overrides in that order.
@@ -171,6 +180,25 @@ func validateConfig(config Config) error {
 	}
 	if config.MaxConcurrentRuns > config.MaxRuns {
 		return errors.New("app: maximum concurrent runs cannot exceed maximum runs")
+	}
+	return validateModelQuota(config)
+}
+
+func validateModelQuota(config Config) error {
+	quota := config.ModelQuota
+	if quota == nil {
+		return nil
+	}
+	if config.ResumeExecutionEnabled {
+		return errors.New("app: model quota and safe resume execution cannot be enabled together")
+	}
+	if config.DeepSeekAPIKey == "" || config.DeepSeekModel == "" {
+		return errors.New("app: model quota requires a configured DeepSeek provider and model")
+	}
+	if quota.RPM <= 0 || quota.RPM > 100000 || quota.TPM <= 0 ||
+		quota.MaxOutputTokens <= 0 || quota.MaxOutputTokens >= quota.TPM ||
+		quota.MaxWaitMS <= 0 || quota.MaxWaitMS > 86400000 {
+		return errors.New("app: invalid model_quota limits")
 	}
 	return nil
 }

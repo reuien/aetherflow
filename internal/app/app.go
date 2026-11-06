@@ -21,6 +21,9 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	if ctx == nil || logger == nil {
 		return errors.New("app: context and logger are required")
 	}
+	if err := validateModelQuota(config); err != nil {
+		return err
+	}
 	var runRepository runservice.Repository
 	var databaseReady func(context.Context) error
 	if config.DatabaseURL != "" {
@@ -47,6 +50,17 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	}
 
 	providerClient := &http.Client{Timeout: 2 * time.Minute}
+	var quota *aigateway.Quota
+	var quotaWait time.Duration
+	if settings := config.ModelQuota; settings != nil {
+		var err error
+		quota, err = aigateway.NewQuota(settings.RPM, settings.TPM, nil, true)
+		if err != nil {
+			return err
+		}
+		quotaWait = time.Duration(settings.MaxWaitMS) * time.Millisecond
+		providerClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	httpNodeClient := executor.NewHTTPClient(2*time.Minute, config.AllowPrivateHTTP)
 	registry := executor.NewRegistry()
 	httpExecutor, err := executor.NewHTTPExecutor(executor.HTTPConfig{Client: httpNodeClient, MaxResponseBytes: config.MaxResponseBytes})
@@ -71,7 +85,12 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		if err := aiGateway.Register(deepSeekExecutor); err != nil {
 			return err
 		}
-		gatewayExecutor, err := executor.NewGatewayExecutor(aiGateway)
+		var gatewayExecutor *executor.GatewayExecutor
+		if quota == nil {
+			gatewayExecutor, err = executor.NewGatewayExecutor(aiGateway)
+		} else {
+			gatewayExecutor, err = executor.NewQuotaGatewayExecutor(aiGateway, quota, config.DeepSeekModel, config.ModelQuota.MaxOutputTokens)
+		}
 		if err != nil {
 			return err
 		}
@@ -82,7 +101,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		logger.Warn("DeepSeek executor disabled", "reason", "DEEPSEEK_API_KEY is empty")
 	}
 
-	runScheduler, err := scheduler.New(registry, scheduler.Config{MaxParallelism: config.MaxParallelism, QueueCapacity: config.QueueCapacity})
+	runScheduler, err := scheduler.New(registry, scheduler.Config{MaxParallelism: config.MaxParallelism, QueueCapacity: config.QueueCapacity, QuotaWait: quotaWait})
 	if err != nil {
 		return err
 	}

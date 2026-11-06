@@ -473,3 +473,27 @@ With Go, Python 3 and PostgreSQL tools (`initdb`, `pg_ctl`, `createdb`, `psql`) 
 This creates and removes its own temporary database cluster and runs uncached full tests, vet and race checks, then a process-level HTTP/SSE smoke test with a fake model provider, database outage/restart and graceful shutdown. Database integration fixtures drop their tables: **never point `AETHERFLOW_TEST_DATABASE_URL` at a database containing real data**. CI uses a disposable PostgreSQL service and enables these same integration tests; a default test run without the variable still skips database tests.
 
 运维接入：局域网客户端使用服务端的局域网 IP 访问 HTTP/SSE；先检查 `/readyz`，用 `/v1/status` 查看容量和订阅情况。`/healthz` 仅表示进程存活。数据库异常与持久化状态故障不能仅靠健康检查判断。验证脚本使用独立临时数据库，不依赖真实模型或密钥。
+
+### Optional model quota
+
+Add this block to the local YAML configuration to share a rolling one-minute
+request and token budget across runs for the configured `deepseek_model`.
+
+```yaml
+model_quota:
+  rpm: 60
+  tpm: 60000
+  max_output_tokens: 1024
+  max_wait_ms: 120000
+```
+
+Set the budgets to match the upstream quota. The scheduler defers a model
+node before creating an attempt or reserving a worker. Input cost is estimated
+from the request, output cost is reserved up to the configured limit, and
+successful provider usage reconciles the reservation. External traffic and
+provider accounting differences can still produce 429 responses.
+
+The first minute after startup is a quota cooldown. Quota waits use in-memory
+timers and are bounded by `max_wait_ms` per admission sequence. This option
+requires a configured DeepSeek provider and is incompatible with
+`resume_execution_enabled`. Omit `model_quota` and restart to disable it.
