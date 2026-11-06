@@ -225,6 +225,8 @@ func (handler *Handler) resumePlan(writer http.ResponseWriter, request *http.Req
 }
 
 func (handler *Handler) resume(writer http.ResponseWriter, request *http.Request) {
+	// A synchronous resume can wait for quota longer than the default write deadline.
+	_ = http.NewResponseController(writer).SetWriteDeadline(time.Now().Add(runservice.ResumeExecutionTimeout + 15*time.Second))
 	preparation, err := handler.service.Resume(request.PathValue("id"))
 	if err != nil {
 		handler.writeServiceError(request, writer, err)

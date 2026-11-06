@@ -26,6 +26,9 @@ type ResumePreparation struct {
 	OwnerID          string     `json:"owner_id,omitempty"`
 }
 
+// ResumeExecutionTimeout bounds a synchronous recovery, including quota waits.
+const ResumeExecutionTimeout = 2 * time.Minute
+
 // Resume acquires a database-backed owner after fresh reconstruction. It does
 // not call an Executor while ResumeExecutionEnabled is false.
 func (service *Service) Resume(runID string) (ResumePreparation, error) {
@@ -40,7 +43,7 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 		service.submitMu.Unlock()
 		return ResumePreparation{}, ErrResumeConflict
 	}
-	ctx, cancel := context.WithTimeout(service.ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(service.ctx, ResumeExecutionTimeout)
 	service.active[runID] = cancel
 	service.mu.Unlock()
 	service.wg.Add(1)

@@ -409,6 +409,13 @@ func (service *Service) recover() error {
 	if len(runs) > service.config.MaxRecords {
 		return fmt.Errorf("runservice: recoverable run count exceeds capacity %d: %w", service.config.MaxRecords, ErrCapacity)
 	}
+	type pendingRun struct {
+		ctx    context.Context
+		stored *storedRecord
+		graph  *dag.Graph
+		input  map[string]any
+	}
+	var pending []pendingRun
 	for _, run := range runs {
 		var fingerprint [sha256.Size]byte
 		copy(fingerprint[:], run.RequestFingerprint)
@@ -428,7 +435,7 @@ func (service *Service) recover() error {
 				cancel()
 				return fmt.Errorf("runservice: compile recovered run %q: %w", run.Record.ID, compileErr)
 			}
-			service.startExecution(runCtx, stored, graph, cloneMap(run.Input))
+			pending = append(pending, pendingRun{runCtx, stored, graph, cloneMap(run.Input)})
 		case workflowruntime.RunRunning:
 			cancel()
 			checkpointCtx, finishCheckpoints := service.persistenceContext()
@@ -465,6 +472,10 @@ func (service *Service) recover() error {
 		case workflowruntime.RunWaiting:
 			// Waiting runs remain durable until a resume or cancellation request arrives.
 		}
+	}
+	// Finish populating the registry before recovered workers can update it.
+	for _, run := range pending {
+		service.startExecution(run.ctx, run.stored, run.graph, run.input)
 	}
 	return nil
 }

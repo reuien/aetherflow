@@ -442,6 +442,17 @@ func (scheduler *Scheduler) dispatch(
 	if !exists {
 		return fmt.Errorf("scheduler: graph node %q not found", nodeID)
 	}
+	if lateStart != nil {
+		if sink == nil {
+			return fmt.Errorf("%w: resumed node %s requires a checkpoint sink", ErrCheckpoint, nodeID)
+		}
+		authorized, version, err := lateStart(ctx, checkpointVersions[nodeID])
+		if err != nil {
+			return fmt.Errorf("%w: authorize resumed node %s: %v", ErrCheckpoint, nodeID, err)
+		}
+		checkpointAttempts[nodeID] = authorized
+		checkpointVersions[nodeID] = version
+	}
 	if err := state.TransitionNode(nodeID, workflowruntime.NodeRunning); err != nil {
 		return err
 	}
@@ -449,14 +460,6 @@ func (scheduler *Scheduler) dispatch(
 		started := time.Now().UTC()
 		startedAt[nodeID] = started
 		attempts := cloneAttempts(checkpointAttempts[nodeID])
-		if lateStart != nil {
-			authorized, version, err := lateStart(ctx, checkpointVersions[nodeID])
-			if err != nil {
-				return fmt.Errorf("%w: authorize resumed node %s: %v", ErrCheckpoint, nodeID, err)
-			}
-			attempts = authorized
-			checkpointVersions[nodeID] = version
-		}
 		if !resuming || len(attempts) == 0 || (attempts[len(attempts)-1].Trigger != workflowruntime.AttemptResume || attempts[len(attempts)-1].Status != workflowruntime.NodeRunning) {
 			attempts = append(attempts, workflowruntime.Attempt{
 				Number: len(attempts) + 1, Status: workflowruntime.NodeRunning, StartedAt: &started,
