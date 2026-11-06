@@ -212,7 +212,7 @@ func canTransitionNode(current, next NodeStatus) bool {
 	case NodePending:
 		return next == NodeReady || next == NodeSkipped || next == NodeCancelled
 	case NodeReady:
-		return next == NodeRunning || next == NodeSkipped || next == NodeCancelled
+		return next == NodeRunning || next == NodeSkipped || next == NodeCancelled || next == NodeFailed
 	case NodeRunning:
 		return next == NodeSuccess || next == NodeFailed || next == NodeRetrying || next == NodeCancelled
 	case NodeRetrying:

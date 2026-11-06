@@ -8,6 +8,7 @@ import (
 
 	"github.com/reuien/aetherflow/internal/dag"
 	runtime "github.com/reuien/aetherflow/internal/runtime"
+	"github.com/reuien/aetherflow/internal/scheduler"
 	"github.com/reuien/aetherflow/internal/workflow"
 )
 
@@ -95,7 +96,8 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 		_ = service.releaseResumeClaim(runID, ownerID)
 		return ResumePreparation{}, err
 	}
-	if err := service.prepareResumeNodes(ctx, runID, ownerID, &preparation.Plan); err != nil {
+	lateStarts, err := service.prepareResumeNodes(ctx, runID, ownerID, &preparation.Plan)
+	if err != nil {
 		_ = service.releaseResumeClaim(runID, ownerID)
 		return ResumePreparation{}, err
 	}
@@ -118,6 +120,12 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 	if err != nil {
 		_ = service.releaseResumeClaim(runID, ownerID)
 		return ResumePreparation{}, persistenceError(err)
+	}
+	resumeState.LateStarts = lateStarts
+	for nodeID := range lateStarts {
+		node := resumeState.Snapshot.Nodes[nodeID]
+		node.Attempts = resumeState.Attempts[nodeID]
+		resumeState.Snapshot.Nodes[nodeID] = node
 	}
 	if err := service.validateResumePlan(&latest); err != nil {
 		_ = service.releaseResumeClaim(runID, ownerID)
@@ -144,7 +152,7 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 		<-service.resumePreparations
 		preparing = false
 	}
-	result, runErr := runner.RunWithResume(service.streamContext(ctx, runID), runID, graph, persisted.Input, resumeState, service.eventSink())
+	result, runErr := runner.RunWithResume(service.streamContext(ctx, runID), runID, graph, persisted.Input, resumeState, notificationSink{service: service, resumeOwner: ownerID})
 	completed := time.Now().UTC()
 	record := persisted.Record
 	record.State = result.State
@@ -174,20 +182,19 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 	return preparation, nil
 }
 
-// prepareResumeNodes durably claims interrupted candidates and records the
-// resumed attempt before the execution gate. It deliberately stops before an
-// Executor while ResumeExecutionEnabled is false.
-func (service *Service) prepareResumeNodes(ctx context.Context, runID, ownerID string, plan *ResumePlan) error {
+// prepareResumeNodes authorizes interrupted nodes. Quota-controlled nodes
+// defer the claim and new attempt until the scheduler grants admission.
+func (service *Service) prepareResumeNodes(ctx context.Context, runID, ownerID string, plan *ResumePlan) (map[string]scheduler.ResumeAttemptStarter, error) {
 	checkpoints, err := service.reconstructor.Checkpoints(ctx, runID)
 	if err != nil {
-		return persistenceError(err)
+		return nil, persistenceError(err)
 	}
 	byNode := make(map[string]NodeCheckpoint, len(checkpoints))
 	for _, checkpoint := range checkpoints {
 		byNode[checkpoint.NodeID] = checkpoint
 	}
-	for index := range plan.Nodes {
-		node := &plan.Nodes[index]
+	var lateStarts map[string]scheduler.ResumeAttemptStarter
+	for _, node := range plan.Nodes {
 		if node.Decision != ResumeReady {
 			continue
 		}
@@ -195,30 +202,49 @@ func (service *Service) prepareResumeNodes(ctx context.Context, runID, ownerID s
 		if !exists || (checkpoint.Status != runtime.NodeRunning && checkpoint.Status != runtime.NodeRetrying) {
 			continue
 		}
-		claimed, err := service.repository.ClaimNode(ctx, NodeClaim{
-			RunID: runID, NodeID: node.NodeID, Owner: ownerID,
-			LeaseUntil: time.Now().UTC().Add(3 * time.Minute), ExpectedVersion: checkpoint.Version,
-			LogicalExecutionGeneration: node.LogicalExecutionGeneration, ExecutionKey: node.ExecutionKey,
-			ExpectedExecutionKey: checkpoint.ExecutionKey,
-		})
-		if err != nil {
-			return fmt.Errorf("%w: claim node %s", ErrResumeConflict, node.NodeID)
+		if checkpoint.QuotaDelay != nil || (service.config.ModelQuotaEnabled && service.config.ResumeExecutionEnabled && node.Type == workflow.NodeTypeLLM) {
+			if !service.config.ResumeExecutionEnabled {
+				continue
+			}
+			if lateStarts == nil {
+				lateStarts = make(map[string]scheduler.ResumeAttemptStarter)
+			}
+			lateStarts[node.NodeID] = func(ctx context.Context, version int64) ([]runtime.Attempt, int64, error) {
+				checkpointCtx, cancel := context.WithTimeout(ctx, service.config.PersistenceTimeout)
+				defer cancel()
+				resumed, err := service.authorizeResumeAttempt(checkpointCtx, runID, ownerID, node, checkpoint.ExecutionKey, version)
+				return resumed.Attempts, resumed.Version, err
+			}
+			continue
 		}
-		startedAt := time.Now().UTC()
-		attempts := runtime.NewResumeAttempt(claimed.Attempts, node.LogicalExecutionGeneration, startedAt)
-		resumed, err := service.repository.SaveResumeAttempt(ctx, NodeCheckpoint{
-			RunID: runID, NodeID: node.NodeID, Status: runtime.NodeRunning, Attempts: attempts,
-			Output: claimed.Output, Usage: claimed.Usage, Error: claimed.Error, StartedAt: &startedAt,
-			LogicalExecutionGeneration: node.LogicalExecutionGeneration, ExecutionKey: node.ExecutionKey,
-		}, claimed.Version, ownerID)
-		if err != nil {
-			return fmt.Errorf("%w: persist resume attempt for node %s", ErrPersistence, node.NodeID)
-		}
-		if err := ValidateExecutionAuthorization(*node, resumed, ownerID); err != nil {
-			return err
+		if _, err := service.authorizeResumeAttempt(ctx, runID, ownerID, node, checkpoint.ExecutionKey, checkpoint.Version); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	return lateStarts, nil
+}
+
+func (service *Service) authorizeResumeAttempt(ctx context.Context, runID, ownerID string, node ResumePlanNode, expectedKey string, version int64) (NodeCheckpoint, error) {
+	claimed, err := service.repository.ClaimNode(ctx, NodeClaim{
+		RunID: runID, NodeID: node.NodeID, Owner: ownerID,
+		LeaseUntil: time.Now().UTC().Add(3 * time.Minute), ExpectedVersion: version,
+		LogicalExecutionGeneration: node.LogicalExecutionGeneration, ExecutionKey: node.ExecutionKey,
+		ExpectedExecutionKey: expectedKey,
+	})
+	if err != nil {
+		return NodeCheckpoint{}, fmt.Errorf("%w: claim node %s", ErrResumeConflict, node.NodeID)
+	}
+	startedAt := time.Now().UTC()
+	attempts := runtime.NewResumeAttempt(claimed.Attempts, node.LogicalExecutionGeneration, startedAt)
+	resumed, err := service.repository.SaveResumeAttempt(ctx, NodeCheckpoint{
+		RunID: runID, NodeID: node.NodeID, Status: runtime.NodeRunning, Attempts: attempts,
+		Output: claimed.Output, Usage: claimed.Usage, Error: claimed.Error, StartedAt: &startedAt,
+		LogicalExecutionGeneration: node.LogicalExecutionGeneration, ExecutionKey: node.ExecutionKey,
+	}, claimed.Version, ownerID)
+	if err != nil {
+		return NodeCheckpoint{}, fmt.Errorf("%w: persist resume attempt for node %s", ErrPersistence, node.NodeID)
+	}
+	return resumed, ValidateExecutionAuthorization(node, resumed, ownerID)
 }
 
 func (service *Service) validateResumePlan(plan *ResumePlan) error {

@@ -114,7 +114,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		PersistenceTimeout: time.Duration(config.DatabaseQueryMS) * time.Millisecond,
 		Logger:             logger, Repository: runRepository,
 		CapabilityResolver: registry, ResumeExecutionEnabled: config.ResumeExecutionEnabled,
-		MaxResumePreparations: config.MaxResumePreparations,
+		MaxResumePreparations: config.MaxResumePreparations, ModelQuotaEnabled: quota != nil,
 	})
 	if err != nil {
 		return err

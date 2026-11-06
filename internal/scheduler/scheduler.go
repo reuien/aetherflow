@@ -48,7 +48,12 @@ type ResumeState struct {
 	NodeUsage         map[string]executor.Usage
 	CheckpointVersion map[string]int64
 	Attempts          map[string][]workflowruntime.Attempt
+	QuotaDelays       map[string]workflowruntime.QuotaDelay
+	LateStarts        map[string]ResumeAttemptStarter
 }
+
+// ResumeAttemptStarter durably authorizes an interrupted node after admission.
+type ResumeAttemptStarter func(context.Context, int64) ([]workflowruntime.Attempt, int64, error)
 
 type executionResults struct {
 	outputs   map[string]any
@@ -167,6 +172,11 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 	initialNodes := state.Snapshot().Nodes
 	ready := make([]string, 0, graph.Len())
 	completed := 0
+	var delayed []quotaDelay
+	var quotaDeadlines map[string]time.Time
+	if scheduler.config.QuotaWait > 0 || (resume != nil && len(resume.QuotaDelays) > 0) {
+		quotaDeadlines = make(map[string]time.Time)
+	}
 	for _, nodeID := range graph.TopologicalOrder() {
 		status := initialNodes[nodeID].Status
 		if status == workflowruntime.NodeSuccess || status == workflowruntime.NodeSkipped {
@@ -182,6 +192,15 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 			if status == workflowruntime.NodePending {
 				if err := state.TransitionNode(nodeID, workflowruntime.NodeReady); err != nil {
 					return failRun(state, results, err)
+				}
+			}
+			if resume != nil {
+				if delay, ok := resume.QuotaDelays[nodeID]; ok {
+					quotaDeadlines[nodeID] = delay.Deadline
+					if delay.NotBefore.After(time.Now()) {
+						delayed = append(delayed, quotaDelay{nodeID: nodeID, wake: delay.NotBefore})
+						continue
+					}
 				}
 			}
 			ready = append(ready, nodeID)
@@ -207,11 +226,6 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 	}
 	inFlight := 0
 	waitingRetries := 0
-	var delayed []quotaDelay
-	var quotaDeadlines map[string]time.Time
-	if scheduler.config.QuotaWait > 0 {
-		quotaDeadlines = make(map[string]time.Time)
-	}
 
 	for {
 		if ctx.Err() != nil {
@@ -222,14 +236,14 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 			nodeID := ready[0]
 			ready = ready[1:]
 			resolvedInput := resolveInput(inputs, graph.Dependencies(nodeID), results.outputs)
+			deadline := quotaDeadlines[nodeID]
+			if !deadline.IsZero() && !time.Now().Before(deadline) {
+				return expireQuota(ctx, runID, nodeID, state, results, sink, checkpointVersions, checkpointAttempts)
+			}
 			var prepared *executor.PreparedAttempt
 			if scheduler.config.QuotaWait > 0 {
 				node, _ := graph.Node(nodeID)
 				if prepare := scheduler.registry.Admission(node.Type); prepare != nil {
-					deadline := quotaDeadlines[nodeID]
-					if !deadline.IsZero() && !time.Now().Before(deadline) {
-						return failRun(state, results, NodeExecutionError{NodeID: nodeID, Err: errors.New("model quota wait expired")})
-					}
 					resolvedInput.Node = node
 					if err := bindNodeRequest(runID, &resolvedInput); err != nil {
 						return failRun(state, results, NodeExecutionError{NodeID: nodeID, Err: err})
@@ -247,17 +261,36 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 						if deadline.Before(next) {
 							next = deadline
 						}
+						if sink != nil {
+							status := workflowruntime.NodeReady
+							if attempts := checkpointAttempts[nodeID]; len(attempts) > 0 && attempts[len(attempts)-1].Status == workflowruntime.NodeFailed {
+								status = workflowruntime.NodeRetrying
+							}
+							if err := emitNodeEvent(runCtx, sink, checkpointVersions, workflowruntime.RuntimeEvent{
+								Type: workflowruntime.EventQuotaDeferred, RunID: runID, NodeID: nodeID, Status: status,
+								Attempts: checkpointAttempts[nodeID], QuotaDelay: &workflowruntime.QuotaDelay{NotBefore: next.UTC(), Deadline: deadline.UTC()},
+							}); err != nil {
+								if ctx.Err() != nil {
+									return cancelRun(context.WithoutCancel(ctx), runID, state, results, ctx.Err(), sink, checkpointVersions, checkpointAttempts)
+								}
+								return failRun(state, results, err)
+							}
+						}
 						delayed = append(delayed, quotaDelay{nodeID: nodeID, wake: next})
 						continue
 					}
 					if !deadline.IsZero() && !time.Now().Before(deadline) {
 						prepared.Release()
-						return failRun(state, results, NodeExecutionError{NodeID: nodeID, Err: errors.New("model quota wait expired")})
+						return expireQuota(ctx, runID, nodeID, state, results, sink, checkpointVersions, checkpointAttempts)
 					}
-					delete(quotaDeadlines, nodeID)
 				}
 			}
-			if err := scheduler.dispatch(runCtx, runID, pool, state, graph, nodeID, resolvedInput, prepared, events, sink, checkpointVersions, startedAt, checkpointAttempts, resume != nil); err != nil {
+			delete(quotaDeadlines, nodeID)
+			var lateStart ResumeAttemptStarter
+			if resume != nil {
+				lateStart = resume.LateStarts[nodeID]
+			}
+			if err := scheduler.dispatch(runCtx, runID, pool, state, graph, nodeID, resolvedInput, prepared, events, sink, checkpointVersions, startedAt, checkpointAttempts, resume != nil, lateStart); err != nil {
 				if prepared != nil {
 					prepared.Release()
 				}
@@ -268,6 +301,9 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 					return failRun(state, results, err)
 				}
 				return failNode(ctx, runID, state, results, nodeID, err, executor.Result{}, sink, checkpointVersions, checkpointAttempts, startedAt[nodeID])
+			}
+			if lateStart != nil {
+				delete(resume.LateStarts, nodeID)
 			}
 			inFlight++
 		}
@@ -400,6 +436,7 @@ func (scheduler *Scheduler) dispatch(
 	startedAt map[string]time.Time,
 	checkpointAttempts map[string][]workflowruntime.Attempt,
 	resuming bool,
+	lateStart ResumeAttemptStarter,
 ) error {
 	node, exists := graph.Node(nodeID)
 	if !exists {
@@ -412,6 +449,14 @@ func (scheduler *Scheduler) dispatch(
 		started := time.Now().UTC()
 		startedAt[nodeID] = started
 		attempts := cloneAttempts(checkpointAttempts[nodeID])
+		if lateStart != nil {
+			authorized, version, err := lateStart(ctx, checkpointVersions[nodeID])
+			if err != nil {
+				return fmt.Errorf("%w: authorize resumed node %s: %v", ErrCheckpoint, nodeID, err)
+			}
+			attempts = authorized
+			checkpointVersions[nodeID] = version
+		}
 		if !resuming || len(attempts) == 0 || (attempts[len(attempts)-1].Trigger != workflowruntime.AttemptResume || attempts[len(attempts)-1].Status != workflowruntime.NodeRunning) {
 			attempts = append(attempts, workflowruntime.Attempt{
 				Number: len(attempts) + 1, Status: workflowruntime.NodeRunning, StartedAt: &started,
@@ -536,6 +581,23 @@ func cancelRun(ctx context.Context, runID string, state *workflowruntime.State, 
 		}
 	}
 	return resultSnapshot(state, results), cause
+}
+
+func expireQuota(ctx context.Context, runID, nodeID string, state *workflowruntime.State, results executionResults, sink workflowruntime.RuntimeEventSink, versions map[string]int64, attempts map[string][]workflowruntime.Attempt) (RunResult, error) {
+	cause := NodeExecutionError{NodeID: nodeID, Err: errors.New("model quota wait expired")}
+	if err := state.TransitionNode(nodeID, workflowruntime.NodeFailed); err != nil {
+		return failRun(state, results, errors.Join(cause, err))
+	}
+	if sink != nil {
+		completed := time.Now().UTC()
+		if err := emitNodeEvent(ctx, sink, versions, workflowruntime.RuntimeEvent{
+			Type: workflowruntime.EventQuotaExpired, RunID: runID, NodeID: nodeID,
+			Status: workflowruntime.NodeFailed, Attempts: attempts[nodeID], Error: cause.Err.Error(), CompletedAt: &completed,
+		}); err != nil {
+			return failRun(state, results, err)
+		}
+	}
+	return failRun(state, results, cause)
 }
 
 func failNode(ctx context.Context, runID string, state *workflowruntime.State, results executionResults, nodeID string, cause error, result executor.Result, sink workflowruntime.RuntimeEventSink, versions map[string]int64, durableAttempts map[string][]workflowruntime.Attempt, startedAt time.Time) (RunResult, error) {

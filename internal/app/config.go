@@ -204,8 +204,8 @@ func validateModelQuota(config Config) error {
 	if quota == nil {
 		return nil
 	}
-	if config.ResumeExecutionEnabled {
-		return errors.New("app: model quota and safe resume execution cannot be enabled together")
+	if config.ResumeExecutionEnabled && config.DatabaseURL == "" {
+		return errors.New("app: model quota with safe resume execution requires PostgreSQL")
 	}
 	if config.DeepSeekAPIKey == "" || config.DeepSeekModel == "" {
 		return errors.New("app: model quota requires a configured DeepSeek provider and model")

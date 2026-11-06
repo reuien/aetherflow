@@ -88,13 +88,23 @@ func (service *Service) streamContext(ctx context.Context, runID string) context
 	})
 }
 
-type notificationSink struct{ service *Service }
+type notificationSink struct {
+	service     *Service
+	resumeOwner string
+}
 
-func (service *Service) eventSink() runtime.RuntimeEventSink { return notificationSink{service} }
+func (service *Service) eventSink() runtime.RuntimeEventSink {
+	return notificationSink{service: service}
+}
 func (sink notificationSink) Handle(ctx context.Context, event runtime.RuntimeEvent) error {
 	if sink.service.checkpoint != nil {
-		if err := sink.service.checkpoint.Handle(ctx, event); err != nil {
-			sink.service.persistenceFault.Store(true)
+		event.ResumeOwner = sink.resumeOwner
+		checkpointCtx, cancel := context.WithTimeout(ctx, sink.service.config.PersistenceTimeout)
+		defer cancel()
+		if err := sink.service.checkpoint.Handle(checkpointCtx, event); err != nil {
+			if ctx.Err() == nil {
+				sink.service.persistenceFault.Store(true)
+			}
 			return err
 		}
 	}

@@ -58,12 +58,15 @@ func (reconstructor *Reconstructor) Runtime(ctx context.Context, runID string) (
 		byNode[checkpoint.NodeID] = checkpoint
 	}
 	snapshot := workflowruntime.Snapshot{Status: workflowruntime.RunRunning, Version: persisted.Record.State.Version, Nodes: make(map[string]workflowruntime.NodeSnapshot, len(plan.Nodes))}
-	state := scheduler.ResumeState{Snapshot: snapshot, Outputs: cloneValueMap(plan.CompletedOutputs), Usage: persisted.Record.Usage, NodeUsage: cloneUsageMap(persisted.Record.NodeUsage), CheckpointVersion: make(map[string]int64), Attempts: make(map[string][]workflowruntime.Attempt)}
+	state := scheduler.ResumeState{Snapshot: snapshot, Outputs: cloneValueMap(plan.CompletedOutputs), Usage: persisted.Record.Usage, NodeUsage: cloneUsageMap(persisted.Record.NodeUsage), CheckpointVersion: make(map[string]int64), Attempts: make(map[string][]workflowruntime.Attempt), QuotaDelays: make(map[string]workflowruntime.QuotaDelay)}
 	for _, node := range plan.Nodes {
 		status := workflowruntime.NodePending
 		if checkpoint, exists := byNode[node.NodeID]; exists {
 			status = checkpoint.Status
 			state.CheckpointVersion[node.NodeID] = checkpoint.Version
+			if checkpoint.QuotaDelay != nil {
+				state.QuotaDelays[node.NodeID] = *checkpoint.QuotaDelay
+			}
 			state.Attempts[node.NodeID] = append([]workflowruntime.Attempt(nil), checkpoint.Attempts...)
 		}
 		if node.Decision == ResumeReady || node.Decision == ResumeRequiresIdempotency {
@@ -95,17 +98,18 @@ func (reconstructor *Reconstructor) Runtime(ctx context.Context, runID string) (
 }
 
 type ResumePlanNode struct {
-	Type                       workflow.NodeType          `json:"type"`
-	NodeID                     string                     `json:"node_id"`
-	Status                     workflowruntime.NodeStatus `json:"status"`
-	ExecutionPolicy            workflow.ExecutionPolicy   `json:"execution_policy"`
-	Decision                   ResumeDecision             `json:"decision"`
-	Reason                     string                     `json:"reason"`
-	Dependencies               []string                   `json:"dependencies,omitempty"`
-	LogicalExecutionGeneration int64                      `json:"logical_execution_generation"`
-	ExecutionKey               string                     `json:"execution_key"`
-	IdempotencyCapable         bool                       `json:"idempotency_capable"`
-	IdempotencyHeader          string                     `json:"idempotency_header,omitempty"`
+	QuotaDelay                 *workflowruntime.QuotaDelay `json:"quota_delay,omitempty"`
+	Type                       workflow.NodeType           `json:"type"`
+	NodeID                     string                      `json:"node_id"`
+	Status                     workflowruntime.NodeStatus  `json:"status"`
+	ExecutionPolicy            workflow.ExecutionPolicy    `json:"execution_policy"`
+	Decision                   ResumeDecision              `json:"decision"`
+	Reason                     string                      `json:"reason"`
+	Dependencies               []string                    `json:"dependencies,omitempty"`
+	LogicalExecutionGeneration int64                       `json:"logical_execution_generation"`
+	ExecutionKey               string                      `json:"execution_key"`
+	IdempotencyCapable         bool                        `json:"idempotency_capable"`
+	IdempotencyHeader          string                      `json:"idempotency_header,omitempty"`
 }
 
 type Reconstructor struct {
@@ -196,7 +200,7 @@ func (reconstructor *Reconstructor) Plan(ctx context.Context, runID string) (Res
 			Decision: decision, Reason: reason, Dependencies: dependencies,
 			LogicalExecutionGeneration: 0,
 			ExecutionKey:               StableNodeExecutionKey(runID, nodeID, 0),
-			IdempotencyHeader:          node.IdempotencyHeader,
+			IdempotencyHeader:          node.IdempotencyHeader, QuotaDelay: checkpoint.QuotaDelay,
 		})
 	}
 	return plan, nil
@@ -274,6 +278,10 @@ func cloneCheckpoints(checkpoints []NodeCheckpoint) []NodeCheckpoint {
 		cloned[index] = checkpoint
 		cloned[index].Attempts = append([]workflowruntime.Attempt(nil), checkpoint.Attempts...)
 		cloned[index].Output = cloneValue(checkpoint.Output)
+		if checkpoint.QuotaDelay != nil {
+			delay := *checkpoint.QuotaDelay
+			cloned[index].QuotaDelay = &delay
+		}
 	}
 	return cloned
 }

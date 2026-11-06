@@ -493,10 +493,19 @@ from the request, output cost is reserved up to the configured limit, and
 successful provider usage reconciles the reservation. External traffic and
 provider accounting differences can still produce 429 responses.
 
-The first minute after startup is a quota cooldown. Quota waits use in-memory
-timers and are bounded by `max_wait_ms` per admission sequence. This option
-requires a configured DeepSeek provider and is incompatible with
-`resume_execution_enabled`. Omit `model_quota` and restart to disable it.
+The first minute after startup is a quota cooldown. Each admission sequence
+is bounded by `max_wait_ms`. With PostgreSQL, the node checkpoint retains its
+earliest retry and original deadline across an ungraceful restart. An interrupted
+run with a quota deferral returns as `WAITING`. Use its resume plan to inspect
+`quota_delay` and `POST /v1/runs/{id}/resume` to continue under the existing
+safe-resume policies. Resuming still uses the two-minute execution budget and
+the three-minute ownership lease. Recovery requires `resume_execution_enabled`
+and does not automatically replay external calls on startup. Graceful shutdown
+uses the existing cancellation policy.
+
+The quota option requires a configured DeepSeek provider. Enabling it together
+with safe resume requires PostgreSQL. To disable it, drain or cancel deferred
+runs, omit `model_quota`, and restart.
 
 ### Optional resume preparation limit
 

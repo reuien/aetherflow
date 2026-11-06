@@ -66,6 +66,7 @@ type Config struct {
 	Repository             Repository
 	CapabilityResolver     interface{ SupportsIdempotency(workflow.Node) bool }
 	ResumeExecutionEnabled bool
+	ModelQuotaEnabled      bool
 	MaxResumePreparations  int
 }
 
@@ -430,6 +431,28 @@ func (service *Service) recover() error {
 			service.startExecution(runCtx, stored, graph, cloneMap(run.Input))
 		case workflowruntime.RunRunning:
 			cancel()
+			checkpointCtx, finishCheckpoints := service.persistenceContext()
+			checkpoints, err := service.repository.ListNodeCheckpoints(checkpointCtx, run.Record.ID)
+			finishCheckpoints()
+			if err != nil {
+				return fmt.Errorf("runservice: inspect interrupted run %q: %w", run.Record.ID, err)
+			}
+			waiting := false
+			for _, checkpoint := range checkpoints {
+				if checkpoint.QuotaDelay != nil {
+					waiting = true
+					break
+				}
+			}
+			if waiting {
+				if err := service.updateRecord(stored, func(record *Record) {
+					record.Status = workflowruntime.RunWaiting
+					record.State.Status = workflowruntime.RunWaiting
+				}); err != nil {
+					return fmt.Errorf("runservice: park interrupted run %q: %w", run.Record.ID, err)
+				}
+				continue
+			}
 			completed := time.Now().UTC()
 			if err := service.updateRecord(stored, func(record *Record) {
 				record.Status = workflowruntime.RunFailed
