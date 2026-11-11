@@ -13,6 +13,18 @@ type SchemaMigration struct {
 	AppliedAt pgtype.Timestamptz `json:"applied_at"`
 }
 
+type WorkflowDraft struct {
+	ID                  string             `json:"id"`
+	Name                string             `json:"name"`
+	Description         string             `json:"description"`
+	Definition          []byte             `json:"definition"`
+	Version             int64              `json:"version"`
+	CreationKey         string             `json:"creation_key"`
+	CreationFingerprint []byte             `json:"creation_fingerprint"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+}
+
 type WorkflowRun struct {
 	ID                 string             `json:"id"`
 	WorkflowName       string             `json:"workflow_name"`

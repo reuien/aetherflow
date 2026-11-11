@@ -9,15 +9,22 @@ import (
 )
 
 type Querier interface {
+	CreateDraft(ctx context.Context, arg CreateDraftParams) (WorkflowDraft, error)
 	CreateRun(ctx context.Context, arg CreateRunParams) (WorkflowRun, error)
+	DeleteDraft(ctx context.Context, arg DeleteDraftParams) (string, error)
+	GetDraft(ctx context.Context, id string) (WorkflowDraft, error)
+	GetDraftByKey(ctx context.Context, creationKey string) (WorkflowDraft, error)
 	GetRun(ctx context.Context, id string) (WorkflowRun, error)
 	GetRunByIdempotencyKey(ctx context.Context, idempotencyKey string) (WorkflowRun, error)
 	GetRunNode(ctx context.Context, arg GetRunNodeParams) (WorkflowRunNode, error)
+	ListDrafts(ctx context.Context, arg ListDraftsParams) ([]ListDraftsRow, error)
 	ListRecoverableRuns(ctx context.Context, resultLimit int32) ([]WorkflowRun, error)
+	ListRunHistory(ctx context.Context, arg ListRunHistoryParams) ([]ListRunHistoryRow, error)
 	ListRunNodes(ctx context.Context, runID string) ([]WorkflowRunNode, error)
 	SaveNodeCheckpoint(ctx context.Context, arg SaveNodeCheckpointParams) (WorkflowRunNode, error)
 	SaveQuotaDeferral(ctx context.Context, arg SaveQuotaDeferralParams) (WorkflowRunNode, error)
 	SaveResumeAttempt(ctx context.Context, arg SaveResumeAttemptParams) (SaveResumeAttemptRow, error)
+	UpdateDraft(ctx context.Context, arg UpdateDraftParams) (WorkflowDraft, error)
 	UpdateRunState(ctx context.Context, arg UpdateRunStateParams) (WorkflowRun, error)
 }
 
