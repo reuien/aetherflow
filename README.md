@@ -589,3 +589,9 @@ With PostgreSQL configured, drafts and run history survive process restarts.
 Without PostgreSQL, drafts are limited to 1000 in memory and history reflects the
 bounded in-memory run registry. Draft edits do not modify previously submitted
 runs.
+
+## 前端工作台
+
+前端位于 [frontend/](frontend/README.md)，使用 React + TypeScript + Vite 和 React Flow，提供拖拽式 DAG 编辑、草稿管理、校验执行及运行记录。
+
+启动后端后，在另一终端运行 `cd frontend && npm ci && npm run dev`，访问 http://127.0.0.1:5173。API 默认代理到 8080；其他端口可通过前端 `.env.local` 中的 `AETHERFLOW_API_TARGET` 设置。

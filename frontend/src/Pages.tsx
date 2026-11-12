@@ -1,0 +1,477 @@
+import { useState } from 'react'
+import { ArrowUpRight, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import {
+  api,
+  duration,
+  errorMessage,
+  formatDate,
+  request,
+  terminal,
+} from './api'
+import {
+  EmptyState,
+  ErrorBanner,
+  Loading,
+  PaginationFooter,
+  StatusBadge,
+} from './components'
+import { useLiveRun, usePages, useResource } from './hooks'
+import type { DraftSummary, RunSummary, Stats } from './types'
+export function Workflows({ navigate }: { navigate: (path: string) => void }) {
+  const page = usePages<DraftSummary>('/v1/workflows?limit=20')
+  const [error, setError] = useState('')
+  return (
+    <>
+      <header className="page-header">
+        <div>
+          <h1>让想法成为可执行的流程</h1>
+          <p>编排模型与服务，保存定义，追踪每次执行。</p>
+        </div>
+        <button
+          className="button primary"
+          onClick={() => navigate('/workflows/new')}
+        >
+          <Plus size={17} />
+          新建工作流
+        </button>
+      </header>
+      <section className="panel">
+        <div className="section-header">
+          <h2>
+            工作流草稿 <span className="count">{page.items.length}</span>
+          </h2>
+          <button
+            className="icon-button"
+            aria-label="刷新草稿"
+            onClick={page.reload}
+          >
+            <RefreshCw size={16} />
+          </button>
+        </div>
+        <ErrorBanner message={error || page.error} onRetry={page.reload} />
+        {page.loading && !page.items.length ? (
+          <Loading />
+        ) : !page.items.length && !page.error ? (
+          <EmptyState
+            title="从第一个节点开始"
+            action={
+              <button
+                className="button primary"
+                onClick={() => navigate('/workflows/new')}
+              >
+                <Plus size={16} />
+                创建工作流
+              </button>
+            }
+          >
+            将模型生成与 HTTP 请求连接起来，构建你的第一条工作流。
+          </EmptyState>
+        ) : (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>工作流</th>
+                  <th>版本</th>
+                  <th>最近更新</th>
+                  <th>
+                    <span className="sr-only">操作</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {page.items.map((d) => (
+                  <tr key={d.id}>
+                    <td>
+                      <button
+                        className="row-link"
+                        onClick={() => navigate(`/workflows/${d.id}`)}
+                      >
+                        {d.name}
+                        <ArrowUpRight size={14} />
+                      </button>
+                      <small>{d.description || '暂无说明'}</small>
+                    </td>
+                    <td>
+                      <span className="version">v{d.version}</span>
+                    </td>
+                    <td>{formatDate(d.updated_at)}</td>
+                    <td>
+                      <button
+                        className="icon-button danger"
+                        aria-label={`删除 ${d.name}`}
+                        onClick={async () => {
+                          if (
+                            !confirm(
+                              `确定删除草稿“${d.name}”？历史运行将保留。`,
+                            )
+                          )
+                            return
+                          try {
+                            await api.remove(d.id, d.version)
+                            setError('')
+                            page.reload()
+                          } catch (e) {
+                            setError(errorMessage(e))
+                          }
+                        }}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <PaginationFooter
+          count={page.items.length}
+          loading={page.loading}
+          hasMore={!!page.cursor}
+          onMore={page.more}
+        />
+      </section>
+      <div className="workspace-note">
+        <span className="live-dot" />
+        草稿与运行记录由当前连接的后端管理。持久化能力取决于后端配置。
+      </div>
+    </>
+  )
+}
+export function Runs({ navigate }: { navigate: (path: string) => void }) {
+  const [status, setStatus] = useState('')
+  const [workflow, setWorkflow] = useState('')
+  const [filter, setFilter] = useState('')
+  const page = usePages<RunSummary>(`/v1/runs?limit=20${filter}`)
+  return (
+    <>
+      <header className="page-header">
+        <div>
+          <h1>每次执行，都有迹可循</h1>
+          <p>查看节点状态、尝试记录与执行结果。</p>
+        </div>
+        <button className="button secondary" onClick={page.reload}>
+          <RefreshCw size={15} />
+          刷新
+        </button>
+      </header>
+      <section className="panel">
+        <form
+          className="filter-bar"
+          onSubmit={(e) => {
+            e.preventDefault()
+            setFilter(
+              `${status ? `&status=${status}` : ''}${workflow ? `&workflow=${encodeURIComponent(workflow)}` : ''}`,
+            )
+          }}
+        >
+          <label>
+            运行状态
+            <select value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="">全部状态</option>
+              {[
+                'PENDING',
+                'RUNNING',
+                'WAITING',
+                'SUCCESS',
+                'FAILED',
+                'CANCELLED',
+              ].map((x) => (
+                <option key={x}>{x}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            工作流标识
+            <input
+              placeholder="精确匹配工作流名称"
+              value={workflow}
+              onChange={(e) => setWorkflow(e.target.value)}
+            />
+          </label>
+          <button className="button secondary">筛选</button>
+        </form>
+        <ErrorBanner message={page.error} onRetry={page.reload} />
+        {page.loading && !page.items.length ? (
+          <Loading />
+        ) : !page.items.length && !page.error ? (
+          <EmptyState title="还没有执行记录">
+            在工作流编辑器中校验并执行，结果会显示在这里。
+          </EmptyState>
+        ) : (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>工作流 / 运行编号</th>
+                  <th>状态</th>
+                  <th>开始时间</th>
+                  <th>耗时</th>
+                  <th>Token</th>
+                </tr>
+              </thead>
+              <tbody>
+                {page.items.map((r) => (
+                  <tr key={r.id}>
+                    <td>
+                      <button
+                        className="row-link"
+                        onClick={() => navigate(`/runs/${r.id}`)}
+                      >
+                        {r.workflow}
+                        <ArrowUpRight size={14} />
+                      </button>
+                      <small className="mono">{r.id}</small>
+                    </td>
+                    <td>
+                      <StatusBadge status={r.status} />
+                    </td>
+                    <td>{formatDate(r.created_at)}</td>
+                    <td>{duration(r.started_at, r.completed_at)}</td>
+                    <td>
+                      {(r.usage?.input_tokens || 0) +
+                        (r.usage?.output_tokens || 0)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <PaginationFooter
+          count={page.items.length}
+          hasMore={!!page.cursor}
+          loading={page.loading}
+          onMore={page.more}
+        />
+      </section>
+    </>
+  )
+}
+export function RunDetail({ id }: { id: string }) {
+  const live = useLiveRun(id)
+  const [actionError, setActionError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [plan, setPlan] = useState('')
+  if (!live.run)
+    return live.error ? (
+      <ErrorBanner message={live.error} onRetry={live.reload} />
+    ) : (
+      <Loading />
+    )
+  const run = live.run
+  return (
+    <>
+      <header className="page-header">
+        <div>
+          <h1>
+            {run.workflow} <StatusBadge status={run.status} />
+          </h1>
+          <p className="mono">{run.id}</p>
+        </div>
+        <div className="actions">
+          <button className="button secondary" onClick={live.reload}>
+            <RefreshCw size={15} />
+            刷新
+          </button>
+          {!terminal(run.status) && (
+            <button
+              className="button secondary danger"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true)
+                try {
+                  await api.cancel(id)
+                  live.reload()
+                } catch (e) {
+                  setActionError(errorMessage(e))
+                } finally {
+                  setBusy(false)
+                }
+              }}
+            >
+              取消运行
+            </button>
+          )}
+          <button
+            className="button secondary"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true)
+              try {
+                setPlan(JSON.stringify(await api.plan(id), null, 2))
+                setActionError('')
+              } catch (e) {
+                setActionError(errorMessage(e))
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
+            检查恢复条件
+          </button>
+        </div>
+      </header>
+      <ErrorBanner message={actionError || live.error || run.error || ''} />
+      <div className="run-overview">
+        <div>
+          <small>连接状态</small>
+          <strong>
+            <span className="live-dot" />
+            {live.connection}
+          </strong>
+        </div>
+        <div>
+          <small>开始时间</small>
+          <strong>{formatDate(run.started_at)}</strong>
+        </div>
+        <div>
+          <small>运行耗时</small>
+          <strong>{duration(run.started_at, run.completed_at)}</strong>
+        </div>
+        <div>
+          <small>使用 Token</small>
+          <strong>
+            {(run.usage?.input_tokens || 0) + (run.usage?.output_tokens || 0)}
+          </strong>
+        </div>
+      </div>
+      <section className="panel">
+        <div className="section-header">
+          <h2>节点执行</h2>
+          <span className="muted">状态以服务端记录为准</span>
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>节点</th>
+                <th>状态</th>
+                <th>尝试次数</th>
+                <th>最近错误</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.entries(run.state?.nodes || {}).map(([key, value]) => (
+                <tr key={key}>
+                  <td className="mono">{key}</td>
+                  <td>
+                    <StatusBadge status={value.status} />
+                  </td>
+                  <td>{value.attempts?.length || 0}</td>
+                  <td>{value.attempts?.at(-1)?.error || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section className="panel">
+        <div className="section-header">
+          <h2>执行结果</h2>
+        </div>
+        <pre className="json-output">
+          {run.outputs
+            ? JSON.stringify(run.outputs, null, 2)
+            : '结果将在节点完成后显示。'}
+        </pre>
+      </section>
+      {Object.keys(live.text).length > 0 && (
+        <section className="panel">
+          <div className="section-header">
+            <h2>模型流式预览</h2>
+            <small>仅当前订阅 · 最多 256 KB</small>
+          </div>
+          {Object.entries(live.text).map(([key, value]) => (
+            <div className="stream-output" key={key}>
+              <small>{key}</small>
+              <pre>{value}</pre>
+            </div>
+          ))}
+        </section>
+      )}
+      {plan && (
+        <section className="panel">
+          <div className="section-header">
+            <h2>安全恢复计划</h2>
+          </div>
+          <pre className="json-output">{plan}</pre>
+          <div className="panel-actions">
+            <button
+              className="button secondary"
+              disabled={busy}
+              onClick={async () => {
+                if (
+                  !confirm('确认按后端安全恢复策略执行？外部请求可能再次调用。')
+                )
+                  return
+                setBusy(true)
+                try {
+                  const result = await api.resume(id)
+                  if (!result.execution_enabled)
+                    setActionError('后端已准备恢复计划，但未启用恢复执行。')
+                  live.reload()
+                } catch (e) {
+                  setActionError(errorMessage(e))
+                } finally {
+                  setBusy(false)
+                }
+              }}
+            >
+              请求恢复
+            </button>
+          </div>
+        </section>
+      )}
+    </>
+  )
+}
+export function ServiceStatus() {
+  const stats = useResource('stats', (signal) =>
+    request<Stats>('/v1/status', { signal }),
+  )
+  return (
+    <>
+      <header className="page-header">
+        <div>
+          <h1>运行中的执行引擎</h1>
+          <p>当前服务实例的实际容量与资源占用。</p>
+        </div>
+        <button className="button secondary" onClick={stats.reload}>
+          <RefreshCw size={16} />
+          刷新
+        </button>
+      </header>
+      <ErrorBanner message={stats.error} onRetry={stats.reload} />
+      {stats.loading ? (
+        <Loading />
+      ) : (
+        stats.data && (
+          <div className="stats-grid">
+            {[
+              ['登记运行', stats.data.registered_runs, stats.data.max_records],
+              ['活跃运行', stats.data.active_runs, undefined],
+              [
+                '正在执行',
+                stats.data.executing_runs,
+                stats.data.max_concurrent,
+              ],
+              ['排队运行', stats.data.queued_runs, undefined],
+              ['事件订阅', stats.data.subscribers, stats.data.max_subscribers],
+              ['慢消费者断连', stats.data.slow_consumer_disconnects, undefined],
+            ].map(([label, value, max]) => (
+              <section className="panel stat" key={String(label)}>
+                <span>{label}</span>
+                <strong>
+                  {value ?? '—'}
+                  {max !== undefined && <small> / {max}</small>}
+                </strong>
+              </section>
+            ))}
+          </div>
+        )
+      )}
+    </>
+  )
+}

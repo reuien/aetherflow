@@ -65,3 +65,7 @@ generated/
 
 # Local architecture, plans, and explanatory documents
 docs/
+
+/frontend/dist/
+
+/.playwright-mcp/
