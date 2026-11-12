@@ -13,6 +13,7 @@ import (
 
 	"github.com/reuien/aetherflow/internal/runservice"
 	"github.com/reuien/aetherflow/internal/workflow"
+	"github.com/reuien/aetherflow/internal/workflowcatalog"
 )
 
 type RunService interface {
@@ -26,12 +27,14 @@ type RunService interface {
 }
 
 type Config struct {
+	Catalog         *workflowcatalog.Service
 	Readiness       func(context.Context) error
 	MaxRequestBytes int64
 	Logger          *slog.Logger
 }
 
 type Handler struct {
+	catalog         *workflowcatalog.Service
 	readiness       func(context.Context) error
 	service         RunService
 	maxRequestBytes int64
@@ -105,6 +108,10 @@ const overviewPage = `<!doctype html>
       <h2>Available endpoints</h2>
       <ul>
         <li><span class="method">GET</span><code>/healthz</code></li>
+        <li><span class="method">GET / POST</span><code>/v1/workflows</code></li>
+        <li><span class="method">GET / PUT / DELETE</span><code>/v1/workflows/{id}</code></li>
+        <li><span class="method">POST</span><code>/v1/workflows/{id}/validate</code></li>
+        <li><span class="method">GET</span><code>/v1/runs</code></li>
         <li><span class="method">POST</span><code>/v1/runs</code></li>
 		<li><span class="method">GET</span><code>/v1/runs/{id}</code></li>
 		<li><span class="method">GET</span><code>/v1/runs/{id}/checkpoints</code></li>
@@ -129,13 +136,20 @@ func New(service RunService, config Config) (*Handler, error) {
 	if config.Logger == nil {
 		config.Logger = slog.Default()
 	}
-	handler := &Handler{readiness: config.Readiness, service: service, maxRequestBytes: config.MaxRequestBytes, logger: config.Logger}
+	handler := &Handler{catalog: config.Catalog, readiness: config.Readiness, service: service, maxRequestBytes: config.MaxRequestBytes, logger: config.Logger}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", handler.overview)
 	mux.HandleFunc("GET /healthz", handler.health)
 	mux.HandleFunc("GET /readyz", handler.ready)
 	mux.HandleFunc("GET /v1/status", handler.status)
 	mux.HandleFunc("POST /v1/runs", handler.submit)
+	mux.HandleFunc("GET /v1/runs", handler.listRuns)
+	mux.HandleFunc("POST /v1/workflows", handler.createWorkflow)
+	mux.HandleFunc("GET /v1/workflows", handler.listWorkflows)
+	mux.HandleFunc("GET /v1/workflows/{id}", handler.getWorkflow)
+	mux.HandleFunc("PUT /v1/workflows/{id}", handler.updateWorkflow)
+	mux.HandleFunc("DELETE /v1/workflows/{id}", handler.deleteWorkflow)
+	mux.HandleFunc("POST /v1/workflows/{id}/validate", handler.validateWorkflow)
 	mux.HandleFunc("GET /v1/runs/{id}/checkpoints", handler.checkpoints)
 	mux.HandleFunc("GET /v1/runs/{id}/resume-plan", handler.resumePlan)
 	mux.HandleFunc("POST /v1/runs/{id}/resume", handler.resume)

@@ -201,15 +201,21 @@ func normalize(input Input) (Input, error) {
 	if input.Name == "" || len(input.Name) > 200 || len(input.Description) > 4000 || !utf8.ValidString(input.Name) || !utf8.ValidString(input.Description) || len(input.Definition) > 1<<20 {
 		return Input{}, ErrInvalid
 	}
-	var object map[string]json.RawMessage
-	if json.Unmarshal(input.Definition, &object) != nil || object == nil {
+	if !json.Valid(input.Definition) {
 		return Input{}, ErrInvalid
 	}
-	var compact bytes.Buffer
-	if json.Compact(&compact, input.Definition) != nil {
+	decoder := json.NewDecoder(bytes.NewReader(input.Definition))
+	decoder.UseNumber()
+	var object map[string]any
+	if decoder.Decode(&object) != nil || object == nil {
 		return Input{}, ErrInvalid
 	}
-	input.Definition = append(json.RawMessage(nil), compact.Bytes()...)
+	// Canonical key ordering keeps retries stable across equivalent editor JSON.
+	encoded, err := json.Marshal(object)
+	if err != nil {
+		return Input{}, ErrInvalid
+	}
+	input.Definition = encoded
 	return input, nil
 }
 

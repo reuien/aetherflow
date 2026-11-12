@@ -520,3 +520,57 @@ before it reads or claims the run. Clients can retry with bounded backoff.
 The slot is released before resumed node execution. Read-only resume plans and
 normal checkpoint writes do not use these slots. `GET /v1/status` reports current
 preparations, the configured maximum, and cumulative preparation rejections.
+
+## Workflow drafts and run history
+
+The management API provides editable drafts and bounded history pages.
+
+| Method | Path | Operation |
+|---|---|---|
+| POST | `/v1/workflows` | Create a draft with `Idempotency-Key` |
+| GET | `/v1/workflows?limit=20&cursor=...` | List draft summaries |
+| GET | `/v1/workflows/{id}` | Read the definition and version |
+| PUT | `/v1/workflows/{id}` | Replace a draft with `If-Match` |
+| DELETE | `/v1/workflows/{id}` | Delete a draft with `If-Match` |
+| POST | `/v1/workflows/{id}/validate` | Check the saved definition and DAG |
+| GET | `/v1/runs?limit=20&status=SUCCESS&workflow=demo` | List run summaries |
+
+Create and replace bodies contain `name`, optional `description`, and a
+`definition` JSON object. A draft can be incomplete. The validation response
+contains `valid`, `errors`, `topological_order`, and the validated `version`.
+A valid draft can be executed by passing its `definition` to the existing
+`POST /v1/runs` endpoint as `workflow`.
+
+```json
+{
+  "name": "Demo workflow",
+  "description": "An editable workflow",
+  "definition": {
+    "name": "demo",
+    "nodes": [
+      {"id": "answer", "type": "llm", "prompt": "Hello"}
+    ]
+  }
+}
+```
+
+Creation returns 201 and an ETag such as `"1"`. Retrying the same creation key
+and content returns 200 with the current draft. A reused key with different
+content returns 409. Creation keys remain reserved while their draft exists.
+
+Updates and deletes require one quoted positive version in `If-Match`, for
+example `If-Match: "1"`. Missing versions return 428, malformed versions return
+400, and stale versions return 412. An update increments the version. A successful
+delete returns 204 and preserves run history.
+
+Lists return `{"items": [...], "next_cursor": "..."}`. The default page size
+is 20 and the maximum is 100. Pages sort by creation time and ID descending.
+Continue with `next_cursor` and the same filters. Unknown, duplicated, or invalid
+query parameters return 400. Run status filters use the existing uppercase
+statuses, and `workflow` matches the submitted definition name exactly. The
+history page omits definitions, inputs, outputs, and detailed runtime state.
+
+With PostgreSQL configured, drafts and run history survive process restarts.
+Without PostgreSQL, drafts are limited to 1000 in memory and history reflects the
+bounded in-memory run registry. Draft edits do not modify previously submitted
+runs.

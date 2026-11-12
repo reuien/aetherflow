@@ -14,6 +14,7 @@ import (
 	"github.com/reuien/aetherflow/internal/runservice"
 	"github.com/reuien/aetherflow/internal/scheduler"
 	"github.com/reuien/aetherflow/internal/workflow"
+	"github.com/reuien/aetherflow/internal/workflowcatalog"
 )
 
 // Run assembles the single-process runtime and blocks until shutdown or server failure.
@@ -28,6 +29,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		return err
 	}
 	var runRepository runservice.Repository
+	var draftRepository workflowcatalog.Repository
 	var databaseReady func(context.Context) error
 	if config.DatabaseURL != "" {
 		databasePool, err := postgresstore.Open(ctx, postgresstore.PoolConfig{
@@ -44,6 +46,10 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 			return err
 		}
 		runRepository, err = postgresstore.NewRunRepository(databasePool)
+		if err != nil {
+			return err
+		}
+		draftRepository, err = postgresstore.NewDraftRepository(databasePool)
 		if err != nil {
 			return err
 		}
@@ -121,7 +127,13 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	}
 	defer runService.Close()
 
-	handler, err := api.New(runService, api.Config{Readiness: func(probe context.Context) error {
+	catalog, err := workflowcatalog.New(draftRepository, workflowcatalog.Config{
+		PersistenceTimeout: time.Duration(config.DatabaseQueryMS) * time.Millisecond,
+	})
+	if err != nil {
+		return err
+	}
+	handler, err := api.New(runService, api.Config{Catalog: catalog, Readiness: func(probe context.Context) error {
 		if err := runService.Ready(probe); err != nil {
 			return err
 		}
