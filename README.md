@@ -47,6 +47,7 @@ The core packages do not depend on HTTP transport, databases, queues, or vendor 
 Requirements: Go 1.26 or newer.
 
 ```bash
+cd backend
 go run ./cmd/aetherflow
 ```
 
@@ -60,7 +61,7 @@ The server works without a model key for health checks and HTTP workflows. LLM e
 
 ## Local configuration
 
-AetherFlow reads `config/aetherflow.local.yaml` when it exists. This file is intentionally ignored by Git and must only be readable by its owner:
+Run backend commands from `backend/`. AetherFlow reads `config/aetherflow.local.yaml` relative to that directory when it exists. This file is intentionally ignored by Git and must only be readable by its owner:
 
 ```bash
 mkdir -p config
@@ -146,8 +147,10 @@ Error responses contain both a stable machine code and a readable message:
 
 ## Docker
 
+Build from the repository root.
+
 ```bash
-docker build -t aetherflow:v0.1 .
+docker build -t aetherflow:v0.1 ./backend
 docker run --rm -p 8080:8080 \
   -e DEEPSEEK_API_KEY="$DEEPSEEK_API_KEY" \
   aetherflow:v0.1
@@ -156,6 +159,8 @@ docker run --rm -p 8080:8080 \
 The runtime image contains only the static binary and CA certificates and runs as a non-root user. Local configuration is excluded from the Docker build context.
 
 ## Verification
+
+Run these commands from `backend/`.
 
 ```bash
 go test ./...
@@ -190,16 +195,25 @@ These are in-process microbenchmarks with fake executors. They measure framework
 ## Repository layout
 
 ```text
-cmd/aetherflow       process entry point
-internal/api         REST transport
-internal/app         configuration and dependency wiring
-internal/workflow    definitions, parsing, and validation
-internal/dag         graph compilation
-internal/runtime     run and node state machines
-internal/scheduler   scheduling and bounded workers
-internal/executor    HTTP and DeepSeek adapters
-internal/runservice  asynchronous run lifecycle
-internal/persistence PostgreSQL repository, migrations, and generated sqlc queries
+backend/
+  cmd/aetherflow       process entry point
+  internal/api         REST transport
+  internal/app         configuration and dependency wiring
+  internal/workflow    definitions, parsing, and validation
+  internal/dag         graph compilation
+  internal/runtime     run and node state machines
+  internal/scheduler   scheduling and bounded workers
+  internal/executor    HTTP and DeepSeek adapters
+  internal/runservice  asynchronous run lifecycle
+  internal/workflowcatalog draft management
+  internal/persistence PostgreSQL repository, migrations, and generated sqlc queries
+  config/             local runtime configuration
+  scripts/            backend verification
+  go.mod / go.sum     Go module
+  sqlc.yaml           database query generation
+  Dockerfile          backend image
+.github/              repository CI
+docs/                 ignored local working documents
 ```
 
 ## License
@@ -264,6 +278,7 @@ Workflow 定义经过严格解析和校验后进入 DAG Compiler。Scheduler 根
 项目要求 Go 1.26 或更高版本：
 
 ```bash
+cd backend
 go run ./cmd/aetherflow
 ```
 
@@ -281,7 +296,7 @@ curl http://127.0.0.1:8080/healthz
 
 ## 本地配置与密钥
 
-默认配置文件为：
+后端命令在 `backend/` 目录执行，默认配置文件相对于该目录为：
 
 ```text
 config/aetherflow.local.yaml
@@ -464,10 +479,10 @@ Recovery execution shares the normal concurrency limit and supports explicit can
 
 ### Repeatable validation
 
-With Go, Python 3 and PostgreSQL tools (`initdb`, `pg_ctl`, `createdb`, `psql`) installed:
+From the repository root, with Go, Python 3 and PostgreSQL tools (`initdb`, `pg_ctl`, `createdb`, `psql`) installed:
 
 ```bash
-./scripts/verify-local.sh
+./backend/scripts/verify-local.sh
 ```
 
 This creates and removes its own temporary database cluster and runs uncached full tests, vet and race checks, then a process-level HTTP/SSE smoke test with a fake model provider, database outage/restart and graceful shutdown. Database integration fixtures drop their tables: **never point `AETHERFLOW_TEST_DATABASE_URL` at a database containing real data**. CI uses a disposable PostgreSQL service and enables these same integration tests; a default test run without the variable still skips database tests.

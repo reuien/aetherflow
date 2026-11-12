@@ -2,6 +2,9 @@
 /bin/
 /dist/
 /build/
+/backend/bin/
+/backend/dist/
+/backend/build/
 *.exe
 *.exe~
 *.dll
@@ -28,7 +31,7 @@ coverage/
 .env.*
 !.env.example
 *.local
-/config/aetherflow.local.yaml
+/backend/config/aetherflow.local.yaml
 
 # Logs and runtime files
 *.log
@@ -57,8 +60,8 @@ Thumbs.db
 ai-artifacts/
 generated/
 # sqlc output is reproducible application source, not an AI-generated artifact.
-!internal/persistence/postgres/generated/
-!internal/persistence/postgres/generated/*.go
+!backend/internal/persistence/postgres/generated/
+!backend/internal/persistence/postgres/generated/*.go
 
 # Local architecture, plans, and explanatory documents
 docs/
