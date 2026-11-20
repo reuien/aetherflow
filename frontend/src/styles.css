@@ -1063,3 +1063,11 @@ td small {
   pointer-events: none;
   opacity: 0.75;
 }
+
+.analysis-form {
+  max-width: 720px;
+  padding: 24px;
+}
+.analysis-form .inspector-hint {
+  margin-bottom: 18px;
+}

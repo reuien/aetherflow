@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Activity, ArrowUpRight, GitBranch, History } from 'lucide-react'
 import { Logo, ErrorBanner, Loading } from './components'
 import { Editor } from './Editor'
+import { Analysis } from './Analysis'
 import { canLeave } from './navigation'
 import { api } from './api'
 import { useResource } from './hooks'
@@ -36,11 +37,14 @@ export default function App() {
   const navigate = (next: string) => {
     location.hash = next
   }
-  const section = path.startsWith('/runs')
-    ? '/runs'
-    : path === '/status'
-      ? '/status'
-      : '/workflows'
+  const section =
+    path === '/analysis'
+      ? '/analysis'
+      : path.startsWith('/runs')
+        ? '/runs'
+        : path === '/status'
+          ? '/status'
+          : '/workflows'
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -57,6 +61,7 @@ export default function App() {
         <div className="nav-label">工作空间</div>
         <nav>
           {[
+            { path: '/analysis', label: '技术分析', Icon: GitBranch },
             { path: '/workflows', label: '工作流', Icon: GitBranch },
             { path: '/runs', label: '执行记录', Icon: History },
             { path: '/status', label: '服务状态', Icon: Activity },
@@ -90,7 +95,9 @@ export default function App() {
         key={path}
         className={path.startsWith('/workflows/') ? 'main editor-main' : 'main'}
       >
-        {path === '/workflows/new' ? (
+        {path === '/analysis' ? (
+          <Analysis navigate={navigate} />
+        ) : path === '/workflows/new' ? (
           <Editor navigate={navigate} />
         ) : path.startsWith('/workflows/') ? (
           <DraftEditor
