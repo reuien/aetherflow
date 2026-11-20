@@ -1071,3 +1071,12 @@ td small {
 .analysis-form .inspector-hint {
   margin-bottom: 18px;
 }
+
+.analysis-report {
+  padding: 24px;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.8;
+}

@@ -261,6 +261,19 @@ export function RunDetail({ id }: { id: string }) {
       <Loading />
     )
   const run = live.run
+  const analysisError =
+    run.workflow === 'technical_change_analysis' && run.error
+      ? /HTTP request failed with status 404/.test(run.error)
+        ? '无法读取公开资料：请检查仓库、README 和 Release 是否存在且公开。'
+        : /HTTP request failed with status (403|429)/.test(run.error)
+          ? 'GitHub 拒绝请求或触发限流，请稍后重试并检查仓库是否公开。'
+          : run.error
+      : run.error
+  const report =
+    run.workflow === 'technical_change_analysis' &&
+    typeof run.outputs?.report === 'string'
+      ? run.outputs.report
+      : undefined
   return (
     <>
       <header className="page-header">
@@ -313,7 +326,7 @@ export function RunDetail({ id }: { id: string }) {
           </button>
         </div>
       </header>
-      <ErrorBanner message={actionError || live.error || run.error || ''} />
+      <ErrorBanner message={actionError || live.error || analysisError || ''} />
       <div className="run-overview">
         <div>
           <small>连接状态</small>
@@ -367,6 +380,15 @@ export function RunDetail({ id }: { id: string }) {
           </table>
         </div>
       </section>
+      {report && (
+        <section className="panel">
+          <div className="section-header">
+            <h2>技术分析报告</h2>
+            <span className="muted">模型生成 · 请核对原始资料</span>
+          </div>
+          <pre className="analysis-report">{report}</pre>
+        </section>
+      )}
       <section className="panel">
         <div className="section-header">
           <h2>执行结果</h2>
