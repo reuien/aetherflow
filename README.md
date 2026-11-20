@@ -1,597 +1,275 @@
 # AetherFlow
 
-High-performance AI workflow orchestration engine written in Go.
+面向 AI 工作流的执行平台。AetherFlow 将工作流定义校验并编译为有向无环图（DAG），通过有界调度器执行 HTTP 和模型节点，并提供运行记录、节点检查点和恢复能力。
 
-AetherFlow compiles validated JSON/YAML workflow definitions into dependency graphs and executes ready nodes concurrently through a bounded worker pool. V0.1 is intentionally a single-process runtime: it focuses on deterministic DAG execution, failure handling, resource bounds, and measurable overhead before introducing distributed infrastructure.
+项目目前处于**开发与验证阶段**。它可以在本地运行，并提供初版可视化工作台；尚未完成公开商用所需的访问控制、多租户、整体部署及真实模型端到端验收。
 
-## Current status
+## 当前可以做什么
 
-V0.1 provides:
+- **定义和执行工作流**：解析 JSON/YAML，校验节点与依赖，编译 DAG，按依赖顺序并发执行。
+- **连接外部能力**：通过 HTTP 节点调用公网服务，通过 AI Gateway 与当前接入的 DeepSeek 模型执行器调用模型。
+- **管理执行过程**：限制并发和队列，支持超时、有限重试、取消、提交幂等键及模型 Token 用量统计。
+- **保存与恢复**：可将运行、节点检查点和草稿存入 PostgreSQL；提供恢复计划与受策略约束的恢复执行。
+- **使用工作台**：拖拽编辑 DAG、配置节点、保存和校验草稿、执行工作流、查看运行历史与结果。
+- **技术变更分析**：输入公开 GitHub 项目和 Release 链接，结合仓库元数据、README 与发布说明生成初步分析。该功能尚未完成真实模型端到端验收。
 
-- strict JSON/YAML workflow parsing and runtime input validation;
-- explicit, typed node input bindings for workflow fields and direct dependency outputs;
-- deterministic DAG compilation, cycle detection, and topological ordering;
-- dependency-aware scheduling and parallel node execution;
-- bounded workers, queues, and active runs;
-- cancellation, node timeout, bounded retry, and idempotent run submission;
-- HTTP nodes with public-network SSRF protection;
-- DeepSeek Chat Completions nodes;
-- provider-neutral AI Gateway contract with a DeepSeek Provider;
-- per-node and aggregate token usage;
-- asynchronous REST API and structured JSON logs;
-- PostgreSQL run persistence with optimistic locking;
-- atomic per-node checkpoints containing attempts, output, usage, errors, and timestamps;
-- runtime reconstruction, conservative resume plans, and policy-aware safe resume;
-- unit, integration, race, and microbenchmark coverage.
+目前仅注册 **HTTP 和 LLM** 两类执行器。工作流定义中提到的其他节点类型不代表已可在标准部署中执行。
 
-MCP, distributed workers, message queues, adaptive routing, OpenTelemetry, and the visual dashboard are deliberately deferred. Safe Resume is opt-in and remains conservative: exactly-once execution is not assumed.
-
-## Runtime path
+## 系统结构
 
 ```text
-REST API
-  -> Run Service
-  -> Workflow Parser / Validator
-  -> DAG Compiler
-  -> Scheduler
-  -> Bounded Worker Pool
-  -> AI Gateway -> DeepSeek Provider / HTTP Executor
-  -> Runtime Events
-  -> Atomic PostgreSQL Checkpoints + Token Usage + JSON Logs
+React / TypeScript 工作台
+          │  HTTP + SSE
+          ▼
+Go API → 工作流服务 → 解析、校验与 DAG 编译
+                       │
+                       ▼
+                有界调度器 / Worker Pool
+                    ├─ HTTP 执行器
+                    └─ AI Gateway → DeepSeek
+                       │
+                       ▼
+              PostgreSQL（可选）
+              运行、节点检查点、草稿
 ```
 
-The core packages do not depend on HTTP transport, databases, queues, or vendor SDKs. External behavior enters through executor and service interfaces.
+核心工作流逻辑通过接口与 HTTP、数据库及模型适配器分离。运行采用单进程执行模型；不要把当前实现描述为分布式工作流平台或 exactly-once 执行。
 
-## Run locally
+## 本地快速开始
 
-Requirements: Go 1.26 or newer.
+### 环境要求
+
+- Go **1.26** 或与 `backend/go.mod` 兼容的版本。
+- Node.js **20.19+（20.x）或 22.12+**，以及 npm。
+- PostgreSQL：可选；不配置时使用内存存储，进程重启后数据丢失。
+- DeepSeek API 凭据：仅运行模型节点时需要。健康检查、草稿编辑和 HTTP 工作流不需要模型密钥。
+
+以下命令均从仓库根目录开始，在两个终端分别执行。
+
+### 1. 启动后端
 
 ```bash
 cd backend
 go run ./cmd/aetherflow
 ```
 
-Open <http://127.0.0.1:8080/> for the API overview or call:
+默认监听 `127.0.0.1:8080`。另开终端检查：
 
 ```bash
 curl http://127.0.0.1:8080/healthz
+curl http://127.0.0.1:8080/readyz
 ```
 
-The server works without a model key for health checks and HTTP workflows. LLM execution is enabled only when a DeepSeek key is configured.
+`healthz` 表示进程存活；`readyz` 用于判断服务当前能否安全接收工作。如果启动时提示端口已占用，可以先确认现有进程，或使用 `AETHERFLOW_ADDRESS=127.0.0.1:18080 go run ./cmd/aetherflow` 启动在另一个端口，并相应调整前端代理。
 
-## Local configuration
-
-Run backend commands from `backend/`. AetherFlow reads `config/aetherflow.local.yaml` relative to that directory when it exists. This file is intentionally ignored by Git and must only be readable by its owner:
+### 2. 启动前端
 
 ```bash
-mkdir -p config
-touch config/aetherflow.local.yaml
-chmod 600 config/aetherflow.local.yaml
+cd frontend
+npm ci
+npm run dev
 ```
 
-```yaml
-address: 127.0.0.1:8080
+浏览器打开 <http://127.0.0.1:5173>。默认将 `/v1`、`/healthz`、`/readyz` 代理到 `http://127.0.0.1:8080`。若后端使用其他地址，在 `frontend/.env.local` 设置 `AETHERFLOW_API_TARGET`，例如：
 
-deepseek_api_key: ""
-deepseek_endpoint: https://api.deepseek.com/chat/completions
-deepseek_model: deepseek-flash
-
-max_runs: 1000
-max_concurrent_runs: 16
-max_parallelism: 8
-queue_capacity: 8
-max_request_bytes: 1048576
-max_response_bytes: 4194304
-
-resume_execution_enabled: false
-
-allow_private_http: false
-
-database_url: ""
-database_max_connections: 8
-database_acquire_timeout_ms: 5000
-database_query_timeout_ms: 10000
+```dotenv
+AETHERFLOW_API_TARGET=http://127.0.0.1:18080
 ```
 
-Configuration precedence is: defaults, local YAML, then environment variables. `AETHERFLOW_CONFIG` selects another YAML file. Environment overrides include `DEEPSEEK_API_KEY`, `DEEPSEEK_ENDPOINT`, `DEEPSEEK_MODEL`, `AETHERFLOW_ADDRESS`, `AETHERFLOW_RESUME_EXECUTION_ENABLED`, and each limit shown above.
+修改后重启前端开发服务器。前端依赖安装和构建说明见 [frontend/README.md](frontend/README.md)。
 
-Never commit the local file or place a key in a workflow definition. AetherFlow does not return or log the configured key.
+### 3. 使用工作台
 
-## Submit a workflow
+1. 打开“工作流”，选择“新建工作流”。
+2. 添加或拖动 HTTP、模型节点，并从一个节点右侧的连接点拖到另一个节点左侧，建立依赖。
+3. 点击节点填写参数；在未选中节点时编辑工作流名称和说明。高级输入绑定与恢复策略可通过“编辑定义 JSON”配置。
+4. 保存后点击“校验”。校验通过后可执行，并在“执行记录”中查看节点状态和结果。
+
+模型节点需要先配置后端模型凭据。草稿更新使用版本检查；若其他位置已修改同一草稿，页面会提示冲突，避免直接覆盖。
+
+### 4. 可选：运行技术变更分析
+
+在工作台打开“技术分析”，输入：
+
+- 一个公开 GitHub 项目的仓库地址；
+- 一个公开 GitHub Release 地址，例如 `https://github.com/dbos-inc/dbos-transact-golang/releases/tag/v1.9.0`；
+- 组件与项目的关系，以及希望关注的项目背景。
+
+提交后，工作流读取仓库元数据、README 和指定 Release，再由模型生成报告。在运行详情中可查看已获取的资料和报告正文。
+
+当前分析范围**仅限公开 GitHub 仓库元数据、README 和单个 Release**：不读取源码或私有仓库，也不自动爬取普通网页。仓库必须有 README。模型输出是初步分析，应核对原文；目前没有自动验证所有报告事实。GitHub 请求受其 API 限额约束，模型调用会产生用量。
+
+## 配置
+
+后端默认读取 `backend/config/aetherflow.local.yaml`，该文件已被 Git 忽略。配置优先级为：默认值 → 本地 YAML → 环境变量。请勿将真实密钥写入工作流定义、前端配置或仓库。
+
+可通过环境变量配置模型：
+
+```bash
+cd backend
+export DEEPSEEK_API_KEY='在本机设置你的密钥'
+# 如需覆盖默认值：
+# export DEEPSEEK_ENDPOINT='模型服务的 Chat Completions 地址'
+# export DEEPSEEK_MODEL='模型名称'
+go run ./cmd/aetherflow
+```
+
+当前标准配置面向 DeepSeek；其他服务即使声明兼容 Chat Completions，也需要验证请求、响应和流式行为。不要将实际密钥粘贴进文档或聊天记录。
+
+配置 PostgreSQL 后，草稿和运行记录可跨进程重启保留，服务启动时会执行数据库迁移：
+
+```bash
+cd backend
+export AETHERFLOW_DATABASE_URL='postgres://用户名:密码@127.0.0.1:5432/数据库名?sslmode=disable'
+go run ./cmd/aetherflow
+```
+
+上述连接串仅为格式示例。请根据部署环境设置连接、访问权限和备份。**没有配置数据库时，数据只保存在内存中。**
+
+如需使用本地 YAML，可先创建只允许文件所有者读取的配置：
+
+```bash
+mkdir -p backend/config
+touch backend/config/aetherflow.local.yaml
+chmod 600 backend/config/aetherflow.local.yaml
+```
+
+支持的配置字段和默认值以 [backend/internal/app/config.go](backend/internal/app/config.go) 为准。可选的模型配额包括 RPM、TPM、最大输出 Token 和等待时限；这些限制不等于货币费用上限。
+
+## API 概览
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/healthz`、`/readyz`、`/v1/status` | 存活、就绪和当前服务指标 |
+| POST / GET | `/v1/workflows` | 创建草稿 / 列出草稿 |
+| GET / PUT / DELETE | `/v1/workflows/{id}` | 查看、更新或删除草稿 |
+| POST | `/v1/workflows/{id}/validate` | 校验已保存草稿 |
+| POST / GET | `/v1/runs` | 提交运行 / 分页查询历史 |
+| GET / DELETE | `/v1/runs/{id}` | 查看运行 / 取消运行 |
+| GET | `/v1/runs/{id}/events` | 订阅实时 SSE 事件 |
+| GET | `/v1/runs/{id}/checkpoints` | 查看节点检查点 |
+| GET / POST | `/v1/runs/{id}/resume-plan`、`/v1/runs/{id}/resume` | 查看恢复计划 / 请求恢复 |
+
+草稿创建和运行提交需要 `Idempotency-Key`。更新和删除草稿需要携带版本，例如 `If-Match: "1"`；版本冲突返回 `412`。历史列表支持 `limit`、`cursor`，运行历史还支持 `status` 和 `workflow` 筛选。
+
+### API 示例：创建并校验草稿
+
+下面的草稿定义包含一个 HTTP 节点。**创建和校验不会发出外部请求，也不需要模型密钥**：
+
+```bash
+curl -X POST http://127.0.0.1:8080/v1/workflows \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: draft-demo-001' \
+  -d '{"name":"HTTP 示例","definition":{"name":"http_demo","nodes":[{"id":"fetch","type":"http","method":"GET","url":"https://example.com","timeout":"30s"}]}}'
+```
+
+从响应中复制草稿的 `id`，执行校验。有效定义返回 `valid: true`：
+
+```bash
+curl -X POST http://127.0.0.1:8080/v1/workflows/替换为草稿ID/validate
+```
+
+### API 示例：提交 HTTP 工作流
+
+以下示例调用一个公开 HTTPS 地址，不使用模型。执行需要能访问该地址，且 DNS 解析出的地址必须通过后端的公网限制；在某些代理或受限网络中，即便草稿校验通过，HTTP 调用仍可能失败：
 
 ```bash
 curl -X POST http://127.0.0.1:8080/v1/runs \
   -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: research-001' \
+  -H 'Idempotency-Key: http-demo-001' \
   -d '{
     "workflow": {
-      "name": "research",
-      "input": {"query": "string"},
+      "name": "http_demo",
       "nodes": [
-        {"id": "draft", "type": "llm", "inputs": {"prompt": {"from": "workflow.query", "type": "string"}}},
-        {"id": "review", "type": "llm", "depends_on": ["draft"], "prompt": "Review the draft.",
-         "inputs": {"draft": {"from": "dependencies.draft", "type": "string"}}}
+        {"id": "fetch", "type": "http", "method": "GET", "url": "https://example.com", "timeout": "30s"}
       ]
     },
-    "input": {"query": "How does DAG scheduling work?"}
+    "input": {}
   }'
 ```
 
-The response is `202 Accepted`. Use the returned ID with:
-
-```text
-GET    /v1/runs/{id}
-GET    /v1/runs/{id}/checkpoints
-GET    /v1/runs/{id}/resume-plan
-POST   /v1/runs/{id}/resume
-DELETE /v1/runs/{id}
-```
-
-Node `inputs` are optional. A binding source is either `workflow.<field-path>` or `dependencies.<direct-node-id>.<field-path>`; the latter must name a node in `depends_on`. Bindings are required at runtime, may declare one of the workflow input types (`string`, `boolean`, `integer`, `number`, `object`, or `array`), and fail with a path-only error when missing or mismatched. LLM nodes may bind `prompt`; their other bound inputs form the context. HTTP nodes without a fixed `body` send only their bound inputs. Definitions without `inputs` retain the legacy implicit behavior.
-
-The resume-plan endpoint is diagnostic and read-only. `POST /resume` always reloads and re-plans from the latest durable state. With `resume_execution_enabled: false` it stops after validation and ownership preparation; with it enabled, it atomically claims the eligible node, reconstructs the existing Scheduler state, and executes only `replay_safe` or capability-verified `idempotent` nodes. Workflow nodes may declare `execution_policy` as `replay_safe` or `idempotent`; an idempotent HTTP node must also declare `idempotency_header`. An omitted policy is treated as `unknown`.
-
-Error responses contain both a stable machine code and a readable message:
-
-```json
-{"code":"invalid_input","error":"invalid workflow input: ..."}
-```
-
-## Security defaults
-
-- Local configuration must have `0600` permissions.
-- HTTP nodes reject loopback, private, link-local, carrier-grade NAT, metadata-adjacent, and other non-public destinations by default.
-- DNS results are checked before dialing the resolved IP; redirected connections use the same restricted transport.
-- Set `allow_private_http: true` only for trusted workflows that intentionally call local or intranet services.
-- Request and response sizes, concurrency, queues, retries, and timeouts are bounded.
-
-## Docker
-
-Build from the repository root.
+首次成功提交返回 `202 Accepted` 和运行对象；用响应中的 `run.id` 查询：
 
 ```bash
-docker build -t aetherflow:v0.1 ./backend
-docker run --rm -p 8080:8080 \
-  -e DEEPSEEK_API_KEY="$DEEPSEEK_API_KEY" \
-  aetherflow:v0.1
+curl http://127.0.0.1:8080/v1/runs/替换为运行ID
 ```
 
-The runtime image contains only the static binary and CA certificates and runs as a non-root user. Local configuration is excluded from the Docker build context.
+同一幂等键重复提交相同内容会返回既有运行；提交不同内容会产生冲突。再次创建一条独立运行时，请换用新的幂等键。
 
-## Verification
+## 恢复、事件与安全边界
 
-Run these commands from `backend/`.
+- **恢复**：持久化运行可以检查恢复计划。恢复执行默认关闭，启用 `AETHERFLOW_RESUME_EXECUTION_ENABLED=true` 后仍须通过节点执行策略和幂等能力检查；系统不假设外部调用 exactly-once，也不会在启动时自动重放所有外部调用。
+- **配额延期**：启用模型配额后，延期信息可以随检查点持久化。当前调度器在运行期间仍会等待计时器；它不是已实现的数据库挂起队列。中断后的安全恢复仍受上述策略和执行时限约束。
+- **实时事件**：SSE 文本是当前订阅的临时预览，不持久化或重放。断线后查询运行详情获取权威状态；失败 attempt 的片段不能当作最终结果。
+- **网络**：HTTP 节点默认限制回环、私网及其他非公网地址。只有可信工作流确需访问内部服务时才考虑调整后端网络配置。
+- **访问控制**：当前 API 没有内置用户认证与 TLS，前端也没有登录和多租户管理。默认只在本机使用；网络部署需要受信任的访问控制和 TLS 终止，不能直接暴露到公网。
+- **持久化数据**：运行输入、节点输出和错误可能包含业务信息。请避免在输入或 HTTP 请求头中放入不应持久化的密钥，并根据部署要求管理数据访问与备份。
+
+## Docker 与部署状态
+
+仓库提供的是**后端镜像**：
 
 ```bash
+docker build -t aetherflow-backend ./backend
+docker run --rm -p 8080:8080 aetherflow-backend
+```
+
+镜像以非 root 用户运行。传入模型或数据库配置时，请使用部署环境的密钥管理方式；不应将密钥打入镜像。当前 Docker 配置不包含前端或数据库编排；前端需要单独构建并由静态服务器提供，同时将 API 和 SSE 请求代理到后端。反向代理应关闭 SSE 缓冲并设置足够的空闲超时。
+
+## 测试与验证
+
+后端命令在 `backend/` 执行：
+
+```bash
+cd backend
 go test ./...
 go vet ./...
 go test -race ./...
 ```
 
-## Benchmark snapshot
+未设置 `AETHERFLOW_TEST_DATABASE_URL` 时，依赖 PostgreSQL 的集成测试会跳过。数据库测试会删除测试表，**不要将它指向含真实数据的数据库**。仓库的 [verify-local.sh](backend/scripts/verify-local.sh) 会创建独立临时 PostgreSQL，执行完整检查和模拟模型的进程级验证，需要本机安装 PostgreSQL 工具和 Python 3。
 
-Measured on 2026-09-23 using Go 1.26.3, macOS/arm64, Apple M2 (8 cores), 8 GB RAM:
-
-```bash
-go test -run '^$' -bench . -benchmem -benchtime=500ms -count=1 \
-  ./internal/dag ./internal/scheduler ./internal/api
-```
-
-| Benchmark | Time | Memory | Allocations |
-|---|---:|---:|---:|
-| DAG compile, 20 nodes | 72.6 µs/op | 13,089 B/op | 106 allocs/op |
-| DAG compile, 100 nodes | 181 µs/op | 56,032 B/op | 428 allocs/op |
-| DAG compile, 1,000 nodes | 2.32 ms/op | 714,936 B/op | 4,043 allocs/op |
-| Worker pool round trip | 3.63 µs/op | 416 B/op | 6 allocs/op |
-| Worker pool parallel | 4.72 µs/op | 421 B/op | 6 allocs/op |
-| Scheduler, 20 nodes | 282 µs/op | 43,080 B/op | 389 allocs/op |
-| Scheduler, 100 nodes | 1.00 ms/op | 189,523 B/op | 1,679 allocs/op |
-| API health handler | 9.19 µs/op | 6,609 B/op | 26 allocs/op |
-| API submit decode | 34.4 µs/op | 10,645 B/op | 73 allocs/op |
-| API run lookup | 6.46 µs/op | 6,652 B/op | 24 allocs/op |
-
-These are in-process microbenchmarks with fake executors. They measure framework overhead, not socket throughput, model latency, percentile latency, or production capacity. Results vary with machine load; no P50/P95/P99 claim is made from this sample.
-
-## Repository layout
-
-```text
-backend/
-  cmd/aetherflow       process entry point
-  internal/api         REST transport
-  internal/app         configuration and dependency wiring
-  internal/workflow    definitions, parsing, and validation
-  internal/dag         graph compilation
-  internal/runtime     run and node state machines
-  internal/scheduler   scheduling and bounded workers
-  internal/executor    HTTP and DeepSeek adapters
-  internal/runservice  asynchronous run lifecycle
-  internal/workflowcatalog draft management
-  internal/persistence PostgreSQL repository, migrations, and generated sqlc queries
-  config/             local runtime configuration
-  scripts/            backend verification
-  go.mod / go.sum     Go module
-  sqlc.yaml           database query generation
-  Dockerfile          backend image
-.github/              repository CI
-docs/                 ignored local working documents
-```
-
-## License
-
-No license has been selected yet.
-
----
-
-# 中文说明
-
-## 项目定位
-
-AetherFlow 是一个使用 Go 编写的高性能 AI 工作流编排与执行引擎。它不是简单的“拖拽节点 + 调用模型 API”演示项目，而是围绕 DAG 调度、并发执行、资源边界、失败处理、状态管理、模型接入和性能分析构建的 AI Infrastructure 项目。
-
-当前版本已完成 **V0.1 单进程 Runtime**，并完成 **V0.2 持久化与 Safe Resume 基础闭环**：Run 权威状态、逐节点原子 Checkpoint、Runtime Reconstruction、Run/Node 原子抢占、稳定执行键、策略化恢复和现有 Scheduler 复用均已实现。MCP、分布式 Worker、消息队列、自适应调度、完整可观测性和前端 Dashboard 尚未实现。
-
-## 当前执行链路
-
-```text
-REST API
-  → Run Service
-  → Workflow 解析与输入校验
-  → DAG 编译
-  → Scheduler
-  → 有界 Worker Pool
-  → HTTP / DeepSeek Executor
-  → Runtime Event
-  → PostgreSQL 原子 Checkpoint、Token Usage 与 JSON 日志
-```
-
-Workflow 定义经过严格解析和校验后进入 DAG Compiler。Scheduler 根据依赖计数发现可执行节点，将无依赖或依赖已完成的节点并行提交到有界 Worker Pool。Executor 负责具体外部调用，Scheduler 只负责调度决策和状态推进，不包含模型厂商或 HTTP 协议细节。
-
-## 已完成功能
-
-- JSON/YAML Workflow DSL；
-- 严格字段解析和确定性错误；
-- Workflow 输入类型校验；
-- 工作流输入与直接依赖输出的显式、可选类型节点绑定；
-- 重复节点、缺失依赖、非法类型和循环依赖检测；
-- 确定性拓扑排序与 Ready Node 发现；
-- Workflow 和 Node 运行状态机；
-- Attempt 记录、超时、取消和有限重试；
-- 有界并发、有界任务队列和背压；
-- Executor 注册中心；
-- HTTP Node；
-- DeepSeek Chat Completions LLM Node；
-- 异步 Workflow Run API；
-- Idempotency-Key 幂等提交；
-- 运行查询和取消；
-- PostgreSQL Run 权威状态与 version 乐观锁；
-- 节点状态、Attempt、输出、Usage、错误和时间戳的原子 Checkpoint；
-- 只读 Runtime Reconstruction 与保守 Resume Plan；
-- 总 Token Usage 与节点级 Token Usage；
-- JSON 结构化访问日志和运行日志；
-- HTTP Node SSRF 网络访问限制；
-- 本地 YAML 配置文件；
-- 单元测试、集成测试、竞态检查和 Benchmark；
-- 静态二进制与最小 Docker 镜像定义。
-
-## 本地启动
-
-项目要求 Go 1.26 或更高版本：
+前端命令在 `frontend/` 执行：
 
 ```bash
-cd backend
-go run ./cmd/aetherflow
+cd frontend
+npm run typecheck
+npm run build
+npm run format:check
 ```
 
-启动后访问：
+当前仓库未配置前端单元测试脚本；以上是类型、构建和格式检查，不代表完整前端测试覆盖。GitHub Actions 当前覆盖 Go 测试、`go vet`、竞态检查与 PostgreSQL 集成测试，尚未包含前端检查。
+
+## 项目目录
 
 ```text
-http://127.0.0.1:8080/
+AetherFlow/
+├── backend/
+│   ├── cmd/aetherflow/          服务入口
+│   ├── internal/workflow/       定义、解析与校验
+│   ├── internal/dag/            DAG 编译
+│   ├── internal/scheduler/      调度与有界 Worker Pool
+│   ├── internal/runtime/        运行与节点状态
+│   ├── internal/executor/       HTTP 与模型执行器
+│   ├── internal/runservice/     运行生命周期与恢复
+│   ├── internal/persistence/    PostgreSQL、迁移与 sqlc 查询
+│   ├── internal/api/            HTTP API 与 SSE
+│   └── Dockerfile               后端镜像
+├── frontend/                    React 工作台
+├── .github/workflows/           后端 CI
+└── README.md
 ```
 
-健康检查：
+`docs/` 是本地设计和验证记录目录，按仓库约定不提交；其他人克隆仓库后不会获得本地 `docs/`。
 
-```bash
-curl http://127.0.0.1:8080/healthz
-```
+## 当前限制
 
-## 本地配置与密钥
+- 没有内置用户认证、多租户隔离或正式发布流程。
+- 前后端及数据库尚无统一的生产部署配置。
+- 技术分析尚未实现普通网页、源码或私有仓库读取；报告证据未自动逐条核验。
+- 草稿与运行没有持久化关联，画布坐标只保存在当前浏览器。
+- 没有真实模型端到端验收结论，不应将本地微基准视为生产吞吐。
 
-后端命令在 `backend/` 目录执行，默认配置文件相对于该目录为：
+## 许可证
 
-```text
-config/aetherflow.local.yaml
-```
-
-该文件已被 Git 忽略，必须使用仅当前用户可读写的权限：
-
-```bash
-chmod 600 config/aetherflow.local.yaml
-```
-
-配置示意：
-
-```yaml
-address: 127.0.0.1:8080
-
-deepseek_api_key: ""
-deepseek_endpoint: https://api.deepseek.com/chat/completions
-deepseek_model: deepseek-flash
-
-max_runs: 1000
-max_concurrent_runs: 16
-max_parallelism: 8
-queue_capacity: 8
-max_request_bytes: 1048576
-max_response_bytes: 4194304
-
-allow_private_http: false
-
-database_url: ""
-database_max_connections: 8
-database_acquire_timeout_ms: 5000
-database_query_timeout_ms: 10000
-```
-
-加载顺序为：程序默认值 → 本地 YAML → 环境变量。密钥不能写入 Workflow、日志或 Git 仓库。AetherFlow 不会通过 API 返回完整密钥。
-
-## API
-
-当前提供以下接口：
-
-```text
-GET    /healthz
-POST   /v1/runs
-GET    /v1/runs/{id}
-GET    /v1/runs/{id}/checkpoints
-GET    /v1/runs/{id}/resume-plan
-POST   /v1/runs/{id}/resume
-GET    /v1/runs/{id}/events
-DELETE /v1/runs/{id}
-```
-
-Resume Plan 仅用于诊断，不会启动节点。它把节点分类为 `PRESERVE`、`READY`、`BLOCKED`、`REQUIRES_IDEMPOTENCY` 或 `MANUAL_REVIEW`，并始终返回 `execution_enabled: false`。节点可声明 `execution_policy: replay_safe` 或 `execution_policy: idempotent`；未声明时按 `unknown` 处理。
-
-提交接口必须包含 `Idempotency-Key`。错误响应同时包含供程序判断的稳定错误码和供人阅读的错误消息：
-
-```json
-{
-  "code": "invalid_input",
-  "error": "invalid workflow input: ..."
-}
-```
-
-## 安全边界
-
-- 本地密钥配置文件权限必须为 `0600`；
-- HTTP Node 默认禁止访问回环、私网、链路本地、CGNAT 和其他非公网地址；
-- DNS 解析结果会在连接前检查，实际连接已校验的 IP，以降低 DNS Rebinding 风险；
-- 重定向请求仍使用同一受限 Transport；
-- 只有可信本地工作流需要访问内网时，才应显式设置 `allow_private_http: true`；
-- 请求大小、响应大小、运行数量、并发度、队列、重试和超时都有明确上限；
-- 模型密钥不会记录到结构化日志。
-
-## 真实 DeepSeek 端到端验证
-
-2026-09-23 使用本地安全配置的真实 API Key 完成了一次单节点 DeepSeek 端到端验证。调用链经过 API、输入校验、DAG 编译、Run Service、Scheduler、Worker Pool 和 DeepSeek Executor，最终正常收敛到 `SUCCESS`。
-
-验证结果：
-
-```json
-{
-  "status": "SUCCESS",
-  "outputs": {
-    "answer": "AetherFlow E2E OK"
-  },
-  "usage": {
-    "input_tokens": 51,
-    "output_tokens": 42,
-    "cached_input_tokens": 0,
-    "reasoning_tokens": 34
-  }
-}
-```
-
-本次节点只执行 1 个 Attempt，执行时间约 964ms。API Key 未出现在请求结果和运行日志中，Token Usage 能够从 DeepSeek 响应传递到节点记录和 Workflow 汇总。
-
-节点现在可通过 `inputs.<名称>.from` 显式绑定 `workflow.<字段路径>` 或 `dependencies.<直接依赖节点>.<字段路径>`，并用可选 `type` 声明类型。依赖来源必须出现在节点的 `depends_on` 中，缺失字段和类型错误会定位到节点、绑定名和来源路径，但不会输出敏感值。LLM 可绑定 `prompt`，其他绑定作为上下文；未设置固定 `body` 的 HTTP 节点只发送显式绑定。未声明 `inputs` 的旧工作流继续使用原有隐式装配逻辑。
-
-## Benchmark
-
-当前 README 英文部分列出的数字来自 Apple M2、8GB RAM、Go 1.26.3 环境下的真实 Go microbenchmark。它们用于测量 DAG 编译、Scheduler、Worker Pool 和 API Handler 的框架开销。
-
-这些数字不包含：
-
-- 真实网络 Socket 吞吐；
-- DeepSeek 或其他模型的网络延迟；
-- 数据库和消息队列开销；
-- 生产环境 P50/P95/P99；
-- 多机或分布式 Worker 性能。
-
-因此这些结果不能直接解释为生产吞吐能力，也不会被包装成未经验证的性能承诺。
-
-## 本阶段开发总结
-
-项目当前从空仓库逐步建立了 V0.1 执行闭环，并完成第一阶段持久化基础：
-
-1. 初始化 Go/Git 项目并建立仓库开发规则；
-2. 定义 Workflow DSL，完成 JSON/YAML 解析；
-3. 实现 Workflow 校验、DAG 构建、拓扑排序和循环检测；
-4. 实现 Workflow/Node Runtime 状态机和 Attempt 记录；
-5. 实现有界 Worker Pool 和单所有者 Scheduler；
-6. 接入 HTTP Executor 和 DeepSeek Executor；
-7. 实现异步 Run Service、幂等、取消和容量控制；
-8. 提供 REST API、根说明页和 JSON 结构化日志；
-9. 增加输入类型校验、稳定错误码和 Token Usage 汇总；
-10. 增加本地安全配置与 HTTP SSRF 防护；
-11. 补充 DAG、Scheduler、Worker Pool 和 API Benchmark；
-12. 完成静态构建、Dockerfile、README 和真实 DeepSeek 端到端验证。
-13. 引入 PostgreSQL、迁移、pgx、sqlc 和薄 Repository；
-14. 将 PostgreSQL 设为持久化模式下的 Run 权威状态源；
-15. 建立 Scheduler → Runtime Event → Checkpoint Service → Repository 边界；
-16. 完成逐节点原子 Checkpoint、乐观锁和崩溃一致性测试；
-17. 完成只读 Runtime Reconstruction 和保守 Resume Plan。
-
-当前已经证明 AetherFlow 能够在单进程内正确完成：
-
-```text
-Workflow Definition
-→ Validation
-→ DAG Compilation
-→ Concurrent Scheduling
-→ DeepSeek Execution
-→ State Convergence
-→ Token Usage
-→ API Result
-```
-
-这代表 **V0.2 Persistence + Safe Resume 已形成可验证闭环**，具备 Durable Run、Per-node Durable Checkpoint、Runtime Reconstruction、Atomic Claim 和 policy-aware Resume。它仍不代表完整 V1.0：外部副作用必须依赖 replay-safe 或可验证幂等语义，系统不声称 exactly-once。
-
-
-## Streaming execution and event API
-
-`GET /v1/runs/{id}/events` subscribes to live SSE notifications:
-
-```bash
-curl -N http://127.0.0.1:8080/v1/runs/RUN_ID/events
-```
-
-The connection begins with `snapshot` (run ID, status and usage), followed by node lifecycle events (`ATTEMPT_STARTED`, `ATTEMPT_FAILED`, `NODE_SUCCEEDED`, `NODE_FAILED`, `NODE_CANCELLED`) and provisional `text_delta` events containing `node_id`, `attempt`, and `delta`. A `run_terminal` event ends the connection after the authoritative run reaches a terminal state. Query `GET /v1/runs/{id}` for final outputs and usage. Node success notifications follow checkpoint acceptance when persistence is enabled.
-
-LLM execution through Gateway uses provider streaming and aggregates successful output; providers without streaming fall back to Generate. Streaming is independent of whether a subscriber is connected. Interrupted streams fail the attempt; fragments are not successful outputs. Retries keep separate attempt numbers; clients must discard or separate failed-attempt text. Only successful completion contributes final usage. Aggregated text is limited to 4 MiB; DeepSeek wire responses also use `max_response_bytes` and existing provider/node timeouts.
-
-Events are transient and cannot be replayed. Reconnecting returns a current snapshot; `Last-Event-ID` is rejected. Disconnecting does not cancel the run; use the cancellation endpoint. Heartbeats run every 10 seconds, stalled writes time out after 10 seconds, and terminal-state checks run every second. Slow consumers receive `subscription_closed` when possible and must query run state. Service shutdown closes SSE handlers.
-
-Limits default to 128 global subscriptions and 64 events per subscriber. Configure `max_event_subscribers` / `event_buffer` in YAML or `AETHERFLOW_MAX_EVENT_SUBSCRIBERS` / `AETHERFLOW_EVENT_BUFFER` in the environment. Overflow disconnects only the slow subscriber and never blocks workflow execution.
-
-流式执行已通过 Gateway 接入工作流。使用 `GET /v1/runs/{id}/events` 订阅 SSE；文本片段为临时数据，不持久化、不重放，最终结果与 Usage 以运行查询为准。断开订阅不会取消运行；不同 attempt 的文本须分开处理。使用 `POST /v1/runs/{id}/resume` 恢复运行，恢复执行仍由配置开关和安全策略控制。
-
-## Operations and LAN clients
-
-- `GET /healthz`: process liveness, independent of database availability.
-- `GET /readyz`: `200` when accepting work is safe; `503` during shutdown, a database outage, or after a durable transition failure that needs reconciliation and restart. A database probe is bounded to two seconds.
-- `GET /v1/status`: in-memory counts and configured limits for registered, active, executing, queued runs and SSE subscriptions, plus slow-consumer disconnects and persistence-fault indication. These are operational snapshots, not durable run history or production capacity measurements.
-
-To accept LAN clients, set `address: 0.0.0.0:8080` (or `AETHERFLOW_ADDRESS`) and have clients use `http://<server-LAN-IP>:8080`. Keep the default loopback address for local-only use. Allow the port on the host firewall only for the intended network. Binding a server to LAN does not require `allow_private_http`; that option controls workflow nodes calling private destinations. This API currently has no built-in authentication or TLS. Use an authenticated trusted reverse proxy/VPN when network users are untrusted; do not expose it directly to the public internet. Browser clients from a different origin need a same-origin proxy; permissive CORS is not enabled.
-
-For reverse-proxied SSE, disable response buffering and caching on `/v1/runs/*/events`, and set the proxy idle timeout above the 10-second heartbeat interval. Reconnect by querying run state and opening a new subscription. Streams do not replay missed fragments.
-
-Recovery execution shares the normal concurrency limit and supports explicit cancellation and shutdown. Concurrent recovery of a locally active run is rejected. Synchronous recovery is bounded to two minutes, with a three-minute ownership lease; it no longer inherits the short database-query timeout. Successful checkpoint outputs and usage are reconstructed, and HTTP idempotency keys remain stable across execution and recovery. Longer recovery requirements need a revised execution/lease design. The supported deployment remains one process per database execution authority.
-
-### Repeatable validation
-
-From the repository root, with Go, Python 3 and PostgreSQL tools (`initdb`, `pg_ctl`, `createdb`, `psql`) installed:
-
-```bash
-./backend/scripts/verify-local.sh
-```
-
-This creates and removes its own temporary database cluster and runs uncached full tests, vet and race checks, then a process-level HTTP/SSE smoke test with a fake model provider, database outage/restart and graceful shutdown. Database integration fixtures drop their tables: **never point `AETHERFLOW_TEST_DATABASE_URL` at a database containing real data**. CI uses a disposable PostgreSQL service and enables these same integration tests; a default test run without the variable still skips database tests.
-
-运维接入：局域网客户端使用服务端的局域网 IP 访问 HTTP/SSE；先检查 `/readyz`，用 `/v1/status` 查看容量和订阅情况。`/healthz` 仅表示进程存活。数据库异常与持久化状态故障不能仅靠健康检查判断。验证脚本使用独立临时数据库，不依赖真实模型或密钥。
-
-### Optional model quota
-
-Add this block to the local YAML configuration to share a rolling one-minute
-request and token budget across runs for the configured `deepseek_model`.
-
-```yaml
-model_quota:
-  rpm: 60
-  tpm: 60000
-  max_output_tokens: 1024
-  max_wait_ms: 120000
-```
-
-Set the budgets to match the upstream quota. The scheduler defers a model
-node before creating an attempt or reserving a worker. Input cost is estimated
-from the request, output cost is reserved up to the configured limit, and
-successful provider usage reconciles the reservation. External traffic and
-provider accounting differences can still produce 429 responses.
-
-The first minute after startup is a quota cooldown. Each admission sequence
-is bounded by `max_wait_ms`. With PostgreSQL, the node checkpoint retains its
-earliest retry and original deadline across an ungraceful restart. An interrupted
-run with a quota deferral returns as `WAITING`. Use its resume plan to inspect
-`quota_delay` and `POST /v1/runs/{id}/resume` to continue under the existing
-safe-resume policies. Resuming still uses the two-minute execution budget and
-the three-minute ownership lease. Recovery requires `resume_execution_enabled`
-and does not automatically replay external calls on startup. Graceful shutdown
-uses the existing cancellation policy.
-
-The quota option requires a configured DeepSeek provider. Enabling it together
-with safe resume requires PostgreSQL. To disable it, drain or cancel deferred
-runs, omit `model_quota`, and restart.
-
-### Optional resume preparation limit
-
-Set `max_resume_preparations` in YAML or `AETHERFLOW_MAX_RESUME_PREPARATIONS`
-in the environment to limit concurrent recovery preparation. The limit defaults
-to zero (disabled). A positive value requires PostgreSQL and must be smaller
-than `database_max_connections`. With a four-connection pool, two is a starting
-point to evaluate under mixed recovery and normal workflow load.
-
-When all preparation slots are busy, the resume endpoint returns HTTP 429
-before it reads or claims the run. Clients can retry with bounded backoff.
-The slot is released before resumed node execution. Read-only resume plans and
-normal checkpoint writes do not use these slots. `GET /v1/status` reports current
-preparations, the configured maximum, and cumulative preparation rejections.
-
-## Workflow drafts and run history
-
-The management API provides editable drafts and bounded history pages.
-
-| Method | Path | Operation |
-|---|---|---|
-| POST | `/v1/workflows` | Create a draft with `Idempotency-Key` |
-| GET | `/v1/workflows?limit=20&cursor=...` | List draft summaries |
-| GET | `/v1/workflows/{id}` | Read the definition and version |
-| PUT | `/v1/workflows/{id}` | Replace a draft with `If-Match` |
-| DELETE | `/v1/workflows/{id}` | Delete a draft with `If-Match` |
-| POST | `/v1/workflows/{id}/validate` | Check the saved definition and DAG |
-| GET | `/v1/runs?limit=20&status=SUCCESS&workflow=demo` | List run summaries |
-
-Create and replace bodies contain `name`, optional `description`, and a
-`definition` JSON object. A draft can be incomplete. The validation response
-contains `valid`, `errors`, `topological_order`, and the validated `version`.
-A valid draft can be executed by passing its `definition` to the existing
-`POST /v1/runs` endpoint as `workflow`.
-
-```json
-{
-  "name": "Demo workflow",
-  "description": "An editable workflow",
-  "definition": {
-    "name": "demo",
-    "nodes": [
-      {"id": "answer", "type": "llm", "prompt": "Hello"}
-    ]
-  }
-}
-```
-
-Creation returns 201 and an ETag such as `"1"`. Retrying the same creation key
-and content returns 200 with the current draft. A reused key with different
-content returns 409. Creation keys remain reserved while their draft exists.
-
-Updates and deletes require one quoted positive version in `If-Match`, for
-example `If-Match: "1"`. Missing versions return 428, malformed versions return
-400, and stale versions return 412. An update increments the version. A successful
-delete returns 204 and preserves run history.
-
-Lists return `{"items": [...], "next_cursor": "..."}`. The default page size
-is 20 and the maximum is 100. Pages sort by creation time and ID descending.
-Continue with `next_cursor` and the same filters. Unknown, duplicated, or invalid
-query parameters return 400. Run status filters use the existing uppercase
-statuses, and `workflow` matches the submitted definition name exactly. The
-history page omits definitions, inputs, outputs, and detailed runtime state.
-
-With PostgreSQL configured, drafts and run history survive process restarts.
-Without PostgreSQL, drafts are limited to 1000 in memory and history reflects the
-bounded in-memory run registry. Draft edits do not modify previously submitted
-runs.
-
-## 前端工作台
-
-前端位于 [frontend/](frontend/README.md)，使用 React + TypeScript + Vite 和 React Flow，提供拖拽式 DAG 编辑、草稿管理、校验执行及运行记录。
-
-启动后端后，在另一终端运行 `cd frontend && npm ci && npm run dev`，访问 http://127.0.0.1:5173。API 默认代理到 8080；其他端口可通过前端 `.env.local` 中的 `AETHERFLOW_API_TARGET` 设置。
+当前尚未选择开源许可证。使用、复制或分发前请先与项目所有者确认授权。
