@@ -1080,3 +1080,16 @@ td small {
   font: inherit;
   line-height: 1.8;
 }
+
+.analysis-sources {
+  padding: 18px 24px;
+  line-height: 1.8;
+}
+.analysis-sources a {
+  color: #24765b;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+.analysis-sources small {
+  color: #637468;
+}

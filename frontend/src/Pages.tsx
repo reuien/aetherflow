@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { githubSource } from './analysisSources'
 import { ArrowUpRight, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import {
   api,
@@ -274,6 +275,14 @@ export function RunDetail({ id }: { id: string }) {
     typeof run.outputs?.report === 'string'
       ? run.outputs.report
       : undefined
+  const projectSource =
+    run.workflow === 'technical_change_analysis'
+      ? githubSource(run.outputs?.project)
+      : undefined
+  const releaseSource =
+    run.workflow === 'technical_change_analysis'
+      ? githubSource(run.outputs?.release)
+      : undefined
   return (
     <>
       <header className="page-header">
@@ -380,6 +389,43 @@ export function RunDetail({ id }: { id: string }) {
           </table>
         </div>
       </section>
+      {(projectSource || releaseSource) && (
+        <section className="panel">
+          <div className="section-header">
+            <h2>已获取的资料</h2>
+          </div>
+          <div className="analysis-sources">
+            {projectSource && (
+              <p>
+                项目仓库：
+                <a
+                  href={projectSource.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {projectSource.title}
+                </a>
+                {run.outputs?.readme
+                  ? '（README 已获取）'
+                  : '（README 尚未获取）'}
+              </p>
+            )}
+            {releaseSource && (
+              <p>
+                发布说明：
+                <a
+                  href={releaseSource.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {releaseSource.title}
+                </a>
+              </p>
+            )}
+            <small>项目分析范围以获取的仓库元数据和 README 为准。</small>
+          </div>
+        </section>
+      )}
       {report && (
         <section className="panel">
           <div className="section-header">
