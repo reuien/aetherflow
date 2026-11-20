@@ -5,6 +5,7 @@
 /backend/bin/
 /backend/dist/
 /backend/build/
+/frontend/dist/
 *.exe
 *.exe~
 *.dll
@@ -25,13 +26,42 @@ node_modules/
 .output/
 coverage/
 *.tsbuildinfo
+.cache/
+.turbo/
+.parcel-cache/
+.eslintcache
+.stylelintcache
+playwright-report/
+test-results/
+blob-report/
+/.playwright-mcp/
+
+# Python helper caches and virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
 
 # Environment and local configuration
 .env
 .env.*
 !.env.example
 *.local
+*.local.yaml
+*.local.yml
+*.local.json
 /backend/config/aetherflow.local.yaml
+*.key
+*.p12
+*.pfx
+*.jks
+.envrc
 
 # Logs and runtime files
 *.log
@@ -40,6 +70,21 @@ tmp/
 temp/
 *.pid
 *.seed
+*.prof
+*.pprof
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
+/data/
+/backend/data/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
 
 # Editors and operating systems
 .DS_Store
@@ -57,6 +102,21 @@ Thumbs.db
 .aider*
 .continue/
 .windsurf/
+.agents/
+.agent/
+.gemini/
+.opencode/
+.serena/
+.impeccable/
+.codebase-memory/
+.codebase-memory-mcp/
+.roo/
+.kilocode/
+.trae/
+AGENTS.local.md
+CLAUDE.local.md
+.mcp.json
+.mcp.local.json
 ai-artifacts/
 generated/
 # sqlc output is reproducible application source, not an AI-generated artifact.
@@ -65,7 +125,3 @@ generated/
 
 # Local architecture, plans, and explanatory documents
 docs/
-
-/frontend/dist/
-
-/.playwright-mcp/
