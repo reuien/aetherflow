@@ -1,68 +1,70 @@
 # AetherFlow
 
-面向 AI 工作流的执行平台。AetherFlow 将工作流定义校验并编译为有向无环图（DAG），通过有界调度器执行 HTTP 和模型节点，并提供运行记录、节点检查点和恢复能力。
+**English** | [简体中文](README.zh-CN.md)
 
-项目目前处于**开发与验证阶段**。它可以在本地运行，并提供初版可视化工作台；尚未完成公开商用所需的访问控制、多租户、整体部署及真实模型端到端验收。
+AetherFlow is an execution platform for AI workflows. It validates workflow definitions, compiles them into directed acyclic graphs (DAGs), and runs HTTP and model nodes through a bounded scheduler. It also provides run history, node checkpoints, and recovery capabilities.
 
-## 当前可以做什么
+The project is **under development and validation**. It runs locally and includes an initial visual workbench, but access control, multi-tenancy, integrated deployment, and end-to-end validation with a real model are not yet complete for public commercial use.
 
-- **定义和执行工作流**：解析 JSON/YAML，校验节点与依赖，编译 DAG，按依赖顺序并发执行。
-- **连接外部能力**：通过 HTTP 节点调用公网服务，通过 AI Gateway 与当前接入的 DeepSeek 模型执行器调用模型。
-- **管理执行过程**：限制并发和队列，支持超时、有限重试、取消、提交幂等键及模型 Token 用量统计。
-- **保存与恢复**：可将运行、节点检查点和草稿存入 PostgreSQL；提供恢复计划与受策略约束的恢复执行。
-- **使用工作台**：拖拽编辑 DAG、配置节点、保存和校验草稿、执行工作流、查看运行历史与结果。
-- **技术变更分析**：输入公开 GitHub 项目和 Release 链接，结合仓库元数据、README 与发布说明生成初步分析。该功能尚未完成真实模型端到端验收。
+## Current capabilities
 
-目前仅注册 **HTTP 和 LLM** 两类执行器。工作流定义中提到的其他节点类型不代表已可在标准部署中执行。
+- **Define and execute workflows:** parse JSON/YAML, validate nodes and dependencies, compile DAGs, and execute nodes concurrently according to their dependencies.
+- **Connect external services:** call public services through HTTP nodes and use the currently integrated DeepSeek executor through the AI Gateway.
+- **Manage execution:** limit concurrency and queue capacity; support timeouts, bounded retries, cancellation, submission idempotency keys, and model token usage tracking.
+- **Persist and recover:** optionally store runs, node checkpoints, and drafts in PostgreSQL; inspect recovery plans and request recovery subject to safety policies.
+- **Use the workbench:** edit DAGs by dragging nodes and connections, configure nodes, save and validate drafts, run workflows, and inspect history and results.
+- **Analyze technical changes:** provide public GitHub repository and Release links to generate a preliminary analysis based on repository metadata, README, and release notes. End-to-end validation with a real model is still pending.
 
-## 系统结构
+Only **HTTP and LLM** executors are registered in the standard deployment. Other node types named in workflow definitions are not necessarily executable.
+
+## Architecture
 
 ```text
-React / TypeScript 工作台
+React / TypeScript workbench
           │  HTTP + SSE
           ▼
-Go API → 工作流服务 → 解析、校验与 DAG 编译
-                       │
-                       ▼
-                有界调度器 / Worker Pool
-                    ├─ HTTP 执行器
-                    └─ AI Gateway → DeepSeek
-                       │
-                       ▼
-              PostgreSQL（可选）
-              运行、节点检查点、草稿
+Go API → workflow service → parsing, validation, DAG compilation
+                             │
+                             ▼
+                    bounded scheduler / worker pool
+                         ├─ HTTP executor
+                         └─ AI Gateway → DeepSeek
+                             │
+                             ▼
+                    PostgreSQL (optional)
+                    runs, node checkpoints, drafts
 ```
 
-核心工作流逻辑通过接口与 HTTP、数据库及模型适配器分离。运行采用单进程执行模型；不要把当前实现描述为分布式工作流平台或 exactly-once 执行。
+Core workflow logic communicates with HTTP, database, and model adapters through interfaces. Execution currently uses a single-process model; it should not be described as a distributed workflow platform or as guaranteeing exactly-once execution.
 
-## 本地快速开始
+## Quick start
 
-### 环境要求
+### Requirements
 
-- Go **1.26** 或与 `backend/go.mod` 兼容的版本。
-- Node.js **20.19+（20.x）或 22.12+**，以及 npm。
-- PostgreSQL：可选；不配置时使用内存存储，进程重启后数据丢失。
-- DeepSeek API 凭据：仅运行模型节点时需要。健康检查、草稿编辑和 HTTP 工作流不需要模型密钥。
+- Go **1.26** or a version compatible with `backend/go.mod`.
+- Node.js **20.19+ (20.x) or 22.12+**, and npm.
+- PostgreSQL is optional. Without it, state is held in memory and is lost when the process restarts.
+- DeepSeek API credentials are required only for model nodes. Health checks, draft editing, and HTTP workflows do not require a model key.
 
-以下命令均从仓库根目录开始，在两个终端分别执行。
+Run the following commands from the repository root in two separate terminals.
 
-### 1. 启动后端
+### 1. Start the backend
 
 ```bash
 cd backend
 go run ./cmd/aetherflow
 ```
 
-默认监听 `127.0.0.1:8080`。另开终端检查：
+The default address is `127.0.0.1:8080`. Check it from another terminal:
 
 ```bash
 curl http://127.0.0.1:8080/healthz
 curl http://127.0.0.1:8080/readyz
 ```
 
-`healthz` 表示进程存活；`readyz` 用于判断服务当前能否安全接收工作。如果启动时提示端口已占用，可以先确认现有进程，或使用 `AETHERFLOW_ADDRESS=127.0.0.1:18080 go run ./cmd/aetherflow` 启动在另一个端口，并相应调整前端代理。
+`healthz` indicates process liveness; `readyz` indicates whether the service can safely accept work. If the port is occupied, check the existing process or start on another port with `AETHERFLOW_ADDRESS=127.0.0.1:18080 go run ./cmd/aetherflow` and update the frontend proxy accordingly.
 
-### 2. 启动前端
+### 2. Start the frontend
 
 ```bash
 cd frontend
@@ -70,63 +72,65 @@ npm ci
 npm run dev
 ```
 
-浏览器打开 <http://127.0.0.1:5173>。默认将 `/v1`、`/healthz`、`/readyz` 代理到 `http://127.0.0.1:8080`。若后端使用其他地址，在 `frontend/.env.local` 设置 `AETHERFLOW_API_TARGET`，例如：
+Open <http://127.0.0.1:5173>. The development server proxies `/v1`, `/healthz`, and `/readyz` to `http://127.0.0.1:8080` by default. If the backend uses another address, set `AETHERFLOW_API_TARGET` in `frontend/.env.local`, for example:
 
 ```dotenv
 AETHERFLOW_API_TARGET=http://127.0.0.1:18080
 ```
 
-修改后重启前端开发服务器。前端依赖安装和构建说明见 [frontend/README.md](frontend/README.md)。
+Restart the frontend development server after changing it. See [frontend/README.md](frontend/README.md) for frontend installation and build details.
 
-### 3. 使用工作台
+### 3. Use the workbench
 
-1. 打开“工作流”，选择“新建工作流”。
-2. 添加或拖动 HTTP、模型节点，并从一个节点右侧的连接点拖到另一个节点左侧，建立依赖。
-3. 点击节点填写参数；在未选中节点时编辑工作流名称和说明。高级输入绑定与恢复策略可通过“编辑定义 JSON”配置。
-4. 保存后点击“校验”。校验通过后可执行，并在“执行记录”中查看节点状态和结果。
+The current interface is in Chinese:
 
-模型节点需要先配置后端模型凭据。草稿更新使用版本检查；若其他位置已修改同一草稿，页面会提示冲突，避免直接覆盖。
+1. Open **工作流** (Workflows) and select **新建工作流** (New workflow).
+2. Add or drag HTTP and model nodes. Drag from a node's right connector to another node's left connector to create a dependency.
+3. Select a node to configure it; deselect nodes to edit the workflow name and description. Use **编辑定义 JSON** (Edit definition JSON) for advanced input bindings and recovery policies.
+4. Save and select **校验** (Validate). Once valid, execute the workflow and inspect node states and results under **执行记录** (Run history).
 
-### 4. 可选：运行技术变更分析
+Configure backend model credentials before executing model nodes. Draft updates use version checks; a conflict is shown when the draft has changed elsewhere so it is not silently overwritten.
 
-在工作台打开“技术分析”，输入：
+### 4. Optional: analyze a technical change
 
-- 一个公开 GitHub 项目的仓库地址；
-- 一个公开 GitHub Release 地址，例如 `https://github.com/dbos-inc/dbos-transact-golang/releases/tag/v1.9.0`；
-- 组件与项目的关系，以及希望关注的项目背景。
+Open **技术分析** (Technical analysis) and provide:
 
-提交后，工作流读取仓库元数据、README 和指定 Release，再由模型生成报告。在运行详情中可查看已获取的资料和报告正文。
+- A public GitHub repository URL for the project.
+- A public GitHub Release URL, for example `https://github.com/dbos-inc/dbos-transact-golang/releases/tag/v1.9.0`.
+- The relationship between the component and the project, and relevant project context or questions.
 
-当前分析范围**仅限公开 GitHub 仓库元数据、README 和单个 Release**：不读取源码或私有仓库，也不自动爬取普通网页。仓库必须有 README。模型输出是初步分析，应核对原文；目前没有自动验证所有报告事实。GitHub 请求受其 API 限额约束，模型调用会产生用量。
+The workflow fetches repository metadata, the README, and the specified Release, then uses a model to generate a report. The run details page displays the retrieved sources and report text.
 
-## 配置
+Analysis currently covers **public GitHub repository metadata, a README, and one Release**. It does not read source code or private repositories, and does not automatically crawl arbitrary web pages. The repository must have a README. Model output is preliminary and should be checked against the original sources; individual facts are not automatically verified. GitHub API limits apply, and model calls incur usage.
 
-后端默认读取 `backend/config/aetherflow.local.yaml`，该文件已被 Git 忽略。配置优先级为：默认值 → 本地 YAML → 环境变量。请勿将真实密钥写入工作流定义、前端配置或仓库。
+## Configuration
 
-可通过环境变量配置模型：
+The backend reads `backend/config/aetherflow.local.yaml` by default; this file is ignored by Git. Configuration precedence is defaults → local YAML → environment variables. Do not put real secrets in workflow definitions, frontend configuration, or the repository.
 
-```bash
-cd backend
-export DEEPSEEK_API_KEY='在本机设置你的密钥'
-# 如需覆盖默认值：
-# export DEEPSEEK_ENDPOINT='模型服务的 Chat Completions 地址'
-# export DEEPSEEK_MODEL='模型名称'
-go run ./cmd/aetherflow
-```
-
-当前标准配置面向 DeepSeek；其他服务即使声明兼容 Chat Completions，也需要验证请求、响应和流式行为。不要将实际密钥粘贴进文档或聊天记录。
-
-配置 PostgreSQL 后，草稿和运行记录可跨进程重启保留，服务启动时会执行数据库迁移：
+Configure the model with environment variables:
 
 ```bash
 cd backend
-export AETHERFLOW_DATABASE_URL='postgres://用户名:密码@127.0.0.1:5432/数据库名?sslmode=disable'
+export DEEPSEEK_API_KEY='set-your-key-locally'
+# Optional overrides:
+# export DEEPSEEK_ENDPOINT='your-chat-completions-endpoint'
+# export DEEPSEEK_MODEL='your-model-name'
 go run ./cmd/aetherflow
 ```
 
-上述连接串仅为格式示例。请根据部署环境设置连接、访问权限和备份。**没有配置数据库时，数据只保存在内存中。**
+The standard configuration targets DeepSeek. Other services that claim Chat Completions compatibility still require validation of their request, response, and streaming behavior. Do not paste real credentials into documentation or chat.
 
-如需使用本地 YAML，可先创建只允许文件所有者读取的配置：
+With PostgreSQL configured, drafts and run records survive process restarts, and database migrations run when the service starts:
+
+```bash
+cd backend
+export AETHERFLOW_DATABASE_URL='postgres://user:password@127.0.0.1:5432/database?sslmode=disable'
+go run ./cmd/aetherflow
+```
+
+The connection string is a format example. Configure access, permissions, and backups for your environment. **Without a database, state exists only in memory.**
+
+To create a local YAML configuration readable only by its owner:
 
 ```bash
 mkdir -p backend/config
@@ -134,44 +138,44 @@ touch backend/config/aetherflow.local.yaml
 chmod 600 backend/config/aetherflow.local.yaml
 ```
 
-支持的配置字段和默认值以 [backend/internal/app/config.go](backend/internal/app/config.go) 为准。可选的模型配额包括 RPM、TPM、最大输出 Token 和等待时限；这些限制不等于货币费用上限。
+See [backend/internal/app/config.go](backend/internal/app/config.go) for supported fields and defaults. Optional model quota settings include RPM, TPM, maximum output tokens, and waiting time; these are not monetary spending limits.
 
-## API 概览
+## API overview
 
-| 方法 | 路径 | 说明 |
+| Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/healthz`、`/readyz`、`/v1/status` | 存活、就绪和当前服务指标 |
-| POST / GET | `/v1/workflows` | 创建草稿 / 列出草稿 |
-| GET / PUT / DELETE | `/v1/workflows/{id}` | 查看、更新或删除草稿 |
-| POST | `/v1/workflows/{id}/validate` | 校验已保存草稿 |
-| POST / GET | `/v1/runs` | 提交运行 / 分页查询历史 |
-| GET / DELETE | `/v1/runs/{id}` | 查看运行 / 取消运行 |
-| GET | `/v1/runs/{id}/events` | 订阅实时 SSE 事件 |
-| GET | `/v1/runs/{id}/checkpoints` | 查看节点检查点 |
-| GET / POST | `/v1/runs/{id}/resume-plan`、`/v1/runs/{id}/resume` | 查看恢复计划 / 请求恢复 |
+| GET | `/healthz`, `/readyz`, `/v1/status` | Liveness, readiness, and current operational counts |
+| POST / GET | `/v1/workflows` | Create / list drafts |
+| GET / PUT / DELETE | `/v1/workflows/{id}` | Read, update, or delete a draft |
+| POST | `/v1/workflows/{id}/validate` | Validate a saved draft |
+| POST / GET | `/v1/runs` | Submit a run / list run history |
+| GET / DELETE | `/v1/runs/{id}` | Read / cancel a run |
+| GET | `/v1/runs/{id}/events` | Subscribe to live SSE events |
+| GET | `/v1/runs/{id}/checkpoints` | Read node checkpoints |
+| GET / POST | `/v1/runs/{id}/resume-plan`, `/v1/runs/{id}/resume` | Inspect a recovery plan / request recovery |
 
-草稿创建和运行提交需要 `Idempotency-Key`。更新和删除草稿需要携带版本，例如 `If-Match: "1"`；版本冲突返回 `412`。历史列表支持 `limit`、`cursor`，运行历史还支持 `status` 和 `workflow` 筛选。
+Draft creation and run submission require an `Idempotency-Key`. Draft updates and deletions require a version, for example `If-Match: "1"`; a stale version returns `412`. Lists support `limit` and `cursor`; run history also supports `status` and `workflow` filters.
 
-### API 示例：创建并校验草稿
+### API example: create and validate a draft
 
-下面的草稿定义包含一个 HTTP 节点。**创建和校验不会发出外部请求，也不需要模型密钥**：
+This draft contains an HTTP node. **Creating and validating it makes no external request and requires no model key**:
 
 ```bash
 curl -X POST http://127.0.0.1:8080/v1/workflows \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: draft-demo-001' \
-  -d '{"name":"HTTP 示例","definition":{"name":"http_demo","nodes":[{"id":"fetch","type":"http","method":"GET","url":"https://example.com","timeout":"30s"}]}}'
+  -d '{"name":"HTTP example","definition":{"name":"http_demo","nodes":[{"id":"fetch","type":"http","method":"GET","url":"https://example.com","timeout":"30s"}]}}'
 ```
 
-从响应中复制草稿的 `id`，执行校验。有效定义返回 `valid: true`：
+Copy the draft `id` from the response and validate it. A valid definition returns `valid: true`:
 
 ```bash
-curl -X POST http://127.0.0.1:8080/v1/workflows/替换为草稿ID/validate
+curl -X POST http://127.0.0.1:8080/v1/workflows/REPLACE_WITH_DRAFT_ID/validate
 ```
 
-### API 示例：提交 HTTP 工作流
+### API example: submit an HTTP workflow
 
-以下示例调用一个公开 HTTPS 地址，不使用模型。执行需要能访问该地址，且 DNS 解析出的地址必须通过后端的公网限制；在某些代理或受限网络中，即便草稿校验通过，HTTP 调用仍可能失败：
+This example calls a public HTTPS address without using a model. Execution requires access to that address and a DNS result permitted by the backend's public-network restrictions. It may fail behind some proxies or restricted networks even when the draft validates:
 
 ```bash
 curl -X POST http://127.0.0.1:8080/v1/runs \
@@ -188,37 +192,37 @@ curl -X POST http://127.0.0.1:8080/v1/runs \
   }'
 ```
 
-首次成功提交返回 `202 Accepted` 和运行对象；用响应中的 `run.id` 查询：
+A successful first submission returns `202 Accepted` and a run object. Query it using `run.id` from the response:
 
 ```bash
-curl http://127.0.0.1:8080/v1/runs/替换为运行ID
+curl http://127.0.0.1:8080/v1/runs/REPLACE_WITH_RUN_ID
 ```
 
-同一幂等键重复提交相同内容会返回既有运行；提交不同内容会产生冲突。再次创建一条独立运行时，请换用新的幂等键。
+Repeating the same request with the same idempotency key returns the existing run; using that key with different content causes a conflict. Use a new key to create a separate run.
 
-## 恢复、事件与安全边界
+## Recovery, events, and security boundaries
 
-- **恢复**：持久化运行可以检查恢复计划。恢复执行默认关闭，启用 `AETHERFLOW_RESUME_EXECUTION_ENABLED=true` 后仍须通过节点执行策略和幂等能力检查；系统不假设外部调用 exactly-once，也不会在启动时自动重放所有外部调用。
-- **配额延期**：启用模型配额后，延期信息可以随检查点持久化。当前调度器在运行期间仍会等待计时器；它不是已实现的数据库挂起队列。中断后的安全恢复仍受上述策略和执行时限约束。
-- **实时事件**：SSE 文本是当前订阅的临时预览，不持久化或重放。断线后查询运行详情获取权威状态；失败 attempt 的片段不能当作最终结果。
-- **网络**：HTTP 节点默认限制回环、私网及其他非公网地址。只有可信工作流确需访问内部服务时才考虑调整后端网络配置。
-- **访问控制**：当前 API 没有内置用户认证与 TLS，前端也没有登录和多租户管理。默认只在本机使用；网络部署需要受信任的访问控制和 TLS 终止，不能直接暴露到公网。
-- **持久化数据**：运行输入、节点输出和错误可能包含业务信息。请避免在输入或 HTTP 请求头中放入不应持久化的密钥，并根据部署要求管理数据访问与备份。
+- **Recovery:** inspect a persisted run's recovery plan. Recovery execution is disabled by default; setting `AETHERFLOW_RESUME_EXECUTION_ENABLED=true` still requires node execution-policy and idempotency checks. External calls are not assumed to be exactly-once, and startup does not automatically replay all external calls.
+- **Quota deferral:** when model quota is enabled, deferral information can be persisted in checkpoints. The current scheduler still waits on a timer while the run is active; a database-backed suspension queue is not yet implemented. Recovery remains subject to safety policies and execution time limits.
+- **Live events:** SSE text is a transient preview for the current subscription and is neither persisted nor replayed. Query run details for authoritative state after disconnecting; fragments from failed attempts are not final results.
+- **Network:** HTTP nodes restrict loopback, private, and other non-public destinations by default. Only change backend network configuration for trusted workflows that require internal access.
+- **Access control:** the API has no built-in user authentication or TLS, and the frontend has no login or tenant isolation. The default is local-only. A network deployment needs trusted access control and TLS termination; do not expose the service directly to the public internet.
+- **Persisted data:** run inputs, node outputs, and errors may contain business data. Avoid putting secrets that should not be persisted in inputs or HTTP headers, and manage access and backups for the deployment.
 
-## Docker 与部署状态
+## Docker and deployment status
 
-仓库提供的是**后端镜像**：
+The repository provides a **backend image**:
 
 ```bash
 docker build -t aetherflow-backend ./backend
 docker run --rm -p 8080:8080 aetherflow-backend
 ```
 
-镜像以非 root 用户运行。传入模型或数据库配置时，请使用部署环境的密钥管理方式；不应将密钥打入镜像。当前 Docker 配置不包含前端或数据库编排；前端需要单独构建并由静态服务器提供，同时将 API 和 SSE 请求代理到后端。反向代理应关闭 SSE 缓冲并设置足够的空闲超时。
+The image runs as a non-root user. Use the deployment environment's secret management when supplying model or database settings; do not bake credentials into the image. The Docker configuration does not include frontend or database orchestration. Build and serve the frontend separately and proxy API and SSE requests to the backend. Disable SSE buffering and configure an adequate proxy idle timeout.
 
-## 测试与验证
+## Tests and verification
 
-后端命令在 `backend/` 执行：
+Run backend commands in `backend/`:
 
 ```bash
 cd backend
@@ -227,9 +231,9 @@ go vet ./...
 go test -race ./...
 ```
 
-未设置 `AETHERFLOW_TEST_DATABASE_URL` 时，依赖 PostgreSQL 的集成测试会跳过。数据库测试会删除测试表，**不要将它指向含真实数据的数据库**。仓库的 [verify-local.sh](backend/scripts/verify-local.sh) 会创建独立临时 PostgreSQL，执行完整检查和模拟模型的进程级验证，需要本机安装 PostgreSQL 工具和 Python 3。
+PostgreSQL integration tests are skipped when `AETHERFLOW_TEST_DATABASE_URL` is unset. Database tests drop test tables: **never point them at a database containing real data**. [verify-local.sh](backend/scripts/verify-local.sh) creates an isolated temporary PostgreSQL cluster and runs the full checks plus process-level verification with a fake model; it requires local PostgreSQL tools and Python 3.
 
-前端命令在 `frontend/` 执行：
+Run frontend commands in `frontend/`:
 
 ```bash
 cd frontend
@@ -238,38 +242,39 @@ npm run build
 npm run format:check
 ```
 
-当前仓库未配置前端单元测试脚本；以上是类型、构建和格式检查，不代表完整前端测试覆盖。GitHub Actions 当前覆盖 Go 测试、`go vet`、竞态检查与 PostgreSQL 集成测试，尚未包含前端检查。
+The repository does not currently define a frontend unit-test script. These commands check types, build, and formatting; they do not establish complete frontend test coverage. GitHub Actions currently runs Go tests, `go vet`, race checks, and PostgreSQL integration tests, but does not yet include frontend checks.
 
-## 项目目录
+## Repository layout
 
 ```text
 AetherFlow/
 ├── backend/
-│   ├── cmd/aetherflow/          服务入口
-│   ├── internal/workflow/       定义、解析与校验
-│   ├── internal/dag/            DAG 编译
-│   ├── internal/scheduler/      调度与有界 Worker Pool
-│   ├── internal/runtime/        运行与节点状态
-│   ├── internal/executor/       HTTP 与模型执行器
-│   ├── internal/runservice/     运行生命周期与恢复
-│   ├── internal/persistence/    PostgreSQL、迁移与 sqlc 查询
-│   ├── internal/api/            HTTP API 与 SSE
-│   └── Dockerfile               后端镜像
-├── frontend/                    React 工作台
-├── .github/workflows/           后端 CI
-└── README.md
+│   ├── cmd/aetherflow/          service entry point
+│   ├── internal/workflow/       definitions, parsing, validation
+│   ├── internal/dag/            DAG compilation
+│   ├── internal/scheduler/      scheduling and bounded worker pool
+│   ├── internal/runtime/        run and node state
+│   ├── internal/executor/       HTTP and model executors
+│   ├── internal/runservice/     run lifecycle and recovery
+│   ├── internal/persistence/    PostgreSQL, migrations, sqlc queries
+│   ├── internal/api/            HTTP API and SSE
+│   └── Dockerfile               backend image
+├── frontend/                    React workbench
+├── .github/workflows/           backend CI
+├── README.md                    English documentation
+└── README.zh-CN.md              Chinese documentation
 ```
 
-`docs/` 是本地设计和验证记录目录，按仓库约定不提交；其他人克隆仓库后不会获得本地 `docs/`。
+`docs/` is a local directory for design and verification notes. It is ignored by Git and will not be present in a fresh clone.
 
-## 当前限制
+## Current limitations
 
-- 没有内置用户认证、多租户隔离或正式发布流程。
-- 前后端及数据库尚无统一的生产部署配置。
-- 技术分析尚未实现普通网页、源码或私有仓库读取；报告证据未自动逐条核验。
-- 草稿与运行没有持久化关联，画布坐标只保存在当前浏览器。
-- 没有真实模型端到端验收结论，不应将本地微基准视为生产吞吐。
+- No built-in user authentication, tenant isolation, or formal release process.
+- No unified production deployment configuration for the frontend, backend, and database.
+- Technical analysis does not read arbitrary web pages, source code, or private repositories; report evidence is not automatically verified item by item.
+- Drafts and runs do not have a durable association, and canvas coordinates are stored only in the current browser.
+- There is no completed real-model end-to-end acceptance result; local microbenchmarks should not be presented as production throughput.
 
-## 许可证
+## License
 
-当前尚未选择开源许可证。使用、复制或分发前请先与项目所有者确认授权。
+No open-source license has been selected. Contact the project owner before using, copying, or distributing the project.
