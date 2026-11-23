@@ -1488,3 +1488,21 @@ tbody tr:hover {
   margin-top: 5px;
   overflow-wrap: anywhere;
 }
+
+.repo-suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin: -6px 0 18px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: #f1f6ef;
+  color: #4c6655;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.repo-suggestion strong {
+  font-weight: 600;
+}

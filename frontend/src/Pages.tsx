@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { githubSource } from './analysisSources'
+import { analysisFailure } from './analysisErrors'
 import { ArrowUpRight, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import {
   api,
@@ -263,12 +264,8 @@ export function RunDetail({ id }: { id: string }) {
     )
   const run = live.run
   const analysisError =
-    run.workflow === 'technical_change_analysis' && run.error
-      ? /HTTP request failed with status 404/.test(run.error)
-        ? '无法读取公开资料：请检查仓库、README 和 Release 是否存在且公开。'
-        : /HTTP request failed with status (403|429)/.test(run.error)
-          ? 'GitHub 拒绝请求或触发限流，请稍后重试并检查仓库是否公开。'
-          : run.error
+    run.workflow === 'technical_change_analysis'
+      ? analysisFailure(run)
       : run.error
   const report =
     run.workflow === 'technical_change_analysis' &&

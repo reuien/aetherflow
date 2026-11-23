@@ -22,6 +22,13 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const pending = useRef<{ body: string; key: string } | undefined>(undefined)
+  let suggestedRepo = ''
+  try {
+    const [owner, name] = releaseParts(release)
+    suggestedRepo = `https://github.com/${owner}/${name}`
+  } catch {
+    // A partially entered link is not yet a candidate.
+  }
   async function submit(event: React.FormEvent) {
     event.preventDefault()
     if (busy) return
@@ -126,6 +133,9 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
           <h1>技术变更分析</h1>
           <p>从开源项目的更新中，找到与你的工作有关的信息。</p>
         </div>
+        <a className="button secondary" href="#/runs">
+          查看执行记录
+        </a>
       </header>
       <div className="analysis-layout">
         <section className="panel analysis-panel">
@@ -164,6 +174,22 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
                 placeholder="https://github.com/组织名/仓库名/releases/tag/版本"
               />
             </Field>
+            {suggestedRepo &&
+              suggestedRepo.toLowerCase() !==
+                repo.trim().replace(/\/$/, '').toLowerCase() && (
+                <div className="repo-suggestion">
+                  <span>
+                    从 Release 链接识别到：<strong>{suggestedRepo}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => setRepo(suggestedRepo)}
+                  >
+                    使用此仓库
+                  </button>
+                </div>
+              )}
             <div className="analysis-form-section context-heading">
               <span>02</span>
               <div>
