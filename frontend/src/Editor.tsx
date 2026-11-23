@@ -96,7 +96,7 @@ export function Editor({
       120,
     )
     return () => clearTimeout(timer)
-  }, [flow, nodes.length, jsonRevision])
+  }, [flow, jsonRevision])
   const form = useRef<HTMLFormElement>(null)
   const node = nodes.find((n) => n.id === selected)
   const touch = () => {
@@ -105,20 +105,27 @@ export function Editor({
     preparedRun.current = null
   }
   const back = () => navigate('/workflows')
-  function add(type: string, position = { x: 64, y: 88 + nodes.length * 156 }) {
+  function add(type: string, position?: { x: number; y: number }) {
     let index = 1
     while (nodes.some((n) => n.id === `${type}_${index}`)) index++
     const id = `${type}_${index}`
+    const nodePosition = position || { x: 64, y: 88 + nodes.length * 156 }
     const definition: WorkflowNode =
       type === 'http'
         ? { id, type, method: 'GET', url: '', timeout: '30s' }
         : { id, type, prompt: '', timeout: '60s' }
     setNodes((n) => [
       ...n,
-      { id, type: 'workflow', position, data: { definition } },
+      { id, type: 'workflow', position: nodePosition, data: { definition } },
     ])
     setSelected(id)
     touch()
+    if (!position && flow) {
+      void flow.setCenter(nodePosition.x + 111, nodePosition.y + 55, {
+        zoom: flow.getZoom(),
+        duration: 200,
+      })
+    }
   }
   function patch(change: Partial<WorkflowNode>) {
     setNodes((all) =>
@@ -169,6 +176,14 @@ export function Editor({
     try {
       const saved = await save(action === 'copy')
       if (!saved) return
+      if (
+        (!record || action === 'copy') &&
+        (action === 'save' || action === 'copy')
+      ) {
+        setPendingChanges(false)
+        navigate(`/workflows/${encodeURIComponent(saved.id)}`)
+        return
+      }
       if (action === 'validate' || action === 'run') {
         const result = await api.validate(saved.id)
         setValidation(result)
@@ -405,7 +420,12 @@ export function Editor({
           key={`${selected || 'workflow'}-${jsonRevision}`}
         >
           <div className="inspector-heading">
-            <h2>{node ? '节点配置' : '工作流配置'}</h2>
+            <div>
+              <h2>{node ? '节点配置' : '工作流配置'}</h2>
+              <p className="inspector-subtitle">
+                {node ? `正在编辑 ${node.id}` : '选择节点以编辑节点配置'}
+              </p>
+            </div>
             {node && (
               <button
                 type="button"
