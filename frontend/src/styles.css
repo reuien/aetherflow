@@ -1506,3 +1506,19 @@ tbody tr:hover {
 .repo-suggestion strong {
   font-weight: 600;
 }
+
+.report-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.report-actions select {
+  width: auto;
+  min-height: 34px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.report-actions .button {
+  min-height: 34px;
+}

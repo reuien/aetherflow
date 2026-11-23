@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { githubSource } from './analysisSources'
 import { analysisFailure } from './analysisErrors'
+import { exportReport, type ReportFormat } from './reportExport'
 import { ArrowUpRight, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import {
   api,
@@ -256,6 +257,8 @@ export function RunDetail({ id }: { id: string }) {
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
   const [plan, setPlan] = useState('')
+  const [exportFormat, setExportFormat] = useState<ReportFormat>('md')
+  const [exportBusy, setExportBusy] = useState(false)
   if (!live.run)
     return live.error ? (
       <ErrorBanner message={live.error} onRetry={live.reload} />
@@ -427,7 +430,43 @@ export function RunDetail({ id }: { id: string }) {
         <section className="panel">
           <div className="section-header">
             <h2>技术分析报告</h2>
-            <span className="muted">模型生成 · 请核对原始资料</span>
+            <div className="report-actions">
+              <span className="muted">模型生成 · 请核对原始资料</span>
+              <label className="sr-only" htmlFor="report-format">
+                报告导出格式
+              </label>
+              <select
+                id="report-format"
+                value={exportFormat}
+                onChange={(e) =>
+                  setExportFormat(e.target.value as ReportFormat)
+                }
+              >
+                <option value="md">Markdown</option>
+                <option value="pdf">PDF</option>
+                <option value="html">HTML</option>
+                <option value="json">JSON</option>
+                <option value="docx">Word（DOCX）</option>
+              </select>
+              <button
+                className="button secondary small"
+                disabled={exportBusy}
+                onClick={async () => {
+                  setExportBusy(true)
+                  try {
+                    await exportReport(run, report, exportFormat)
+                    setActionError('')
+                  } catch (e) {
+                    if (!(e instanceof DOMException && e.name === 'AbortError'))
+                      setActionError(errorMessage(e))
+                  } finally {
+                    setExportBusy(false)
+                  }
+                }}
+              >
+                {exportBusy ? '处理中…' : '导出'}
+              </button>
+            </div>
           </div>
           <pre className="analysis-report">{report}</pre>
         </section>
