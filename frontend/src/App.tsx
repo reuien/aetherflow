@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Activity, ArrowUpRight, GitBranch, History } from 'lucide-react'
+import {
+  Activity,
+  ArrowUpRight,
+  GitBranch,
+  History,
+  ScanSearch,
+} from 'lucide-react'
 import { Logo, ErrorBanner, Loading } from './components'
 import { Editor } from './Editor'
 import { Analysis } from './Analysis'
@@ -61,7 +67,7 @@ export default function App() {
         <div className="nav-label">工作空间</div>
         <nav>
           {[
-            { path: '/analysis', label: '技术分析', Icon: GitBranch },
+            { path: '/analysis', label: '技术分析', Icon: ScanSearch },
             { path: '/workflows', label: '工作流', Icon: GitBranch },
             { path: '/runs', label: '执行记录', Icon: History },
             { path: '/status', label: '服务状态', Icon: Activity },

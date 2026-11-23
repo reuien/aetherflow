@@ -1,4 +1,12 @@
 import { useRef, useState } from 'react'
+import {
+  ArrowRight,
+  BookOpen,
+  FileText,
+  GitBranch,
+  Link2,
+  Sparkles,
+} from 'lucide-react'
 import { api, errorMessage } from './api'
 import { ErrorBanner, Field } from './components'
 import { rememberRun } from './graph'
@@ -112,65 +120,137 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
   }
   return (
     <>
-      <header className="page-header">
+      <header className="page-header analysis-header">
         <div>
+          <div className="eyebrow">RESEARCH / TECHNICAL ANALYSIS</div>
           <h1>技术变更分析</h1>
-          <p>结合公开仓库资料和指定版本的发布说明，生成初步分析。</p>
+          <p>从开源项目的更新中，找到与你的工作有关的信息。</p>
         </div>
       </header>
-      <section className="panel">
-        <div className="section-header">
-          <h2>分析资料</h2>
-        </div>
-        <form onSubmit={submit} className="analysis-form">
-          <Field label="项目仓库链接">
-            <input
-              type="url"
-              required
-              value={repo}
-              onChange={(e) => setRepo(e.target.value)}
-              placeholder="https://github.com/组织名/仓库名"
-            />
-          </Field>
-          <Field label="Release 链接">
-            <input
-              type="url"
-              required
-              value={release}
-              onChange={(e) => setRelease(e.target.value)}
-              placeholder="https://github.com/组织名/仓库名/releases/tag/版本"
-            />
-          </Field>
-          <Field label="项目与组件的关系">
-            <select
-              value={relationship}
-              onChange={(e) => setRelationship(e.target.value)}
+      <div className="analysis-layout">
+        <section className="panel analysis-panel">
+          <div className="analysis-panel-heading">
+            <div className="analysis-heading-icon">
+              <Link2 size={19} />
+            </div>
+            <div>
+              <h2>创建分析</h2>
+              <p>提供资料来源和项目背景，开始一次新的研究。</p>
+            </div>
+          </div>
+          <form onSubmit={submit} className="analysis-form">
+            <div className="analysis-form-section">
+              <span>01</span>
+              <div>
+                <strong>资料来源</strong>
+                <small>公开 GitHub 仓库及指定版本</small>
+              </div>
+            </div>
+            <Field label="项目仓库链接">
+              <input
+                type="url"
+                required
+                value={repo}
+                onChange={(e) => setRepo(e.target.value)}
+                placeholder="https://github.com/组织名/仓库名"
+              />
+            </Field>
+            <Field label="Release 链接">
+              <input
+                type="url"
+                required
+                value={release}
+                onChange={(e) => setRelease(e.target.value)}
+                placeholder="https://github.com/组织名/仓库名/releases/tag/版本"
+              />
+            </Field>
+            <div className="analysis-form-section context-heading">
+              <span>02</span>
+              <div>
+                <strong>分析上下文</strong>
+                <small>帮助模型理解你的实际需求</small>
+              </div>
+            </div>
+            <Field label="项目与组件的关系">
+              <select
+                value={relationship}
+                onChange={(e) => setRelationship(e.target.value)}
+              >
+                <option>技术参考</option>
+                <option>实际依赖</option>
+              </select>
+            </Field>
+            <Field
+              label="项目背景与关注点"
+              help="可补充现有架构、使用版本和希望重点了解的问题。"
             >
-              <option>技术参考</option>
-              <option>实际依赖</option>
-            </select>
-          </Field>
-          <Field
-            label="项目背景与关注点"
-            help="可补充现有架构、使用版本和希望重点了解的问题。"
-          >
-            <textarea
-              rows={5}
-              maxLength={12000}
-              value={background}
-              onChange={(e) => setBackground(e.target.value)}
-            />
-          </Field>
-          <p className="inspector-hint">
-            仅获取公开仓库元数据、README 和指定 Release；不读取源码。仓库必须有
-            README，材料大小受后端限制。报告是初步分析，模型调用可能产生费用。
+              <textarea
+                rows={5}
+                maxLength={12000}
+                value={background}
+                onChange={(e) => setBackground(e.target.value)}
+                placeholder="例如：我们正在构建一个 Go 工作流平台，希望了解持久化和故障恢复方面的变化。"
+              />
+            </Field>
+            <ErrorBanner message={error} />
+            <div className="analysis-submit">
+              <span>模型调用可能产生费用</span>
+              <button className="button primary" disabled={busy}>
+                {busy ? '提交中…' : '开始分析'}
+                {!busy && <ArrowRight size={16} />}
+              </button>
+            </div>
+          </form>
+        </section>
+        <aside className="analysis-aside" aria-label="分析说明">
+          <div className="analysis-aside-top">
+            <span className="analysis-aside-icon">
+              <Sparkles size={20} />
+            </span>
+            <span>HOW IT WORKS</span>
+          </div>
+          <h2>从资料到洞察</h2>
+          <p className="analysis-aside-intro">
+            将零散的开源信息整理成与你项目相关的初步判断。
           </p>
-          <ErrorBanner message={error} />
-          <button className="button primary" disabled={busy}>
-            {busy ? '提交中…' : '开始分析'}
-          </button>
-        </form>
-      </section>
+          <ol className="analysis-steps">
+            <li>
+              <span>
+                <GitBranch size={16} />
+              </span>
+              <div>
+                <strong>收集公开资料</strong>
+                <p>读取仓库信息、README 和指定 Release。</p>
+              </div>
+            </li>
+            <li>
+              <span>
+                <BookOpen size={16} />
+              </span>
+              <div>
+                <strong>结合项目背景</strong>
+                <p>根据你提供的上下文分析相关变化。</p>
+              </div>
+            </li>
+            <li>
+              <span>
+                <FileText size={16} />
+              </span>
+              <div>
+                <strong>生成分析报告</strong>
+                <p>整理事实、潜在影响和待验证事项。</p>
+              </div>
+            </li>
+          </ol>
+          <div className="analysis-scope">
+            <strong>使用前请注意</strong>
+            <p>
+              仅支持公开仓库，且需要
+              README。不读取源码；报告中的结论需要结合原始资料核实。
+            </p>
+          </div>
+        </aside>
+      </div>
     </>
   )
 }
