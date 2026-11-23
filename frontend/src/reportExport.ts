@@ -119,7 +119,7 @@ export async function exportReport(
     }
   ).showSaveFilePicker
   const target = savePicker
-    ? await savePicker({ suggestedName: `${filename}.${format}` })
+    ? await savePicker.call(window, { suggestedName: `${filename}.${format}` })
     : undefined
   if (format === 'pdf') {
     await download(await makePDF(report), `${filename}.pdf`, target)
