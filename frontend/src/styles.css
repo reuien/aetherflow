@@ -1522,3 +1522,44 @@ tbody tr:hover {
 .report-actions .button {
   min-height: 34px;
 }
+
+.repo-search-status {
+  color: #637468;
+  font-size: 11px;
+  margin: -8px 0 12px;
+}
+.repo-candidates {
+  padding: 0;
+  margin: 0 0 18px;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+.repo-candidates li + li {
+  border-top: 1px solid var(--border);
+}
+.repo-candidates button {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  padding: 10px 12px;
+  background: white;
+}
+.repo-candidates button:hover {
+  background: #f1f6ef;
+}
+.repo-candidates strong,
+.repo-candidates small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.repo-candidates strong {
+  color: #285d45;
+  font-size: 12px;
+}
+.repo-candidates small {
+  margin-top: 3px;
+  color: #637468;
+  font-size: 11px;
+}

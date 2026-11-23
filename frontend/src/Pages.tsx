@@ -382,7 +382,12 @@ export function RunDetail({ id }: { id: string }) {
                     <StatusBadge status={value.status} />
                   </td>
                   <td>{value.attempts?.length || 0}</td>
-                  <td>{value.attempts?.at(-1)?.error || '—'}</td>
+                  <td>
+                    {run.workflow === 'technical_change_analysis' &&
+                    value.status === 'FAILED'
+                      ? analysisError
+                      : value.attempts?.at(-1)?.error || '—'}
+                  </td>
                 </tr>
               ))}
             </tbody>

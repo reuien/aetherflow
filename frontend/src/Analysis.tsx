@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
   BookOpen,
@@ -21,7 +21,99 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
   const [relationship, setRelationship] = useState('技术参考')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [search, setSearch] = useState('')
+  const [candidates, setCandidates] = useState<
+    Array<{ name: string; url: string; description: string }>
+  >([])
+  const [searchStatus, setSearchStatus] = useState('')
   const pending = useRef<{ body: string; key: string } | undefined>(undefined)
+  useEffect(() => {
+    const query = search.trim()
+    if (query.length < 3) {
+      setCandidates([])
+      setSearchStatus('')
+      return
+    }
+    const controller = new AbortController()
+    setCandidates([])
+    setSearchStatus('等待搜索…')
+    const timer = window.setTimeout(async () => {
+      setSearchStatus('正在搜索 GitHub…')
+      try {
+        const response = await fetch(
+          `https://api.github.com/search/repositories?per_page=5&q=${encodeURIComponent(query)}`,
+          {
+            signal: AbortSignal.any([
+              controller.signal,
+              AbortSignal.timeout(10000),
+            ]),
+            headers: { Accept: 'application/vnd.github+json' },
+          },
+        )
+        if (!response.ok)
+          throw new Error(
+            response.status === 403 || response.status === 429
+              ? '搜索受限，请稍后重试或手动填写仓库链接。'
+              : '搜索暂不可用，请手动填写仓库链接。',
+          )
+        const body: unknown = await response.json()
+        if (
+          !body ||
+          typeof body !== 'object' ||
+          !('items' in body) ||
+          !Array.isArray(body.items)
+        )
+          throw new Error('搜索结果无法识别，请手动填写仓库链接。')
+        const results = body.items.flatMap((item: unknown) => {
+          if (
+            !item ||
+            typeof item !== 'object' ||
+            !('html_url' in item) ||
+            typeof item.html_url !== 'string'
+          )
+            return []
+          try {
+            const [owner, name] = repoParts(item.html_url)
+            return [
+              {
+                name: `${owner}/${name}`,
+                url: `https://github.com/${owner}/${name}`,
+                description:
+                  'description' in item && typeof item.description === 'string'
+                    ? item.description
+                    : '',
+              },
+            ]
+          } catch {
+            return []
+          }
+        })
+        if (!controller.signal.aborted) {
+          setCandidates(results)
+          setSearchStatus(
+            results.length
+              ? '选择符合预期的仓库'
+              : '没有找到匹配仓库，可以手动填写链接。',
+          )
+        }
+      } catch (e) {
+        if (!controller.signal.aborted) {
+          setCandidates([])
+          setSearchStatus(
+            e instanceof Error && e.name === 'TimeoutError'
+              ? '搜索超时，请检查网络或手动填写链接。'
+              : e instanceof Error && e.message.startsWith('搜索')
+                ? e.message
+                : '无法连接 GitHub，请检查网络或手动填写链接。',
+          )
+        }
+      }
+    }, 500)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [search])
   let suggestedRepo = ''
   try {
     const [owner, name] = releaseParts(release)
@@ -156,6 +248,42 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
                 <small>公开 GitHub 仓库及指定版本</small>
               </div>
             </div>
+            <Field
+              label="搜索公开仓库"
+              help="输入至少 3 个字符，搜索词会发送给 GitHub。选择候选后填入链接。"
+            >
+              <input
+                value={search}
+                maxLength={150}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="例如：dbos-transact-golang"
+              />
+            </Field>
+            {searchStatus && (
+              <p className="repo-search-status" role="status">
+                {searchStatus}
+              </p>
+            )}
+            {candidates.length > 0 && (
+              <ul className="repo-candidates">
+                {candidates.map((candidate) => (
+                  <li key={candidate.url}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRepo(candidate.url)
+                        setSearch('')
+                      }}
+                    >
+                      <strong>{candidate.name}</strong>
+                      {candidate.description && (
+                        <small>{candidate.description}</small>
+                      )}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
             <Field label="项目仓库链接">
               <input
                 type="url"
