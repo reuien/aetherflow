@@ -223,7 +223,7 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
                         className="row-link"
                         onClick={() => navigate(`/runs/${r.id}`)}
                       >
-                        {r.workflow}
+                        {analysisLabels[r.workflow] || r.workflow}
                         <ArrowUpRight size={14} />
                       </button>
                       <small className="mono">{r.id}</small>
