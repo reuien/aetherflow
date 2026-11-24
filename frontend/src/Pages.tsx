@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { githubSource } from './analysisSources'
 import { analysisFailure } from './analysisErrors'
+import { analysisLabels, isAnalysisWorkflow } from './analysisWorkflows'
 import { exportReport, type ReportFormat } from './reportExport'
 import { ArrowUpRight, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import {
@@ -266,29 +267,26 @@ export function RunDetail({ id }: { id: string }) {
       <Loading />
     )
   const run = live.run
-  const analysisError =
-    run.workflow === 'technical_change_analysis'
-      ? analysisFailure(run)
-      : run.error
+  const analysisError = isAnalysisWorkflow(run.workflow)
+    ? analysisFailure(run)
+    : run.error
   const report =
-    run.workflow === 'technical_change_analysis' &&
-    typeof run.outputs?.report === 'string'
+    isAnalysisWorkflow(run.workflow) && typeof run.outputs?.report === 'string'
       ? run.outputs.report
       : undefined
-  const projectSource =
-    run.workflow === 'technical_change_analysis'
-      ? githubSource(run.outputs?.project)
-      : undefined
-  const releaseSource =
-    run.workflow === 'technical_change_analysis'
-      ? githubSource(run.outputs?.release)
-      : undefined
+  const projectSource = isAnalysisWorkflow(run.workflow)
+    ? githubSource(run.outputs?.project)
+    : undefined
+  const releaseSource = isAnalysisWorkflow(run.workflow)
+    ? githubSource(run.outputs?.release)
+    : undefined
   return (
     <>
       <header className="page-header">
         <div>
           <h1>
-            {run.workflow} <StatusBadge status={run.status} />
+            {analysisLabels[run.workflow] || run.workflow}{' '}
+            <StatusBadge status={run.status} />
           </h1>
           <p className="mono">{run.id}</p>
         </div>
@@ -383,7 +381,7 @@ export function RunDetail({ id }: { id: string }) {
                   </td>
                   <td>{value.attempts?.length || 0}</td>
                   <td>
-                    {run.workflow === 'technical_change_analysis' &&
+                    {isAnalysisWorkflow(run.workflow) &&
                     value.status === 'FAILED'
                       ? analysisError
                       : value.attempts?.at(-1)?.error || '—'}
@@ -434,7 +432,9 @@ export function RunDetail({ id }: { id: string }) {
       {report && (
         <section className="panel">
           <div className="section-header">
-            <h2>技术分析报告</h2>
+            <h2>
+              {run.workflow === 'repository_question' ? '资料回答' : '分析报告'}
+            </h2>
             <div className="report-actions">
               <span className="muted">模型生成 · 请核对原始资料</span>
               <label className="sr-only" htmlFor="report-format">
