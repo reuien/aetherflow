@@ -11,6 +11,10 @@ import { api, errorMessage } from './api'
 import { ErrorBanner, Field } from './components'
 import { rememberRun } from './graph'
 import {
+  analysisSubmissionKey,
+  clearAnalysisSubmission,
+} from './analysisSubmission'
+import {
   analysisLabels,
   analysisNames,
   buildAnalysis,
@@ -33,7 +37,9 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
     Array<{ name: string; url: string; description: string }>
   >([])
   const [searchStatus, setSearchStatus] = useState('')
-  const pending = useRef<{ body: string; key: string } | undefined>(undefined)
+  const pending = useRef<
+    { body: string; key: string; digest?: string } | undefined
+  >(undefined)
   useEffect(() => {
     const query = search.trim()
     if (query.length < 3) {
@@ -142,9 +148,12 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
         question,
       })
       const body = JSON.stringify({ definition, input })
-      if (!pending.current || pending.current.body !== body)
-        pending.current = { body, key: crypto.randomUUID() }
+      pending.current = await analysisSubmissionKey(body, pending.current)
       const result = await api.submit(definition, input, pending.current.key)
+      if (!result?.run || typeof result.run.id !== 'string' || !result.run.id)
+        throw new Error('服务返回的执行信息不完整，请先查看执行记录后再重试。')
+      clearAnalysisSubmission(pending.current.digest)
+      pending.current = undefined
       rememberRun(result.run.id, definition)
       navigate(`/runs/${result.run.id}`)
     } catch (e) {
