@@ -28,6 +28,7 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
   const [question, setQuestion] = useState('')
   const [repo, setRepo] = useState('')
   const [release, setRelease] = useState('')
+  const [omitReadme, setOmitReadme] = useState(false)
   const [background, setBackground] = useState('')
   const [relationship, setRelationship] = useState('技术参考')
   const [busy, setBusy] = useState(false)
@@ -146,6 +147,7 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
         background,
         relationship,
         question,
+        omitReadme,
       })
       const body = JSON.stringify({ definition, input })
       pending.current = await analysisSubmissionKey(body, pending.current)
@@ -289,6 +291,16 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
                   </button>
                 </div>
               )}
+            {mode === 'release' && (
+              <label className="readme-option">
+                <input
+                  type="checkbox"
+                  checked={omitReadme}
+                  onChange={(event) => setOmitReadme(event.target.checked)}
+                />
+                仅使用仓库信息和 Release（适用于没有 README 的仓库）
+              </label>
+            )}
             <div className="analysis-form-section context-heading">
               <span>02</span>
               <div>
@@ -385,8 +397,8 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
           <div className="analysis-scope">
             <strong>使用前请注意</strong>
             <p>
-              仅支持公开仓库，且需要
-              README。不读取源码；报告中的结论需要结合原始资料核实。
+              仅支持公开仓库。调研和问答需要 README。版本分析可选择跳过
+              README。报告基于所列资料，不包含源码验证。
             </p>
           </div>
         </aside>

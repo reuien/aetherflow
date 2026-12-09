@@ -1,5 +1,5 @@
 import type { Run } from './types'
-import { githubSource } from './analysisSources'
+import { collectedEvidence } from './analysisEvidence'
 
 export type ReportFormat = 'md' | 'json' | 'html' | 'pdf' | 'docx'
 
@@ -19,10 +19,11 @@ export function reportDocument(run: Run, report: string) {
     workflow: run.workflow,
     run_id: run.id,
     completed_at: run.completed_at || null,
-    sources: [
-      githubSource(run.outputs?.project),
-      githubSource(run.outputs?.release),
-    ].filter(Boolean),
+    sources: collectedEvidence(run).map(({ id, title, url }) => ({
+      id,
+      title,
+      url,
+    })),
     report,
   }
 }
@@ -110,6 +111,16 @@ export async function exportReport(
   report: string,
   format: ReportFormat,
 ) {
+  const evidence = collectedEvidence(run)
+  const appendix = evidence.length
+    ? '\n\n## 资料来源\n' +
+      evidence
+        .map(
+          ({ id, title, url }) => `[${id}] ${title}${url ? ' · ' + url : ''}`,
+        )
+        .join('\n')
+    : ''
+  const reportWithSources = report + appendix
   const filename = `aetherflow-report-${run.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`
   const savePicker = (
     window as Window & {
@@ -122,7 +133,7 @@ export async function exportReport(
     ? await savePicker.call(window, { suggestedName: `${filename}.${format}` })
     : undefined
   if (format === 'pdf') {
-    await download(await makePDF(report), `${filename}.pdf`, target)
+    await download(await makePDF(reportWithSources), `${filename}.pdf`, target)
     return
   }
   if (format === 'docx') {
@@ -130,7 +141,7 @@ export async function exportReport(
     const doc = new Document({
       sections: [
         {
-          children: report
+          children: reportWithSources
             .split(/\r?\n/)
             .map((line) => new Paragraph({ text: line })),
         },
@@ -143,8 +154,8 @@ export async function exportReport(
     format === 'json'
       ? JSON.stringify(reportDocument(run, report), null, 2)
       : format === 'html'
-        ? reportHTML(report)
-        : report
+        ? reportHTML(reportWithSources)
+        : reportWithSources
   const mime =
     format === 'json'
       ? 'application/json'

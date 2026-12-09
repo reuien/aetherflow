@@ -1563,3 +1563,28 @@ tbody tr:hover {
   color: #637468;
   font-size: 11px;
 }
+
+.readme-option {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.readme-option input {
+  width: auto;
+  min-height: auto;
+}
+.evidence-list {
+  padding-left: 1.5rem;
+}
+.evidence-list li + li {
+  margin-top: 0.75rem;
+}
+.evidence-list pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0.25rem 0;
+}
+.analysis-report a {
+  color: var(--green);
+  text-decoration: underline;
+}
