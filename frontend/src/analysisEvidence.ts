@@ -85,7 +85,14 @@ export function analysisCoverage(run: Run, evidence = collectedEvidence(run)) {
         else if (/outside the allowed public network range/i.test(detail))
           status = '被网络策略拦截'
         else status = '获取失败'
-      } else if (status === 'RUNNING') status = '获取中'
+      } else if (
+        source.node === 'readme' &&
+        !state &&
+        nodes.release &&
+        nodes.report
+      )
+        status = '本次未选择'
+      else if (status === 'RUNNING') status = '获取中'
       else if (status === 'PENDING' || status === 'READY') status = '等待获取'
       else if (status === 'SKIPPED') status = '已跳过'
       return { ...source, status }

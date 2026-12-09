@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { analysisCoverage, collectedEvidence } from './analysisEvidence'
 import { CitedReport, EvidenceList } from './EvidenceView'
+import { saveKnowledge } from './knowledgeStorage'
+import { KNOWLEDGE_WORKFLOW } from './knowledgeLibrary'
 import { analysisFailure } from './analysisErrors'
 import { analysisLabels, isAnalysisWorkflow } from './analysisWorkflows'
 import { exportReport, type ReportFormat } from './reportExport'
@@ -22,6 +24,11 @@ import {
 } from './components'
 import { useLiveRun, usePages, useResource } from './hooks'
 import type { DraftSummary, RunSummary, Stats } from './types'
+
+function workflowLabel(name: string) {
+  if (name === KNOWLEDGE_WORKFLOW) return '知识库问答'
+  return isAnalysisWorkflow(name) ? analysisLabels[name] : name
+}
 export function Workflows({ navigate }: { navigate: (path: string) => void }) {
   const page = usePages<DraftSummary>('/v1/workflows?limit=20')
   const [error, setError] = useState('')
@@ -224,7 +231,7 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
                         className="row-link"
                         onClick={() => navigate(`/runs/${r.id}`)}
                       >
-                        {analysisLabels[r.workflow] || r.workflow}
+                        {workflowLabel(r.workflow)}
                         <ArrowUpRight size={14} />
                       </button>
                       <small className="mono">{r.id}</small>
@@ -261,6 +268,8 @@ export function RunDetail({ id }: { id: string }) {
   const [plan, setPlan] = useState('')
   const [exportFormat, setExportFormat] = useState<ReportFormat>('md')
   const [exportBusy, setExportBusy] = useState(false)
+  const [archiveBusy, setArchiveBusy] = useState(false)
+  const [archived, setArchived] = useState(false)
   if (!live.run)
     return live.error ? (
       <ErrorBanner message={live.error} onRetry={live.reload} />
@@ -286,8 +295,7 @@ export function RunDetail({ id }: { id: string }) {
       <header className="page-header">
         <div>
           <h1>
-            {analysisLabels[run.workflow] || run.workflow}{' '}
-            <StatusBadge status={run.status} />
+            {workflowLabel(run.workflow)} <StatusBadge status={run.status} />
           </h1>
           <p className="mono">{run.id}</p>
         </div>
@@ -397,6 +405,41 @@ export function RunDetail({ id }: { id: string }) {
         <section className="panel">
           <div className="section-header">
             <h2>资料覆盖情况</h2>
+            {evidence.length > 0 &&
+              terminal(run.status) &&
+              (archived ? (
+                <a href="#/knowledge" className="text-button">
+                  已收录 · 查看知识库
+                </a>
+              ) : (
+                <button
+                  className="button secondary small"
+                  disabled={archiveBusy}
+                  onClick={async () => {
+                    setArchiveBusy(true)
+                    setActionError('')
+                    try {
+                      await saveKnowledge(
+                        evidence.map(({ id, title, text, url }) => ({
+                          id: `${run.id}:${id}`,
+                          title,
+                          text,
+                          url,
+                          runId: run.id,
+                          date: run.completed_at || run.created_at,
+                        })),
+                      )
+                      setArchived(true)
+                    } catch (error) {
+                      setActionError(errorMessage(error))
+                    } finally {
+                      setArchiveBusy(false)
+                    }
+                  }}
+                >
+                  {archiveBusy ? '正在收录…' : '收录到我的知识库'}
+                </button>
+              ))}
           </div>
           <div className="analysis-sources">
             <ul>

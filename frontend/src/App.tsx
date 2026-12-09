@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   Activity,
+  BookOpen,
   ArrowUpRight,
   GitBranch,
   History,
@@ -9,6 +10,7 @@ import {
 import { Logo, ErrorBanner, Loading } from './components'
 import { Editor } from './Editor'
 import { Analysis } from './Analysis'
+import { Knowledge } from './Knowledge'
 import { canLeave } from './navigation'
 import { api } from './api'
 import { useResource } from './hooks'
@@ -44,8 +46,8 @@ export default function App() {
     location.hash = next
   }
   const section =
-    path === '/analysis'
-      ? '/analysis'
+    path === '/analysis' || path === '/knowledge'
+      ? path
       : path.startsWith('/runs')
         ? '/runs'
         : path === '/status'
@@ -68,6 +70,7 @@ export default function App() {
         <nav>
           {[
             { path: '/analysis', label: '技术分析', Icon: ScanSearch },
+            { path: '/knowledge', label: '我的知识库', Icon: BookOpen },
             { path: '/workflows', label: '工作流', Icon: GitBranch },
             { path: '/runs', label: '执行记录', Icon: History },
             { path: '/status', label: '服务状态', Icon: Activity },
@@ -103,6 +106,8 @@ export default function App() {
       >
         {path === '/analysis' ? (
           <Analysis navigate={navigate} />
+        ) : path === '/knowledge' ? (
+          <Knowledge />
         ) : path === '/workflows/new' ? (
           <Editor navigate={navigate} />
         ) : path.startsWith('/workflows/') ? (
