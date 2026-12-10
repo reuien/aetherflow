@@ -270,9 +270,11 @@ export function Analysis({
                         setSearch('')
                       }}
                     >
-                      <strong>{candidate.name}</strong>
+                      <strong title={candidate.name}>{candidate.name}</strong>
                       {candidate.description && (
-                        <small>{candidate.description}</small>
+                        <small title={candidate.description}>
+                          {candidate.description}
+                        </small>
                       )}
                     </button>
                   </li>
@@ -327,13 +329,12 @@ export function Analysis({
                   checked={omitReadme}
                   onChange={(event) => setOmitReadme(event.target.checked)}
                 />
-                仅使用仓库信息和 Release（适用于没有 README 的仓库）
+                跳过 README，仅使用仓库信息与 Release
               </label>
             )}
             <div className="analysis-form-section context-heading">
               <div>
                 <strong>分析上下文</strong>
-                <small>帮助模型理解你的实际需求</small>
               </div>
             </div>
             {mode === 'question' && (

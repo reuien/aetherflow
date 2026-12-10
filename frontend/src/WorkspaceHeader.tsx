@@ -150,7 +150,7 @@ export function WorkspaceHeader({
               rel="noreferrer"
               className="workspace-repo-link"
             >
-              <span>{context.repo}</span>
+              <span title={context.repo}>{context.repo}</span>
               <ArrowUpRight size={13} aria-hidden />
             </a>
           ) : (

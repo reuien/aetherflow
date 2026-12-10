@@ -28,7 +28,9 @@ export function FlowNode({ data, selected }: NodeProps<CanvasNode>) {
         </strong>
         <GripVertical className="node-grip" size={16} />
       </div>
-      <div className="node-id">{config.id}</div>
+      <div className="node-id" title={config.id}>
+        {config.id}
+      </div>
       <div className="node-subtitle" title={subtitle}>
         {subtitle}
       </div>

@@ -110,10 +110,7 @@ export function CitationDrawer({
       }}
     >
       <header className="compare-panel-header">
-        <div>
-          <h2>原文证据</h2>
-          <p>{citation.doc_name}</p>
-        </div>
+        <h2>原文证据</h2>
         <button
           type="button"
           className="compare-button"
@@ -124,6 +121,7 @@ export function CitationDrawer({
         </button>
       </header>
       <div className="compare-drawer-body">
+        <p className="compare-document-name">{citation.doc_name}</p>
         {citation.line_start !== undefined &&
           citation.line_end !== undefined && (
             <p>

@@ -79,7 +79,12 @@ export function Workflows({ navigate }: { navigate: (path: string) => void }) {
             将模型生成与 HTTP 请求连接起来，构建你的第一条工作流。
           </EmptyState>
         ) : (
-          <div className="table-scroll">
+          <div
+            className="table-scroll"
+            role="region"
+            aria-label="工作流草稿"
+            tabIndex={0}
+          >
             <table>
               <thead>
                 <tr>
@@ -98,11 +103,19 @@ export function Workflows({ navigate }: { navigate: (path: string) => void }) {
                       <button
                         className="row-link"
                         onClick={() => navigate(`/workflows/${d.id}`)}
+                        title={d.name}
                       >
-                        {d.name}
-                        <ArrowUpRight size={14} />
+                        <span>{d.name}</span>
+                        <ArrowUpRight size={14} aria-hidden />
                       </button>
-                      <small>{d.description || '暂无说明'}</small>
+                      {d.description && (
+                        <small
+                          className="table-description"
+                          title={d.description}
+                        >
+                          {d.description}
+                        </small>
+                      )}
                     </td>
                     <td>
                       <span className="version">v{d.version}</span>
@@ -212,7 +225,12 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
             在工作流编辑器中校验并执行，结果会显示在这里。
           </EmptyState>
         ) : (
-          <div className="table-scroll">
+          <div
+            className="table-scroll"
+            role="region"
+            aria-label="执行记录"
+            tabIndex={0}
+          >
             <table>
               <thead>
                 <tr>
@@ -230,11 +248,14 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
                       <button
                         className="row-link"
                         onClick={() => navigate(`/runs/${r.id}`)}
+                        title={workflowLabel(r.workflow)}
                       >
-                        {workflowLabel(r.workflow)}
-                        <ArrowUpRight size={14} />
+                        <span>{workflowLabel(r.workflow)}</span>
+                        <ArrowUpRight size={14} aria-hidden />
                       </button>
-                      <small className="mono">{r.id}</small>
+                      <small className="mono table-id" title={r.id}>
+                        {r.id}
+                      </small>
                     </td>
                     <td>
                       <StatusBadge status={r.status} />
@@ -371,7 +392,12 @@ export function RunDetail({ id }: { id: string }) {
           <h2>节点执行</h2>
           <span className="muted">状态以服务端记录为准</span>
         </div>
-        <div className="table-scroll">
+        <div
+          className="table-scroll"
+          role="region"
+          aria-label="节点状态"
+          tabIndex={0}
+        >
           <table>
             <thead>
               <tr>

@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react'
 import {
   QueryClient,
   QueryClientProvider,
@@ -54,6 +62,15 @@ const releaseMarkdown: Components = {
       <span>{children}</span>
     ),
 }
+const previewMarkdown: Components = {
+  ...releaseMarkdown,
+  a: ({ children }) => <span>{children}</span>,
+}
+const diffStyles = {
+  diffContainer: { minWidth: 0 },
+  lineContent: { overflow: 'visible', overflowWrap: 'anywhere' },
+  titleBlock: { whiteSpace: 'normal', overflowWrap: 'anywhere' },
+} satisfies NonNullable<ComponentProps<typeof ReactDiffViewer>['styles']>
 const filters = [
   'all',
   'breaking',
@@ -64,6 +81,64 @@ const filters = [
 ] as const
 type Peer = ReturnType<typeof peerDifferences>[number]
 type Cite = (reference: EvidenceReference) => ReactNode
+
+function ChangeDescription({
+  text,
+  markdown,
+}: {
+  text: string
+  markdown?: boolean
+}) {
+  const id = useId()
+  const excerpt = useRef<HTMLDivElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [clipped, setClipped] = useState(false)
+  useEffect(() => {
+    const element = excerpt.current
+    if (expanded || !element) return
+    const measure = () =>
+      setClipped(element.scrollHeight > element.clientHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [expanded, text])
+
+  return (
+    <div className="compare-description">
+      <div
+        className="compare-excerpt"
+        data-expanded={expanded}
+        id={id}
+        ref={excerpt}
+      >
+        {markdown ? (
+          <ReactMarkdown
+            skipHtml
+            components={
+              clipped && !expanded ? previewMarkdown : releaseMarkdown
+            }
+          >
+            {text}
+          </ReactMarkdown>
+        ) : (
+          text
+        )}
+      </div>
+      {(clipped || expanded) && (
+        <button
+          type="button"
+          className="compare-disclosure"
+          aria-expanded={expanded}
+          aria-controls={id}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? '收起' : '展开全文'}
+        </button>
+      )}
+    </div>
+  )
+}
 
 function Section({
   title,
@@ -131,8 +206,10 @@ function PeerTable({ rows, cite }: { rows: Peer[]; cite: Cite }) {
       header: '依赖 / 影响',
       cell: ({ row: { original } }) => (
         <>
-          <strong>{original.name}</strong>{' '}
-          <Badge kind={original.kind}>{changeLabels[original.kind]}</Badge>
+          <div className="compare-dependency">
+            <code>{original.name}</code>
+            <Badge kind={original.kind}>{changeLabels[original.kind]}</Badge>
+          </div>
           <small>{original.risk}</small>
         </>
       ),
@@ -222,9 +299,7 @@ function AffectedFiles({
   return (
     <Section title="受影响文件">
       {!configured ? (
-        <div className="compare-empty">
-          尚未连接调用方扫描，无法判断现有代码中的受影响位置。
-        </div>
+        <div className="compare-empty">调用方扫描尚未接入。</div>
       ) : !valid ? (
         waiting
       ) : (
@@ -235,10 +310,14 @@ function AffectedFiles({
                 <ul className="compare-breaks">
                   {files.map((file, index) => (
                     <li key={`${file.path}:${file.line}:${index}`}>
-                      <code>
-                        {file.path}:{file.line}
-                      </code>
-                      <p>{file.impact}</p>
+                      <details className="compare-file">
+                        <summary title={file.path}>
+                          <code>{file.path}</code>
+                          <span>第 {file.line} 行</span>
+                        </summary>
+                        <code>{file.path}</code>
+                      </details>
+                      <ChangeDescription text={file.impact} />
                       {file.url ? (
                         <a
                           href={file.url}
@@ -316,13 +395,19 @@ function TextDiff({
   const oldLines = before.text.split(/\r\n|\r|\n/)
   const newLines = after.text.split(/\r\n|\r|\n/)
   return (
-    <div className="compare-diff">
+    <div
+      className="compare-diff"
+      role="region"
+      aria-label={kind === 'changelog' ? 'CHANGELOG 差异' : '发布说明差异'}
+      tabIndex={0}
+    >
       <ReactDiffViewer
         oldValue={oldLines.join('\n')}
         newValue={newLines.join('\n')}
         splitView={false}
         showDiffOnly={!full}
         useDarkTheme
+        styles={diffStyles}
         leftTitle={from}
         rightTitle={to}
         loadingElement={() => (
@@ -360,8 +445,7 @@ function TextDiff({
                     data={citation}
                     onOpen={() => onEvidence({ document, citation })}
                   >
-                    {side}
-                    {line}
+                    {`${side}${line}`}
                   </Citation>
                 )
               })}
@@ -709,7 +793,10 @@ function Compare({
                                 target="_blank"
                                 rel="noreferrer"
                               >
-                                {release.version} <ArrowUpRight size={13} />
+                                <code title={release.version}>
+                                  {release.version}
+                                </code>
+                                <ArrowUpRight size={13} aria-hidden />
                               </a>
                               <time dateTime={release.date}>
                                 {release.date.slice(0, 10)}
@@ -721,14 +808,14 @@ function Compare({
                                   <Badge kind={change.kind}>
                                     {changeLabels[change.kind]}
                                   </Badge>
-                                  <div>
-                                    <ReactMarkdown
-                                      skipHtml
-                                      components={releaseMarkdown}
-                                    >
-                                      {change.text}
-                                    </ReactMarkdown>
-                                    {cite(change.evidence)}
+                                  <div className="compare-timeline-copy">
+                                    <ChangeDescription
+                                      text={change.text}
+                                      markdown
+                                    />
+                                    <div className="compare-evidence-actions">
+                                      {cite(change.evidence)}
+                                    </div>
                                   </div>
                                 </li>
                               ))}
@@ -762,13 +849,10 @@ function Compare({
                           <li
                             key={`${change.evidence.citation.doc_id}:${change.evidence.citation.line_start}`}
                           >
-                            <small>{change.evidence.citation.doc_name}</small>
-                            <ReactMarkdown
-                              skipHtml
-                              components={releaseMarkdown}
-                            >
-                              {change.text}
-                            </ReactMarkdown>
+                            <small className="compare-change-source">
+                              {change.evidence.citation.doc_name}
+                            </small>
+                            <ChangeDescription text={change.text} markdown />
                             <div className="compare-evidence-actions">
                               {cite(change.evidence)}
                               {change.migration ? (
@@ -807,8 +891,7 @@ function Compare({
                     <>
                       {before && after ? null : (
                         <p className="compare-scope">
-                          部分或全部版本缺少仓库根目录
-                          package.json。核对实际包清单后再判断升级风险。
+                          缺少根目录 package.json，无法比较依赖范围。
                         </p>
                       )}
                       {peer?.error ? (
@@ -829,11 +912,7 @@ function Compare({
                             两侧根目录清单的 peerDependencies 没有变化。
                           </div>
                         )
-                      ) : (
-                        <div className="compare-empty">
-                          两侧清单齐备后才能判断新增或移除。
-                        </div>
-                      )}
+                      ) : null}
                     </>
                   )}
                 </QueryState>

@@ -138,7 +138,7 @@ export function Knowledge() {
         >
           <Field
             label="问题"
-            help="资料保存在当前浏览器。提问时，问题和命中的片段会发给后端及所配置的模型，并可能留在执行记录中。"
+            help="资料保存在此浏览器。问题与命中片段会发往后端和模型，并可能留在执行记录。"
           >
             <textarea
               rows={3}
@@ -197,7 +197,10 @@ export function Knowledge() {
                 <li key={document.id}>
                   <details>
                     <summary>
-                      {document.title} · {formatDate(document.date)}
+                      {document.title}
+                      <time dateTime={document.date}>
+                        {formatDate(document.date)}
+                      </time>
                     </summary>
                     <pre>{document.text}</pre>
                     {document.url && (
