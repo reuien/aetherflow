@@ -89,15 +89,6 @@ export function EmptyState({
 }) {
   return (
     <div className="empty-state">
-      <div className="empty-flow" aria-hidden="true">
-        <span className="empty-port" />
-        <i />
-        <span className="empty-flow-node">
-          <GitBranch size={22} />
-        </span>
-        <i />
-        <span className="empty-port filled" />
-      </div>
       <h2>{title}</h2>
       <p>{children}</p>
       {action}

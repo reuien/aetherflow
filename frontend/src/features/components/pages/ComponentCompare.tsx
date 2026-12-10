@@ -14,14 +14,14 @@ import ReactMarkdown, { type Components } from 'react-markdown'
 import ReactDiffViewer from 'react-diff-viewer-continued'
 import {
   AlertTriangle,
-  ArrowRight,
   ArrowUpRight,
+  ChevronDown,
+  ChevronUp,
   GitCompare,
   ListFilter,
   RefreshCw,
 } from 'lucide-react'
 import {
-  githubRepoId,
   type VersionDocument,
   useAffectedFiles,
   usePublishedVersions,
@@ -35,6 +35,7 @@ import {
   type EvidenceReference,
 } from '../versionComparison'
 import { Badge, Skeleton } from '../ui/comparePrimitives'
+import { githubRepoId } from '../../../repositoryContext'
 import './componentCompare.css'
 
 const client = new QueryClient({
@@ -376,16 +377,18 @@ function Compare({
   repo,
   search,
   navigate,
+  versionsOpen,
+  onVersionsOpen,
 }: {
   repo: string
   search: string
-  navigate: (path: string) => void
+  navigate: (path: string, replace?: boolean) => void
+  versionsOpen: boolean
+  onVersionsOpen: (open: boolean) => void
 }) {
   const route = repo
     ? `/components/${encodeURIComponent(repo)}/compare`
     : '/components/compare'
-  const [repository, setRepository] = useState(repo)
-  const [invalidRepo, setInvalidRepo] = useState(false)
   const [fullDiff, setFullDiff] = useState(false)
   const [diffKind, setDiffKind] = useState<'changelog' | 'release'>('changelog')
   const [selectedSource, setSelectedSource] = useState<{
@@ -428,14 +431,10 @@ function Compare({
       if (!next.has('from') || !next.has('to')) {
         next.set('from', from)
         next.set('to', to)
-        window.history.replaceState(
-          window.history.state,
-          '',
-          `#${route}?${next}`,
-        )
+        navigate(`${route}?${next}`, true)
       }
     }
-  }, [from, to, route, search])
+  }, [from, to, route, search, navigate])
 
   function update(key: 'from' | 'to' | 'filter', value: string) {
     const next = new URLSearchParams(search)
@@ -495,389 +494,362 @@ function Compare({
       <div className="compare-empty">{chooseMessage}</div>
     )
 
+  const canSelect = !!releases?.length
+  const settingsVisible = versionsOpen || (canSelect && !valid)
   return (
-    <div className="compare-workbench" data-theme="dark">
-      <header className="compare-top">
-        <div className="compare-title">
-          <span className="compare-title-icon">
-            <GitCompare size={21} />
-          </span>
+    <div className="compare-workbench">
+      <h1 className="sr-only">版本对比</h1>
+      {!githubRepoId(repo) ? (
+        <div className="compare-setup">
+          <GitCompare size={20} aria-hidden />
           <div>
-            <h1>版本对比</h1>
-            {repo && (
-              <a
-                className="compare-text-link"
-                href={`https://github.com/${githubRepoId(repo) ? repo : ''}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {repo}
-                <ArrowUpRight size={13} />
-              </a>
-            )}
+            <h2>选择要对比的仓库</h2>
+            <p>从顶部选择公开 GitHub 仓库，即可查看发布差异和升级影响。</p>
           </div>
         </div>
-        {valid && (
-          <div className="compare-version-line">
-            <code>{from}</code>
-            <ArrowRight size={15} />
-            <code>{to}</code>
-          </div>
-        )}
-      </header>
-      <div className="compare-columns">
-        <aside className="compare-controls" aria-label="对比设置">
-          <Section title="仓库与版本">
-            <form
-              className="compare-form"
-              onSubmit={(event) => {
-                event.preventDefault()
-                const id = repository.trim()
-                if (!githubRepoId(id)) {
-                  setInvalidRepo(true)
-                  return
-                }
-                if (id !== repo)
-                  navigate(`/components/${encodeURIComponent(id)}/compare`)
-              }}
+      ) : (
+        <section className="compare-control-strip" aria-label="对比设置">
+          <div className="compare-control-head">
+            <button
+              type="button"
+              className="compare-button"
+              disabled={canSelect && !valid}
+              aria-expanded={settingsVisible}
+              aria-controls="compare-settings"
+              onClick={() => onVersionsOpen(!settingsVisible)}
             >
-              <label htmlFor="compare-repo">GitHub 仓库</label>
-              <div className="compare-repo-input">
-                <input
-                  id="compare-repo"
-                  placeholder="组织名/仓库名"
-                  value={repository}
-                  onChange={(event) => {
-                    setRepository(event.target.value)
-                    setInvalidRepo(false)
-                  }}
-                />
-                <button className="compare-button" type="submit">
-                  加载
-                </button>
-              </div>
-              {invalidRepo && (
-                <p role="alert">请填写有效的 GitHub 仓库标识。</p>
+              <ListFilter size={14} aria-hidden />
+              版本与筛选
+              {settingsVisible ? (
+                <ChevronUp size={14} aria-hidden />
+              ) : (
+                <ChevronDown size={14} aria-hidden />
               )}
-            </form>
-            {githubRepoId(repo) && (
-              <QueryState query={index} label="版本列表">
-                {({ releases: options, truncated }) =>
-                  options.length ? (
-                    <div className="compare-form">
-                      {(
-                        [
-                          ['from', '起始版本', from],
-                          ['to', '目标版本', to],
-                        ] as const
-                      ).map(([key, label, value]) => (
-                        <label key={key}>
-                          {label}
-                          <select
-                            value={value}
-                            onChange={(event) =>
-                              update(key, event.target.value)
-                            }
-                          >
-                            {!options.some(
-                              (item) => item.version === value,
-                            ) && (
-                              <option value={value}>
-                                {value || '请选择版本'}
-                              </option>
-                            )}
-                            {options.map((item) => (
-                              <option key={item.version} value={item.version}>
-                                {item.version}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      ))}
-                      {truncated && <p>当前只列出最近 100 个 Release。</p>}
-                      {from && from === to && (
-                        <p role="alert">{chooseMessage}</p>
-                      )}
-                      {oldRelease &&
-                        newRelease &&
-                        oldRelease.date > newRelease.date && (
-                          <p>当前为回退方向，时间线显示两次发布之间的记录。</p>
-                        )}
-                    </div>
-                  ) : (
-                    <div className="compare-empty">
-                      该仓库没有公开 Release。
-                    </div>
-                  )
-                }
-              </QueryState>
+            </button>
+            <span>筛选：{changeLabels[filter]}</span>
+            {canSelect && !valid && (
+              <span className="compare-inline-error" role="alert">
+                {chooseMessage}
+              </span>
             )}
-          </Section>
-          <Section
-            title="变更筛选"
-            extra={<ListFilter size={15} aria-hidden />}
-          >
-            <div className="compare-filters" aria-label="变更类别">
-              {filters.map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  className="compare-filter"
-                  disabled={!valid}
-                  aria-pressed={filter === value}
-                  onClick={() => update('filter', value)}
-                >
-                  {changeLabels[value]}
-                </button>
-              ))}
-            </div>
-          </Section>
-        </aside>
-        <div className="compare-main">
-          <Section
-            title="文本差异"
-            extra={
-              valid && (
-                <button
-                  className="compare-button"
-                  aria-pressed={fullDiff}
-                  onClick={() => setFullDiff(!fullDiff)}
-                >
-                  {fullDiff ? '折叠上下文' : '展开上下文'}
-                </button>
-              )
-            }
-          >
-            {!valid ? (
-              waitingForSelection
-            ) : (
-              <>
-                <div
-                  className="compare-filters compare-diff-tabs"
-                  aria-label="差异资料来源"
-                >
-                  <button
-                    className="compare-filter"
-                    aria-pressed={diffKind === 'changelog'}
-                    onClick={() => setDiffKind('changelog')}
-                  >
-                    CHANGELOG
-                  </button>
-                  <button
-                    className="compare-filter"
-                    aria-pressed={diffKind === 'release'}
-                    onClick={() => setDiffKind('release')}
-                  >
-                    发布说明
-                  </button>
-                </div>
-                {diffKind === 'release' ? (
-                  <TextDiff
-                    before={oldRelease.document}
-                    after={newRelease.document}
-                    from={from}
-                    to={to}
-                    full={fullDiff}
-                    kind="release"
-                    onEvidence={openEvidence}
-                  />
+          </div>
+          <div id="compare-settings" hidden={!settingsVisible}>
+            <QueryState query={index} label="版本列表">
+              {({ releases: options, truncated }) =>
+                options.length ? (
+                  <div className="compare-settings-row">
+                    {(
+                      [
+                        ['from', '起始版本', from],
+                        ['to', '目标版本', to],
+                      ] as const
+                    ).map(([key, label, value]) => (
+                      <label key={key}>
+                        {label}
+                        <select
+                          value={value}
+                          onChange={(event) => update(key, event.target.value)}
+                        >
+                          {!options.some((item) => item.version === value) && (
+                            <option value={value}>
+                              {value || '请选择版本'}
+                            </option>
+                          )}
+                          {options.map((item) => (
+                            <option key={item.version} value={item.version}>
+                              {item.version}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ))}
+                    <div className="compare-filters" aria-label="变更类别">
+                      {filters.map((value) => (
+                        <button
+                          key={value}
+                          type="button"
+                          className="compare-filter"
+                          disabled={!valid}
+                          aria-pressed={filter === value}
+                          onClick={() => update('filter', value)}
+                        >
+                          {changeLabels[value]}
+                        </button>
+                      ))}
+                    </div>
+                    {truncated && <small>列出最近 100 个 Release</small>}
+                  </div>
                 ) : (
-                  <QueryState query={changelog} label="CHANGELOG 差异">
-                    {({ before, after }) =>
-                      before && after ? (
-                        <TextDiff
-                          before={before}
-                          after={after}
-                          from={from}
-                          to={to}
-                          full={fullDiff}
-                          kind="changelog"
-                          onEvidence={openEvidence}
-                        />
-                      ) : (
-                        <>
-                          <p className="compare-scope">
-                            缺少一侧或两侧根目录
-                            CHANGELOG.md。以下比较两侧发布说明。
-                          </p>
+                  <div className="compare-empty">该仓库没有公开 Release。</div>
+                )
+              }
+            </QueryState>
+          </div>
+          {valid && oldRelease.date > newRelease.date && (
+            <p className="compare-control-note">
+              当前为回退方向，时间线显示两次发布之间的记录。
+            </p>
+          )}
+        </section>
+      )}
+      {githubRepoId(repo) && !valid && !settingsVisible && (
+        <div className="compare-selection-state">{waitingForSelection}</div>
+      )}
+      {valid && (
+        <div className="compare-columns">
+          <div className="compare-main">
+            <Section
+              title="文本差异"
+              extra={
+                valid && (
+                  <button
+                    className="compare-button"
+                    aria-pressed={fullDiff}
+                    onClick={() => setFullDiff(!fullDiff)}
+                  >
+                    {fullDiff ? '折叠上下文' : '展开上下文'}
+                  </button>
+                )
+              }
+            >
+              {!valid ? (
+                waitingForSelection
+              ) : (
+                <>
+                  <div
+                    className="compare-filters compare-diff-tabs"
+                    aria-label="差异资料来源"
+                  >
+                    <button
+                      className="compare-filter"
+                      aria-pressed={diffKind === 'changelog'}
+                      onClick={() => setDiffKind('changelog')}
+                    >
+                      CHANGELOG
+                    </button>
+                    <button
+                      className="compare-filter"
+                      aria-pressed={diffKind === 'release'}
+                      onClick={() => setDiffKind('release')}
+                    >
+                      发布说明
+                    </button>
+                  </div>
+                  {diffKind === 'release' ? (
+                    <TextDiff
+                      before={oldRelease.document}
+                      after={newRelease.document}
+                      from={from}
+                      to={to}
+                      full={fullDiff}
+                      kind="release"
+                      onEvidence={openEvidence}
+                    />
+                  ) : (
+                    <QueryState query={changelog} label="CHANGELOG 差异">
+                      {({ before, after }) =>
+                        before && after ? (
                           <TextDiff
-                            before={oldRelease.document}
-                            after={newRelease.document}
+                            before={before}
+                            after={after}
                             from={from}
                             to={to}
                             full={fullDiff}
-                            kind="release"
+                            kind="changelog"
                             onEvidence={openEvidence}
                           />
-                        </>
-                      )
-                    }
-                  </QueryState>
-                )}
-              </>
-            )}
-          </Section>
-          <Section title="版本演进" extra={valid && <small>按发布时间</small>}>
-            {!valid ? (
-              waitingForSelection
-            ) : (
-              <QueryState query={index} label="版本演进">
-                {() => {
-                  const entries = timeline
-                    .map(({ release, changes }) => ({
-                      release,
-                      changes: changes.filter(
-                        (change) => filter === 'all' || change.kind === filter,
-                      ),
-                    }))
-                    .filter(({ changes }) => changes.length)
-                  return entries.length ? (
-                    <ol className="compare-timeline">
-                      {entries.map(({ release, changes }) => (
-                        <li key={release.version}>
-                          <h3>
-                            <a
-                              href={release.document.url}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              {release.version} <ArrowUpRight size={13} />
-                            </a>
-                            <time dateTime={release.date}>
-                              {release.date.slice(0, 10)}
-                            </time>
-                          </h3>
-                          <ul>
-                            {changes.map((change) => (
-                              <li key={change.evidence.citation.line_start}>
-                                <Badge kind={change.kind}>
-                                  {changeLabels[change.kind]}
-                                </Badge>
-                                <div>
-                                  <ReactMarkdown
-                                    skipHtml
-                                    components={releaseMarkdown}
-                                  >
-                                    {change.text}
-                                  </ReactMarkdown>
-                                  {cite(change.evidence)}
-                                </div>
-                              </li>
-                            ))}
-                          </ul>
-                        </li>
-                      ))}
-                    </ol>
-                  ) : (
-                    <div className="compare-empty">
-                      此版本范围没有符合当前筛选的发布说明。
-                    </div>
-                  )
-                }}
-              </QueryState>
-            )}
-          </Section>
-        </div>
-        <aside className="compare-impact" aria-label="升级影响">
-          <Section
-            title="Breaking Changes"
-            extra={<AlertTriangle size={16} className="compare-alert-icon" />}
-          >
-            {!valid ? (
-              waitingForSelection
-            ) : (
-              <QueryState query={index} label="Breaking Changes">
-                {() =>
-                  visibleBreaking.length ? (
-                    <ul className="compare-breaks">
-                      {visibleBreaking.map((change) => (
-                        <li
-                          key={`${change.evidence.citation.doc_id}:${change.evidence.citation.line_start}`}
-                        >
-                          <small>{change.evidence.citation.doc_name}</small>
-                          <ReactMarkdown skipHtml components={releaseMarkdown}>
-                            {change.text}
-                          </ReactMarkdown>
-                          <div className="compare-evidence-actions">
-                            {cite(change.evidence)}
-                            {change.migration ? (
+                        ) : (
+                          <>
+                            <p className="compare-scope">
+                              缺少一侧或两侧根目录
+                              CHANGELOG.md。以下比较两侧发布说明。
+                            </p>
+                            <TextDiff
+                              before={oldRelease.document}
+                              after={newRelease.document}
+                              from={from}
+                              to={to}
+                              full={fullDiff}
+                              kind="release"
+                              onEvidence={openEvidence}
+                            />
+                          </>
+                        )
+                      }
+                    </QueryState>
+                  )}
+                </>
+              )}
+            </Section>
+            <Section
+              title="版本演进"
+              extra={valid && <small>按发布时间</small>}
+            >
+              {!valid ? (
+                waitingForSelection
+              ) : (
+                <QueryState query={index} label="版本演进">
+                  {() => {
+                    const entries = timeline
+                      .map(({ release, changes }) => ({
+                        release,
+                        changes: changes.filter(
+                          (change) =>
+                            filter === 'all' || change.kind === filter,
+                        ),
+                      }))
+                      .filter(({ changes }) => changes.length)
+                    return entries.length ? (
+                      <ol className="compare-timeline">
+                        {entries.map(({ release, changes }) => (
+                          <li key={release.version}>
+                            <h3>
                               <a
-                                className="compare-text-link"
-                                href={change.migration}
+                                href={release.document.url}
                                 target="_blank"
                                 rel="noreferrer"
                               >
-                                迁移指南 <ArrowUpRight size={13} />
+                                {release.version} <ArrowUpRight size={13} />
                               </a>
-                            ) : (
-                              <small>暂无独立迁移指南</small>
-                            )}
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <div className="compare-empty">
-                      {filter === 'all' || filter === 'breaking'
-                        ? '所读发布说明中没有明确标记的 Breaking Changes。'
-                        : '当前筛选已隐藏 Breaking Changes。'}
-                    </div>
-                  )
-                }
-              </QueryState>
-            )}
-          </Section>
-          <Section title="peerDependencies Diff">
-            {!valid ? (
-              waitingForSelection
-            ) : (
-              <QueryState query={manifests} label="依赖声明">
-                {({ before, after }) => (
-                  <>
-                    {before && after ? null : (
-                      <p className="compare-scope">
-                        部分或全部版本缺少仓库根目录
-                        package.json。核对实际包清单后再判断升级风险。
-                      </p>
-                    )}
-                    {peer?.error ? (
-                      <div className="compare-empty" role="alert">
-                        <p>{peer.error}</p>
-                        <button
-                          className="compare-button"
-                          onClick={() => void manifests.refetch()}
-                        >
-                          重试
-                        </button>
-                      </div>
-                    ) : before && after ? (
-                      peer?.rows?.length ? (
-                        <PeerTable rows={peer.rows} cite={cite} />
-                      ) : (
-                        <div className="compare-empty">
-                          两侧根目录清单的 peerDependencies 没有变化。
-                        </div>
-                      )
+                              <time dateTime={release.date}>
+                                {release.date.slice(0, 10)}
+                              </time>
+                            </h3>
+                            <ul>
+                              {changes.map((change) => (
+                                <li key={change.evidence.citation.line_start}>
+                                  <Badge kind={change.kind}>
+                                    {changeLabels[change.kind]}
+                                  </Badge>
+                                  <div>
+                                    <ReactMarkdown
+                                      skipHtml
+                                      components={releaseMarkdown}
+                                    >
+                                      {change.text}
+                                    </ReactMarkdown>
+                                    {cite(change.evidence)}
+                                  </div>
+                                </li>
+                              ))}
+                            </ul>
+                          </li>
+                        ))}
+                      </ol>
                     ) : (
                       <div className="compare-empty">
-                        两侧清单齐备后才能判断新增或移除。
+                        此版本范围没有符合当前筛选的发布说明。
                       </div>
-                    )}
-                  </>
-                )}
-              </QueryState>
-            )}
-          </Section>
-          <AffectedFiles
-            key={`${from}:${to}`}
-            repo={repo}
-            from={from}
-            to={to}
-            valid={valid}
-            waiting={waitingForSelection}
-          />
-        </aside>
-      </div>
+                    )
+                  }}
+                </QueryState>
+              )}
+            </Section>
+          </div>
+          <aside className="compare-impact" aria-label="升级影响">
+            <Section
+              title="Breaking Changes"
+              extra={<AlertTriangle size={16} className="compare-alert-icon" />}
+            >
+              {!valid ? (
+                waitingForSelection
+              ) : (
+                <QueryState query={index} label="Breaking Changes">
+                  {() =>
+                    visibleBreaking.length ? (
+                      <ul className="compare-breaks">
+                        {visibleBreaking.map((change) => (
+                          <li
+                            key={`${change.evidence.citation.doc_id}:${change.evidence.citation.line_start}`}
+                          >
+                            <small>{change.evidence.citation.doc_name}</small>
+                            <ReactMarkdown
+                              skipHtml
+                              components={releaseMarkdown}
+                            >
+                              {change.text}
+                            </ReactMarkdown>
+                            <div className="compare-evidence-actions">
+                              {cite(change.evidence)}
+                              {change.migration ? (
+                                <a
+                                  className="compare-text-link"
+                                  href={change.migration}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  迁移指南 <ArrowUpRight size={13} />
+                                </a>
+                              ) : (
+                                <small>暂无独立迁移指南</small>
+                              )}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <div className="compare-empty">
+                        {filter === 'all' || filter === 'breaking'
+                          ? '所读发布说明中没有明确标记的 Breaking Changes。'
+                          : '当前筛选已隐藏 Breaking Changes。'}
+                      </div>
+                    )
+                  }
+                </QueryState>
+              )}
+            </Section>
+            <Section title="peerDependencies Diff">
+              {!valid ? (
+                waitingForSelection
+              ) : (
+                <QueryState query={manifests} label="依赖声明">
+                  {({ before, after }) => (
+                    <>
+                      {before && after ? null : (
+                        <p className="compare-scope">
+                          部分或全部版本缺少仓库根目录
+                          package.json。核对实际包清单后再判断升级风险。
+                        </p>
+                      )}
+                      {peer?.error ? (
+                        <div className="compare-empty" role="alert">
+                          <p>{peer.error}</p>
+                          <button
+                            className="compare-button"
+                            onClick={() => void manifests.refetch()}
+                          >
+                            重试
+                          </button>
+                        </div>
+                      ) : before && after ? (
+                        peer?.rows?.length ? (
+                          <PeerTable rows={peer.rows} cite={cite} />
+                        ) : (
+                          <div className="compare-empty">
+                            两侧根目录清单的 peerDependencies 没有变化。
+                          </div>
+                        )
+                      ) : (
+                        <div className="compare-empty">
+                          两侧清单齐备后才能判断新增或移除。
+                        </div>
+                      )}
+                    </>
+                  )}
+                </QueryState>
+              )}
+            </Section>
+            <AffectedFiles
+              key={`${from}:${to}`}
+              repo={repo}
+              from={from}
+              to={to}
+              valid={valid}
+              waiting={waitingForSelection}
+            />
+          </aside>
+        </div>
+      )}
       {source && (
         <CitationDrawer
           key={`${source.citation.doc_id}:${source.citation.line_start ?? source.citation.char_start}`}
@@ -896,7 +868,9 @@ function Compare({
 export default function ComponentCompare(props: {
   repo: string
   search: string
-  navigate: (path: string) => void
+  navigate: (path: string, replace?: boolean) => void
+  versionsOpen: boolean
+  onVersionsOpen: (open: boolean) => void
 }) {
   return (
     <QueryClientProvider client={client}>

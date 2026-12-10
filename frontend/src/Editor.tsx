@@ -370,6 +370,7 @@ export function Editor({
             </span>
           </div>
           <ReactFlow
+            colorMode="dark"
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}

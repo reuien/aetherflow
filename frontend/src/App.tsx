@@ -1,14 +1,14 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { ErrorBanner, Loading } from './components'
+import { WorkspaceHeader } from './WorkspaceHeader'
 import {
-  Activity,
-  BookOpen,
-  ArrowUpRight,
-  GitBranch,
-  GitCompare,
-  History,
-  ScanSearch,
-} from 'lucide-react'
-import { Logo, ErrorBanner, Loading } from './components'
+  compareRoute,
+  comparisonPath,
+  readCompare,
+  rememberContext,
+  storedContext,
+  type RepositoryContext,
+} from './repositoryContext'
 import { Editor } from './Editor'
 import { Analysis } from './Analysis'
 import { Knowledge } from './Knowledge'
@@ -19,7 +19,6 @@ import { RunDetail, Runs, ServiceStatus, Workflows } from './Pages'
 const ComponentCompare = lazy(
   () => import('./features/components/pages/ComponentCompare'),
 )
-const compareRoute = /^\/components(?:\/([^/?]+))?\/compare(?:\?(.*))?$/
 
 function currentPath() {
   const direct = location.pathname + location.search
@@ -52,6 +51,18 @@ function DraftEditor({
 }
 export default function App() {
   const [path, setPath] = useState(currentPath)
+  const [selected, setSelected] = useState(
+    () => readCompare(currentPath()) || storedContext(),
+  )
+  const [versionsOpen, setVersionsOpen] = useState(false)
+  const updateContext = useCallback((context: RepositoryContext) => {
+    setSelected(context)
+    rememberContext(context)
+  }, [])
+  useEffect(() => {
+    const context = readCompare(path)
+    if (context) updateContext(context)
+  }, [path, updateContext])
   useEffect(() => {
     const change = () => {
       const next = currentPath()
@@ -68,8 +79,20 @@ export default function App() {
       window.removeEventListener('popstate', change)
     }
   }, [path])
-  const navigate = (next: string) => {
-    location.hash = next
+  const navigate = useCallback((next: string, replace = false) => {
+    if (replace) {
+      window.history.replaceState(window.history.state, '', `#${next}`)
+      setPath(next)
+    } else location.hash = next
+  }, [])
+  const context = readCompare(path) || selected
+  function selectRepository(repo: string) {
+    if (repo.toLowerCase() === context?.repo.toLowerCase()) return
+    if (path === '/analysis') updateContext({ repo })
+    else {
+      setVersionsOpen(true)
+      navigate(comparisonPath({ repo }))
+    }
   }
   const compare = path.match(compareRoute)
   const section = compare
@@ -83,56 +106,19 @@ export default function App() {
           : '/workflows'
   return (
     <div className="app-shell">
-      <aside className="sidebar">
-        <a
-          className="brand"
-          aria-label="AetherFlow 工作流控制台"
-          href="#/workflows"
-        >
-          <Logo />
-          <span>
-            AetherFlow<small>工作流控制台</small>
-          </span>
-        </a>
-        <div className="nav-label">工作空间</div>
-        <nav>
-          {[
-            { path: '/analysis', label: '技术分析', Icon: ScanSearch },
-            {
-              path: '/components/compare',
-              label: '版本对比',
-              Icon: GitCompare,
-            },
-            { path: '/knowledge', label: '我的知识库', Icon: BookOpen },
-            { path: '/workflows', label: '工作流', Icon: GitBranch },
-            { path: '/runs', label: '执行记录', Icon: History },
-            { path: '/status', label: '服务状态', Icon: Activity },
-          ].map((item) => (
-            <a
-              key={item.path}
-              aria-label={item.label}
-              href={`#${item.path}`}
-              className={section === item.path ? 'active' : ''}
-              aria-current={section === item.path ? 'page' : undefined}
-            >
-              <item.Icon size={18} />
-              <span>{item.label}</span>
-              {section === item.path && <span className="nav-active-dot" />}
-            </a>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <span className="environment-label">
-            <span className="live-dot" />
-            本地工作空间
-          </span>
-          <a href="/healthz" target="_blank" rel="noreferrer">
-            检查后端连接
-            <ArrowUpRight size={13} />
-          </a>
-          <small>AETHERFLOW / CONSOLE 01</small>
-        </div>
-      </aside>
+      <WorkspaceHeader
+        context={context}
+        active={section}
+        onRepository={selectRepository}
+        onVersions={() => {
+          if (compare && readCompare(path)?.repo === context?.repo)
+            setVersionsOpen((open) => !open)
+          else {
+            setVersionsOpen(true)
+            navigate(comparisonPath(context))
+          }
+        }}
+      />
       <main
         key={compare ? path.split('?')[0] : path}
         className={
@@ -146,13 +132,25 @@ export default function App() {
         {compare ? (
           <Suspense fallback={<Loading label="正在加载版本对比" />}>
             <ComponentCompare
-              repo={decodeComponent(compare[1] || '')}
-              search={compare[2] || ''}
+              repo={
+                compare[1] ? decodeComponent(compare[1]) : context?.repo || ''
+              }
+              search={
+                compare[1]
+                  ? compare[2] || ''
+                  : comparisonPath(context).split('?')[1] || ''
+              }
+              versionsOpen={versionsOpen}
+              onVersionsOpen={setVersionsOpen}
               navigate={navigate}
             />
           </Suspense>
         ) : path === '/analysis' ? (
-          <Analysis navigate={navigate} />
+          <Analysis
+            navigate={navigate}
+            repository={context}
+            onRepository={selectRepository}
+          />
         ) : path === '/knowledge' ? (
           <Knowledge />
         ) : path === '/workflows/new' ? (

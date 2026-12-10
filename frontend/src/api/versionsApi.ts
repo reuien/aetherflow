@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { githubRepoId } from '../repositoryContext'
 
 const API = 'https://api.github.com/repos'
 const MAX_SOURCE_BYTES = 192_000
@@ -36,14 +37,6 @@ class GitHubError extends Error {
 
 function retryGitHub(count: number, error: Error) {
   return count < 1 && (!(error instanceof GitHubError) || error.status >= 500)
-}
-
-export function githubRepoId(value: string) {
-  return (
-    /^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/[a-zA-Z0-9_.-]{1,100}$/.test(value) &&
-    !value.endsWith('/.') &&
-    !value.endsWith('/..')
-  )
 }
 
 function repoPath(repo: string) {

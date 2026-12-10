@@ -1,12 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  ArrowRight,
-  BookOpen,
-  FileText,
-  GitBranch,
-  Link2,
-  Sparkles,
-} from 'lucide-react'
+import { ArrowRight, GitCompare } from 'lucide-react'
 import { api, errorMessage } from './api'
 import { ErrorBanner, Field } from './components'
 import { rememberRun } from './graph'
@@ -22,12 +15,45 @@ import {
 } from './analysisWorkflows'
 
 import { repoParts, releaseParts } from './analysisSources'
+import {
+  comparisonPath,
+  normalizeRepository,
+  type RepositoryContext,
+} from './repositoryContext'
 
-export function Analysis({ navigate }: { navigate: (path: string) => void }) {
+export function Analysis({
+  navigate,
+  repository,
+  onRepository,
+}: {
+  navigate: (path: string) => void
+  repository?: RepositoryContext
+  onRepository: (repo: string) => void
+}) {
   const [mode, setMode] = useState<AnalysisMode>('release')
   const [question, setQuestion] = useState('')
-  const [repo, setRepo] = useState('')
-  const [release, setRelease] = useState('')
+  const contextRepo = repository?.repo
+  const contextRelease =
+    contextRepo && repository?.to
+      ? `https://github.com/${contextRepo}/releases/tag/${encodeURIComponent(repository.to)}`
+      : ''
+  const [repo, setRepo] = useState(
+    contextRepo ? `https://github.com/${contextRepo}` : '',
+  )
+  const [release, setRelease] = useState(contextRelease)
+  const previousContextRelease = useRef(contextRelease)
+  useEffect(() => {
+    if (contextRepo) setRepo(`https://github.com/${contextRepo}`)
+  }, [contextRepo])
+  useEffect(() => {
+    const previous = previousContextRelease.current
+    previousContextRelease.current = contextRelease
+    setRelease((current) => (current === previous ? contextRelease : current))
+  }, [contextRelease])
+  function confirmRepo(input: string) {
+    const parsed = normalizeRepository(input)
+    if (parsed) onRepository(parsed)
+  }
   const [omitReadme, setOmitReadme] = useState(false)
   const [background, setBackground] = useState('')
   const [relationship, setRelationship] = useState('技术参考')
@@ -172,24 +198,23 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
     <>
       <header className="page-header analysis-header">
         <div>
-          <div className="eyebrow">RESEARCH / TECHNICAL ANALYSIS</div>
           <h1>项目资料分析</h1>
           <p>基于公开仓库资料，调研项目、分析版本或提出问题。</p>
         </div>
-        <a className="button secondary" href="#/runs">
-          查看执行记录
-        </a>
+        {repository && (
+          <a
+            className="button secondary"
+            href={`#${comparisonPath(repository)}`}
+          >
+            <GitCompare size={15} />
+            对比版本
+          </a>
+        )}
       </header>
       <div className="analysis-layout">
         <section className="panel analysis-panel">
           <div className="analysis-panel-heading">
-            <div className="analysis-heading-icon">
-              <Link2 size={19} />
-            </div>
-            <div>
-              <h2>创建分析</h2>
-              <p>提供资料来源和项目背景，开始一次新的研究。</p>
-            </div>
+            <h2>分析设置</h2>
           </div>
           <form onSubmit={submit} className="analysis-form">
             <Field label="分析类型">
@@ -208,7 +233,6 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
               </select>
             </Field>
             <div className="analysis-form-section">
-              <span>01</span>
               <div>
                 <strong>资料来源</strong>
                 <small>
@@ -242,6 +266,7 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
                       type="button"
                       onClick={() => {
                         setRepo(candidate.url)
+                        confirmRepo(candidate.url)
                         setSearch('')
                       }}
                     >
@@ -260,6 +285,7 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
                 required
                 value={repo}
                 onChange={(e) => setRepo(e.target.value)}
+                onBlur={(e) => confirmRepo(e.target.value)}
                 placeholder="https://github.com/组织名/仓库名"
               />
             </Field>
@@ -285,7 +311,10 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
                   <button
                     type="button"
                     className="text-button"
-                    onClick={() => setRepo(suggestedRepo)}
+                    onClick={() => {
+                      setRepo(suggestedRepo)
+                      confirmRepo(suggestedRepo)
+                    }}
                   >
                     使用此仓库
                   </button>
@@ -302,7 +331,6 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
               </label>
             )}
             <div className="analysis-form-section context-heading">
-              <span>02</span>
               <div>
                 <strong>分析上下文</strong>
                 <small>帮助模型理解你的实际需求</small>
@@ -354,53 +382,23 @@ export function Analysis({ navigate }: { navigate: (path: string) => void }) {
             </div>
           </form>
         </section>
-        <aside className="analysis-aside" aria-label="分析说明">
-          <div className="analysis-aside-top">
-            <span className="analysis-aside-icon">
-              <Sparkles size={20} />
-            </span>
-            <span>HOW IT WORKS</span>
-          </div>
-          <h2>从资料到洞察</h2>
-          <p className="analysis-aside-intro">
-            将零散的开源信息整理成与你项目相关的初步判断。
-          </p>
-          <ol className="analysis-steps">
-            <li>
-              <span>
-                <GitBranch size={16} />
-              </span>
-              <div>
-                <strong>收集公开资料</strong>
-                <p>读取仓库信息和 README；版本分析还会读取指定 Release。</p>
-              </div>
-            </li>
-            <li>
-              <span>
-                <BookOpen size={16} />
-              </span>
-              <div>
-                <strong>结合项目背景</strong>
-                <p>根据你提供的上下文分析相关变化。</p>
-              </div>
-            </li>
-            <li>
-              <span>
-                <FileText size={16} />
-              </span>
-              <div>
-                <strong>生成分析报告</strong>
-                <p>整理事实、潜在影响和待验证事项。</p>
-              </div>
-            </li>
-          </ol>
-          <div className="analysis-scope">
-            <strong>使用前请注意</strong>
-            <p>
-              仅支持公开仓库。调研和问答需要 README。版本分析可选择跳过
-              README。报告基于所列资料，不包含源码验证。
-            </p>
-          </div>
+        <aside className="analysis-aside" aria-label="分析范围">
+          <h2>分析范围</h2>
+          <dl>
+            <div>
+              <dt>开源项目调研</dt>
+              <dd>公开仓库资料与 README。</dd>
+            </div>
+            <div>
+              <dt>版本更新分析</dt>
+              <dd>发布说明与项目背景。没有 README 时可跳过。</dd>
+            </div>
+            <div>
+              <dt>项目资料问答</dt>
+              <dd>基于仓库资料和 README 回答问题。</dd>
+            </div>
+          </dl>
+          <p>分析结论以获取的资料为准，源码验证需要单独完成。</p>
         </aside>
       </div>
     </>
