@@ -44,9 +44,19 @@ function DraftEditor({
   navigate: (path: string) => void
 }) {
   const resource = useResource(id, (signal) => api.draft(id, signal))
-  if (resource.loading) return <Loading />
   if (!resource.data)
-    return <ErrorBanner message={resource.error} onRetry={resource.reload} />
+    return (
+      <div className="editor-route-status">
+        <a className="text-button" href="#/workflows">
+          返回工作流
+        </a>
+        {resource.loading ? (
+          <Loading label="正在加载草稿" />
+        ) : (
+          <ErrorBanner message={resource.error} onRetry={resource.reload} />
+        )}
+      </div>
+    )
   return <Editor draft={resource.data} navigate={navigate} />
 }
 export default function App() {
@@ -95,6 +105,7 @@ export default function App() {
     }
   }
   const compare = path.match(compareRoute)
+  const editing = path.startsWith('/workflows/')
   const section = compare
     ? '/components/compare'
     : path === '/analysis' || path === '/knowledge'
@@ -106,27 +117,25 @@ export default function App() {
           : '/workflows'
   return (
     <div className="app-shell">
-      <WorkspaceHeader
-        context={context}
-        active={section}
-        onRepository={selectRepository}
-        onVersions={() => {
-          if (compare && readCompare(path)?.repo === context?.repo)
-            setVersionsOpen((open) => !open)
-          else {
-            setVersionsOpen(true)
-            navigate(comparisonPath(context))
-          }
-        }}
-      />
+      {!editing && (
+        <WorkspaceHeader
+          context={context}
+          active={section}
+          onRepository={selectRepository}
+          onVersions={() => {
+            if (compare && readCompare(path)?.repo === context?.repo)
+              setVersionsOpen((open) => !open)
+            else {
+              setVersionsOpen(true)
+              navigate(comparisonPath(context))
+            }
+          }}
+        />
+      )}
       <main
         key={compare ? path.split('?')[0] : path}
         className={
-          compare
-            ? 'main compare-route'
-            : path.startsWith('/workflows/')
-              ? 'main editor-main'
-              : 'main'
+          compare ? 'main compare-route' : editing ? 'editor-main' : 'main'
         }
       >
         {compare ? (

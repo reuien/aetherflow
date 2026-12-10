@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   ReactFlow,
   Background,
@@ -19,7 +19,11 @@ import {
   Sparkles,
   Trash2,
   ArrowLeft,
+  ChevronDown,
   LayoutGrid,
+  PanelLeft,
+  PanelRight,
+  X,
 } from 'lucide-react'
 import { api, errorMessage } from './api'
 import { ErrorBanner, Field, JsonField, Modal } from './components'
@@ -37,7 +41,98 @@ import {
 import { FlowNode } from './FlowNode'
 import { setPendingChanges } from './navigation'
 import type { Draft, Validation, WorkflowNode } from './types'
+import './editor.css'
+
 const nodeTypes = { workflow: FlowNode }
+const narrowEditor = '(max-width: 760px)'
+type Panel = 'palette' | 'inspector'
+
+function ExitMenu({
+  dirty,
+  busy,
+  onSave,
+  onDiscard,
+}: {
+  dirty: boolean
+  busy: boolean
+  onSave: () => void
+  onDiscard: () => void
+}) {
+  const id = useId()
+  const root = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target))
+        setOpen(false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [open])
+
+  return (
+    <div
+      className="editor-exit"
+      ref={root}
+      onPointerEnter={(event) => {
+        if (event.pointerType === 'mouse') setOpen(true)
+      }}
+      onPointerLeave={(event) => {
+        if (
+          event.pointerType === 'mouse' &&
+          !event.currentTarget.querySelector(':focus-visible')
+        )
+          setOpen(false)
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && open) {
+          event.stopPropagation()
+          trigger.current?.focus()
+          setOpen(false)
+        }
+      }}
+    >
+      <button
+        ref={trigger}
+        type="button"
+        className="editor-tool editor-exit-trigger"
+        aria-label="退出编辑选项"
+        aria-expanded={open}
+        aria-controls={id}
+        onFocus={(event) => {
+          if (event.currentTarget.matches(':focus-visible')) setOpen(true)
+        }}
+        onClick={() => setOpen(true)}
+      >
+        <ArrowLeft size={15} aria-hidden />
+        <ChevronDown size={12} aria-hidden />
+      </button>
+      <div className="editor-exit-options" id={id} hidden={!open}>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            trigger.current?.focus()
+            setOpen(false)
+            onSave()
+          }}
+        >
+          保存并退出编辑
+        </button>
+        <button type="button" disabled={busy} onClick={onDiscard}>
+          直接退出编辑
+          {dirty && <small>丢弃未保存的修改</small>}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export function Editor({
   draft,
   navigate,
@@ -63,6 +158,34 @@ export function Editor({
   const [raw, setRaw] = useState('')
   const [input, setInput] = useState('{}')
   const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode>>()
+  const [narrow, setNarrow] = useState(() => matchMedia(narrowEditor).matches)
+  const [desktopPanels, setDesktopPanels] = useState({
+    palette: true,
+    inspector: true,
+  })
+  const [mobilePanel, setMobilePanel] = useState<Panel>()
+  const paletteOpen = narrow ? mobilePanel === 'palette' : desktopPanels.palette
+  const inspectorOpen = narrow
+    ? mobilePanel === 'inspector'
+    : desktopPanels.inspector
+  const paletteToggle = useRef<HTMLButtonElement>(null)
+  const inspectorToggle = useRef<HTMLButtonElement>(null)
+  const revealInvalidField = useRef(false)
+  useEffect(() => {
+    const media = matchMedia(narrowEditor)
+    const change = () => setNarrow(media.matches)
+    media.addEventListener('change', change)
+    return () => media.removeEventListener('change', change)
+  }, [])
+  function showPanel(panel: Panel, open: boolean) {
+    if (narrow) setMobilePanel(open ? panel : undefined)
+    else setDesktopPanels((current) => ({ ...current, [panel]: open }))
+  }
+  function closePanel(panel: Panel) {
+    showPanel(panel, false)
+    const toggle = panel === 'palette' ? paletteToggle : inspectorToggle
+    toggle.current?.focus()
+  }
   const createKey = useRef(crypto.randomUUID())
   const submission = useRef<{ body: string; key: string } | null>(null)
   const [invalidFields, setInvalidFields] = useState<Record<string, boolean>>(
@@ -98,13 +221,22 @@ export function Editor({
     return () => clearTimeout(timer)
   }, [flow, jsonRevision])
   const form = useRef<HTMLFormElement>(null)
+  useEffect(() => {
+    if (inspectorOpen && !busy && revealInvalidField.current) {
+      revealInvalidField.current = false
+      form.current?.reportValidity()
+    }
+  }, [inspectorOpen, busy])
   const node = nodes.find((n) => n.id === selected)
   const touch = () => {
     setDirty(true)
     setValidation(undefined)
     preparedRun.current = null
   }
-  const back = () => navigate('/workflows')
+  function leaveEditor() {
+    setPendingChanges(false)
+    navigate('/workflows')
+  }
   function add(type: string, position?: { x: number; y: number }) {
     let index = 1
     while (nodes.some((n) => n.id === `${type}_${index}`)) index++
@@ -119,6 +251,7 @@ export function Editor({
       { id, type: 'workflow', position: nodePosition, data: { definition } },
     ])
     setSelected(id)
+    if (narrow) showPanel('inspector', true)
     touch()
     if (!position && flow) {
       void flow.setCenter(nodePosition.x + 111, nodePosition.y + 55, {
@@ -156,7 +289,15 @@ export function Editor({
     if (Object.values(invalidFields).some(Boolean))
       throw new Error('请修正节点配置中的 JSON 格式错误后保存。')
     if (!name.trim()) throw new Error('请填写草稿名称。')
-    if (!form.current?.reportValidity()) return
+    if (!form.current) return
+    if (!form.current.checkValidity()) {
+      if (inspectorOpen) form.current.reportValidity()
+      else {
+        revealInvalidField.current = true
+        showPanel('inspector', true)
+      }
+      return
+    }
     const definition = serialize(base, nodes, edges)
     const body = { name, description, definition }
     const saved =
@@ -169,13 +310,19 @@ export function Editor({
     createKey.current = crypto.randomUUID()
     return saved
   }
-  async function act(action: 'save' | 'validate' | 'run' | 'copy') {
+  async function act(
+    action: 'save' | 'validate' | 'run' | 'copy' | 'save-exit',
+  ) {
     if (busy) return
     setBusy(true)
     setError('')
     try {
       const saved = await save(action === 'copy')
       if (!saved) return
+      if (action === 'save-exit') {
+        leaveEditor()
+        return
+      }
       if (
         (!record || action === 'copy') &&
         (action === 'save' || action === 'copy')
@@ -226,43 +373,75 @@ export function Editor({
   }
   return (
     <div className="editor-page">
-      <header className="page-header editor-header">
-        <div>
-          <button className="text-button" onClick={back}>
-            <ArrowLeft size={15} />
-            工作流
-          </button>
-          <h1>
-            {name}
-            <span className="save-indicator">
-              {dirty ? '未保存' : `已保存 · v${record?.version}`}
-            </span>
-          </h1>
+      <header className="editor-toolbar">
+        <ExitMenu
+          dirty={dirty}
+          busy={busy}
+          onSave={() => void act('save-exit')}
+          onDiscard={leaveEditor}
+        />
+        <div className="editor-identity">
+          <h1 title={name}>{name}</h1>
+          <span className="editor-save-state" data-dirty={dirty} role="status">
+            <span>{dirty ? '未保存' : `v${record?.version}`}</span>
+          </span>
         </div>
-        <div className="actions">
+        <div className="editor-tools" role="group" aria-label="面板">
           <button
-            className="button secondary"
+            type="button"
+            ref={paletteToggle}
+            className="editor-tool"
+            aria-expanded={paletteOpen}
+            aria-controls="editor-palette"
+            aria-label="节点库"
+            title="节点库"
+            onClick={() => showPanel('palette', !paletteOpen)}
+          >
+            <PanelLeft size={15} aria-hidden />
+          </button>
+          <button
+            type="button"
+            ref={inspectorToggle}
+            className="editor-tool"
+            aria-expanded={inspectorOpen}
+            aria-controls="editor-inspector"
+            aria-label="配置面板"
+            title="配置面板"
+            onClick={() => showPanel('inspector', !inspectorOpen)}
+          >
+            <PanelRight size={15} aria-hidden />
+          </button>
+        </div>
+        <div className="editor-tools" role="group" aria-label="工作流操作">
+          <button
+            className="editor-tool"
+            aria-label="保存"
+            title="保存"
             disabled={busy}
             onClick={() => void act('save')}
           >
-            <Save size={16} />
-            保存
+            <Save size={15} aria-hidden />
+            <span>保存</span>
           </button>
           <button
-            className="button secondary"
+            className="editor-tool"
+            aria-label="校验"
+            title="校验"
             disabled={busy}
             onClick={() => void act('validate')}
           >
-            <CheckCheck size={16} />
-            校验
+            <CheckCheck size={15} aria-hidden />
+            <span>校验</span>
           </button>
           <button
-            className="button primary"
+            className="editor-tool editor-run"
+            aria-label="执行"
+            title="执行"
             disabled={busy}
             onClick={() => void act('run')}
           >
-            <Play size={16} />
-            执行
+            <Play size={15} aria-hidden />
+            <span>执行</span>
           </button>
         </div>
       </header>
@@ -301,51 +480,59 @@ export function Editor({
           )}
         </div>
       )}
-      <fieldset disabled={busy} className="editor-workspace">
-        <aside className="palette">
-          <h2>添加节点</h2>
-          <p>拖入画布，或点击添加</p>
+      <fieldset
+        disabled={busy}
+        className="editor-workspace"
+        aria-label="DAG 工作区"
+      >
+        <aside className="palette" id="editor-palette" hidden={!paletteOpen}>
+          <div className="editor-panel-heading">
+            <h2>节点库</h2>
+            <button
+              type="button"
+              className="editor-tool editor-panel-close"
+              aria-label="收起节点库"
+              onClick={() => closePanel('palette')}
+            >
+              <X size={14} aria-hidden />
+            </button>
+          </div>
           {[
             {
               type: 'llm',
               label: '模型生成',
               Icon: Sparkles,
-              text: '提示词与模型调用',
             },
             {
               type: 'http',
               label: 'HTTP 请求',
               Icon: Globe,
-              text: '连接外部服务',
             },
-          ].map(({ type, label, Icon, text }) => (
+          ].map(({ type, label, Icon }) => (
             <button
               key={type}
               className="palette-node"
+              title={`点击或拖入画布添加${label}`}
               draggable={!busy}
               onDragStart={(e) =>
                 e.dataTransfer.setData('application/aetherflow', type)
               }
               onClick={() => add(type)}
             >
-              <Icon size={19} />
+              <Icon size={15} aria-hidden />
               <strong>{label}</strong>
-              <small>{text}</small>
-              <Plus size={13} />
+              <Plus size={13} aria-hidden />
             </button>
           ))}
-          <div className="palette-note">
-            从节点右侧连接点拖向下一节点左侧，建立执行依赖。
-          </div>
           <button
-            className="text-button"
+            className="palette-node editor-definition"
             onClick={() => {
               setRaw(JSON.stringify(serialize(base, nodes, edges), null, 2))
               setModal('json')
             }}
           >
-            <Code2 size={15} />
-            编辑定义 JSON
+            <Code2 size={15} aria-hidden />
+            <span>定义 JSON</span>
           </button>
         </aside>
         <div
@@ -363,11 +550,7 @@ export function Editor({
           }}
         >
           <div className="canvas-label">
-            <span className="live-dot" />
-            DAG 编辑器{' '}
-            <span>
-              {nodes.length} 个节点 · {edges.length} 条依赖
-            </span>
+            {nodes.length} 个节点 <span>·</span> {edges.length} 条依赖
           </div>
           <ReactFlow
             colorMode="dark"
@@ -391,7 +574,10 @@ export function Editor({
               if (changes.some((c) => c.type === 'remove')) touch()
             }}
             onConnect={connect}
-            onNodeClick={(_, n) => setSelected(n.id)}
+            onNodeClick={(_, n) => {
+              setSelected(n.id)
+              if (narrow) showPanel('inspector', true)
+            }}
             onPaneClick={() => setSelected(undefined)}
             fitView
             minZoom={0.3}
@@ -399,10 +585,10 @@ export function Editor({
             deleteKeyCode={busy ? null : ['Backspace', 'Delete']}
           >
             <Background gap={22} size={1} />
-            <Controls showInteractive={false} />
+            <Controls position="bottom-left" showInteractive={false} />
           </ReactFlow>
           <button
-            className="canvas-arrange button secondary small"
+            className="canvas-arrange editor-tool"
             onClick={() => {
               const arranged = arrange(serialize(base, nodes, edges))
               setNodes(arranged.nodes)
@@ -416,49 +602,60 @@ export function Editor({
         </div>
         <form
           className="inspector"
+          id="editor-inspector"
+          hidden={!inspectorOpen}
           ref={form}
           onSubmit={(e) => e.preventDefault()}
           key={`${selected || 'workflow'}-${jsonRevision}`}
         >
-          <div className="inspector-heading">
+          <div className="editor-panel-heading">
             <div>
-              <h2>{node ? '节点配置' : '工作流配置'}</h2>
-              <p className="inspector-subtitle">
-                {node ? `正在编辑 ${node.id}` : '选择节点以编辑节点配置'}
-              </p>
+              <h2>{node ? '节点属性' : '工作流配置'}</h2>
+              {node && (
+                <p className="inspector-subtitle" title={node.id}>
+                  {node.id}
+                </p>
+              )}
             </div>
-            {node && (
+            <div className="editor-tools">
+              {node && (
+                <button
+                  type="button"
+                  className="editor-tool danger"
+                  aria-label="删除选中节点"
+                  onClick={() => {
+                    setNodes((all) => all.filter((n) => n.id !== selected))
+                    setEdges((all) =>
+                      all.filter(
+                        (e) => e.source !== selected && e.target !== selected,
+                      ),
+                    )
+                    setSelected(undefined)
+                    setInvalidFields((all) =>
+                      Object.fromEntries(
+                        Object.entries(all).filter(
+                          ([key]) => !key.startsWith(`${selected}:`),
+                        ),
+                      ),
+                    )
+                    touch()
+                  }}
+                >
+                  <Trash2 size={16} />
+                </button>
+              )}
               <button
                 type="button"
-                className="icon-button danger"
-                aria-label="删除选中节点"
-                onClick={() => {
-                  setNodes((all) => all.filter((n) => n.id !== selected))
-                  setEdges((all) =>
-                    all.filter(
-                      (e) => e.source !== selected && e.target !== selected,
-                    ),
-                  )
-                  setSelected(undefined)
-                  setInvalidFields((all) =>
-                    Object.fromEntries(
-                      Object.entries(all).filter(
-                        ([key]) => !key.startsWith(`${selected}:`),
-                      ),
-                    ),
-                  )
-                  touch()
-                }}
+                className="editor-tool editor-panel-close"
+                aria-label="收起配置面板"
+                onClick={() => closePanel('inspector')}
               >
-                <Trash2 size={16} />
+                <X size={14} aria-hidden />
               </button>
-            )}
+            </div>
           </div>
           {node ? (
             <>
-              <Field label="节点标识">
-                <input value={node.id} readOnly />
-              </Field>
               <Field label="节点类型">
                 <input value={node.data.definition.type} readOnly />
               </Field>
@@ -533,7 +730,7 @@ export function Editor({
                   </Field>
                   <Field label="提示词">
                     <textarea
-                      rows={7}
+                      rows={5}
                       required
                       value={node.data.definition.prompt || ''}
                       onChange={(e) => patch({ prompt: e.target.value })}
@@ -541,7 +738,7 @@ export function Editor({
                   </Field>
                   <Field label="系统提示词">
                     <textarea
-                      rows={3}
+                      rows={2}
                       value={node.data.definition.system_prompt || ''}
                       onChange={(e) => patch({ system_prompt: e.target.value })}
                     />
@@ -622,9 +819,6 @@ export function Editor({
                   }}
                 />
               </Field>
-              <p className="inspector-hint">
-                点击画布中的节点，编辑提示词、请求与输入绑定。画布位置保存在此浏览器中。
-              </p>
             </>
           )}
         </form>
