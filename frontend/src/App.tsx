@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import {
   Activity,
   BookOpen,
   ArrowUpRight,
   GitBranch,
+  GitCompare,
   History,
   ScanSearch,
 } from 'lucide-react'
@@ -15,6 +16,27 @@ import { canLeave } from './navigation'
 import { api } from './api'
 import { useResource } from './hooks'
 import { RunDetail, Runs, ServiceStatus, Workflows } from './Pages'
+const ComponentCompare = lazy(
+  () => import('./features/components/pages/ComponentCompare'),
+)
+const compareRoute = /^\/components(?:\/([^/?]+))?\/compare(?:\?(.*))?$/
+
+function currentPath() {
+  const direct = location.pathname + location.search
+  return (
+    location.hash.slice(1) ||
+    (compareRoute.test(direct) ? direct : '/workflows')
+  )
+}
+
+function decodeComponent(value: string) {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return ''
+  }
+}
+
 function DraftEditor({
   id,
   navigate,
@@ -29,10 +51,10 @@ function DraftEditor({
   return <Editor draft={resource.data} navigate={navigate} />
 }
 export default function App() {
-  const [path, setPath] = useState(location.hash.slice(1) || '/workflows')
+  const [path, setPath] = useState(currentPath)
   useEffect(() => {
     const change = () => {
-      const next = location.hash.slice(1) || '/workflows'
+      const next = currentPath()
       if (next !== path && !canLeave()) {
         history.replaceState(null, '', `#${path}`)
         return
@@ -40,13 +62,19 @@ export default function App() {
       setPath(next)
     }
     window.addEventListener('hashchange', change)
-    return () => window.removeEventListener('hashchange', change)
+    window.addEventListener('popstate', change)
+    return () => {
+      window.removeEventListener('hashchange', change)
+      window.removeEventListener('popstate', change)
+    }
   }, [path])
   const navigate = (next: string) => {
     location.hash = next
   }
-  const section =
-    path === '/analysis' || path === '/knowledge'
+  const compare = path.match(compareRoute)
+  const section = compare
+    ? '/components/compare'
+    : path === '/analysis' || path === '/knowledge'
       ? path
       : path.startsWith('/runs')
         ? '/runs'
@@ -70,6 +98,11 @@ export default function App() {
         <nav>
           {[
             { path: '/analysis', label: '技术分析', Icon: ScanSearch },
+            {
+              path: '/components/compare',
+              label: '版本对比',
+              Icon: GitCompare,
+            },
             { path: '/knowledge', label: '我的知识库', Icon: BookOpen },
             { path: '/workflows', label: '工作流', Icon: GitBranch },
             { path: '/runs', label: '执行记录', Icon: History },
@@ -101,10 +134,24 @@ export default function App() {
         </div>
       </aside>
       <main
-        key={path}
-        className={path.startsWith('/workflows/') ? 'main editor-main' : 'main'}
+        key={compare ? path.split('?')[0] : path}
+        className={
+          compare
+            ? 'main compare-route'
+            : path.startsWith('/workflows/')
+              ? 'main editor-main'
+              : 'main'
+        }
       >
-        {path === '/analysis' ? (
+        {compare ? (
+          <Suspense fallback={<Loading label="正在加载版本对比" />}>
+            <ComponentCompare
+              repo={decodeComponent(compare[1] || '')}
+              search={compare[2] || ''}
+              navigate={navigate}
+            />
+          </Suspense>
+        ) : path === '/analysis' ? (
           <Analysis navigate={navigate} />
         ) : path === '/knowledge' ? (
           <Knowledge />
