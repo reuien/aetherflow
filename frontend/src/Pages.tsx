@@ -1,3 +1,5 @@
+import { KnowledgeAnswer, useKnowledgeAnalysis } from './KnowledgeAnswer'
+import { knowledgeRequest } from './knowledgeLibrary'
 import { useState } from 'react'
 import { analysisCoverage, collectedEvidence } from './analysisEvidence'
 import { CitedReport, EvidenceList } from './EvidenceView'
@@ -291,6 +293,7 @@ export function RunDetail({ id }: { id: string }) {
   const [exportBusy, setExportBusy] = useState(false)
   const [archiveBusy, setArchiveBusy] = useState(false)
   const [archived, setArchived] = useState(false)
+  const continuation = useKnowledgeAnalysis()
   const [reportArchive, setReportArchive] = useState<'saving' | 'saved'>()
   if (!live.run)
     return live.error ? (
@@ -477,7 +480,51 @@ export function RunDetail({ id }: { id: string }) {
                 </li>
               ))}
             </ul>
-            {evidence.length > 0 && <EvidenceList sources={evidence} />}
+            {evidence.length > 0 && (
+              <details open={run.status === 'FAILED'}>
+                <summary>查看已获取资料 · {evidence.length} 项</summary>
+                <EvidenceList sources={evidence} />
+              </details>
+            )}
+            {run.status === 'FAILED' &&
+              evidence.length > 0 &&
+              coverage.some(
+                (item) => run.state?.nodes?.[item.node]?.status === 'FAILED',
+              ) && (
+                <div>
+                  <button
+                    className="button secondary small"
+                    disabled={continuation.busy || !!continuation.answer}
+                    onClick={() => {
+                      const gaps = coverage
+                        .filter((item) => item.status !== '已获取')
+                        .map((item) => item.title + ' · ' + item.status)
+                        .join('、')
+                      const question =
+                        '生成局部' +
+                        workflowLabel(run.workflow) +
+                        '报告。仅依据已获取的资料，明确记录覆盖缺口：' +
+                        gaps
+                      void continuation.start(
+                        () => knowledgeRequest(question, [], { evidence }),
+                        '局部报告 · ' + workflowLabel(run.workflow),
+                        knowledgeRepository({ url: evidence[0]?.url }),
+                      )
+                    }}
+                  >
+                    {continuation.busy
+                      ? '正在提交…'
+                      : '跳过缺失资料，生成局部报告'}
+                  </button>
+                  <ErrorBanner message={continuation.error} />
+                  {continuation.answer && (
+                    <KnowledgeAnswer
+                      key={continuation.answer.id}
+                      {...continuation.answer}
+                    />
+                  )}
+                </div>
+              )}
           </div>
         </section>
       )}
@@ -583,7 +630,9 @@ export function RunDetail({ id }: { id: string }) {
         <pre className="json-output">
           {run.outputs
             ? JSON.stringify(run.outputs, null, 2)
-            : '结果将在节点完成后显示。'}
+            : terminal(run.status)
+              ? '本次运行未返回可用输出。'
+              : '结果将在节点完成后显示。'}
         </pre>
       </section>
       {Object.keys(live.text).length > 0 && (
