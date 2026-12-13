@@ -115,6 +115,7 @@ export function CitationDrawer({
   }
   if (
     url &&
+    source?.located &&
     citation.line_start !== undefined &&
     citation.line_end !== undefined &&
     /^\/[^/]+\/[^/]+\/blob\//.test(url.pathname)
@@ -123,11 +124,13 @@ export function CitationDrawer({
       citation.line_start === citation.line_end
         ? `L${citation.line_start}`
         : `L${citation.line_start}-L${citation.line_end}`
-  const excerpt = source?.located ? source.source.text.slice(source.start, source.end) : citation.chunk_text || ''
+  const excerpt = source?.located
+    ? source.source.text.slice(source.start, source.end)
+    : citation.chunk_text || ''
   const documentTitle = [
     citation.doc_name,
-    location,
-    citation.char_start !== undefined
+    source?.located ? location : '位置未验证',
+    source?.located && citation.char_start !== undefined
       ? `字符 [${citation.char_start}, ${citation.char_end})`
       : undefined,
   ]
@@ -192,9 +195,12 @@ export function CitationDrawer({
           {citation.doc_name}
         </p>
         <div className="source-location">
-          {source && !source.located && <span>引用位置不可验证，仅展示来源与已有片段</span>}
+          {source && !source.located && (
+            <span>引用位置不可验证，仅展示来源与已有片段</span>
+          )}
           {source?.located && location && <span>{location}</span>}
-          {citation.char_start !== undefined &&
+          {source?.located &&
+            citation.char_start !== undefined &&
             citation.char_end !== undefined && (
               <span>
                 字符区间 [{citation.char_start}, {citation.char_end})
@@ -256,7 +262,9 @@ export function CitationDrawer({
                   try {
                     await saveKnowledge([
                       {
-                        id: `citation:${source.source.id}:${source.start}:${source.end}`,
+                        id: source.located
+                          ? `citation:${source.source.id}:${source.start}:${source.end}`
+                          : `citation:${source.source.id}:excerpt:${crypto.randomUUID()}`,
                         title: documentTitle,
                         text: excerpt,
                         date: new Date().toISOString(),
@@ -312,7 +320,12 @@ export function CitationDrawer({
           </div>
         ) : source ? (
           view === 'preview' ? (
-            <SourcePreview text={source.source.text} markdown={markdown} start={source.start} end={source.end} />
+            <SourcePreview
+              text={source.source.text}
+              markdown={markdown}
+              start={source.start}
+              end={source.end}
+            />
           ) : view === 'raw' ? (
             <OriginalSource
               text={source.source.text}

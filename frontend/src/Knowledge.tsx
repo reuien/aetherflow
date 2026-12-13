@@ -414,7 +414,12 @@ export function Knowledge({ repository }: { repository?: RepositoryContext }) {
                             ) : (
                               title
                             )}
-                            {text && <details><summary>查看当时的资料</summary><pre>{text}</pre></details>}
+                            {text && (
+                              <details>
+                                <summary>查看当时的资料</summary>
+                                <pre>{text}</pre>
+                              </details>
+                            )}
                           </li>
                         ))}
                       </ul>

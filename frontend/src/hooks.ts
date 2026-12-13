@@ -113,17 +113,22 @@ export function useLiveRun(id: string) {
   const [events, setEvents] = useState<RuntimeEvent[]>([])
   const [text, setText] = useState<Record<string, string>>({})
   const [revision, setRevision] = useState(0)
+  const stream = useRef({ id, fragments: {} as Record<string, string> })
   useEffect(() => {
+    if (stream.current.id !== id) stream.current = { id, fragments: {} }
     const abort = new AbortController()
     let source: EventSource | undefined
     let poll: ReturnType<typeof setTimeout> | undefined
     let flush: ReturnType<typeof setTimeout> | undefined
     const pending: RuntimeEvent[] = []
-    const fragments: Record<string, string> = {}
-    let total = 0
+    const fragments = stream.current.fragments
+    let total = Object.values(fragments).reduce(
+      (sum, value) => sum + value.length,
+      0,
+    )
     let finished = false
     setEvents([])
-    setText({})
+    setText({ ...fragments })
     setError('')
     const commit = () => {
       if (abort.signal.aborted) return

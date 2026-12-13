@@ -68,7 +68,10 @@ export function saveKnowledge(documents: KnowledgeDocument[]) {
       for (const document of documents) {
         const next = {
           ...document,
-          text: document.kind === 'answer' ? document.text : document.text.slice(0, MAX_DOCUMENT_LENGTH),
+          text:
+            document.kind === 'answer'
+              ? document.text
+              : document.text.slice(0, MAX_DOCUMENT_LENGTH),
         }
         if (document.kind !== 'answer') {
           store.put(next)
@@ -77,13 +80,13 @@ export function saveKnowledge(documents: KnowledgeDocument[]) {
         const previous = store.get(document.id)
         previous.onsuccess = () => {
           const existing = previous.result as KnowledgeDocument | undefined
-          // The run view may have fewer citations than the original answer view.
-          store.put(
-            (existing?.sources?.length ?? 0) >= (next.sources?.length ?? 0) &&
-              existing
-              ? existing
-              : next,
+          const sources = new Map(
+            existing?.sources?.map((source) => [source.id, source]),
           )
+          for (const source of next.sources ?? []) {
+            sources.set(source.id, { ...sources.get(source.id), ...source })
+          }
+          store.put({ ...existing, ...next, sources: [...sources.values()] })
         }
       }
       finish(undefined)

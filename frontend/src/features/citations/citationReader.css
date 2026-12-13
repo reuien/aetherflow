@@ -101,4 +101,8 @@ div.source-preview {
   background: var(--secondary);
 }
 
-.source-preview [data-citation-focus] { border-inline-start: 2px solid currentColor; padding-inline-start: .65rem; scroll-margin-block: 1rem; }
+.source-preview [data-citation-focus] {
+  border-inline-start: 2px solid currentColor;
+  padding-inline-start: 0.65rem;
+  scroll-margin-block: 1rem;
+}
