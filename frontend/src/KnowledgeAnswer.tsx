@@ -75,7 +75,10 @@ export function KnowledgeAnswer({
 }) {
   const live = useLiveRun(id)
   const run = live.run
-  const report = run?.status === 'SUCCESS' ? run.outputs?.report : undefined
+  const final = run?.outputs?.report
+  const fragment = Object.entries(live.text).filter(([key]) => key.startsWith('report · attempt ')).at(-1)?.[1]
+  const report = typeof final === 'string' && final.trim() ? final : fragment
+  const partial = !!report && report !== final
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [saveError, setSaveError] = useState('')
@@ -89,7 +92,7 @@ export function KnowledgeAnswer({
           <a className="text-button" href={`#/runs/${encodeURIComponent(id)}`}>
             执行记录
           </a>
-          {typeof report === 'string' && !!report.trim() && (
+          {typeof report === 'string' && !!report.trim() && run && terminal(run.status) && (
             <button
               className="button secondary small"
               type="button"
@@ -101,7 +104,7 @@ export function KnowledgeAnswer({
                   await saveKnowledge([
                     {
                       id: `${id}:answer`,
-                      title,
+                      title: partial ? title + ' · 部分回答' : title,
                       text: report,
                       date: run?.completed_at || new Date().toISOString(),
                       runId: id,
@@ -110,7 +113,7 @@ export function KnowledgeAnswer({
                       url: sources[0]?.url ?? evidence[0]?.url,
                       sources: evidence.map(({ id, title, url }) => ({
                         id,
-                        title,
+                        title: partial ? title + ' · 部分回答' : title,
                         url,
                       })),
                     },
@@ -133,6 +136,8 @@ export function KnowledgeAnswer({
         message={live.error || saveError || (run ? analysisFailure(run) : '')}
         onRetry={live.error ? live.reload : undefined}
       />
+      {partial && <p role="status" className="muted">{run && terminal(run.status) ? '未取得完整回答，已保留收到的正文。' : live.connection + ' · 显示已收到的正文'}</p>}
+      {report && !/\[S\d+\]/.test(report) && <p className="muted">正文未标明引用，随附本次输入资料供核对。</p>}
       {typeof report === 'string' && report.trim() ? (
         <CitedReport text={report} sources={evidence} />
       ) : (!run || !terminal(run.status)) && !live.error ? (

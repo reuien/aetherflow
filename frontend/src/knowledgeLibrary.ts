@@ -17,7 +17,7 @@ export interface KnowledgeDocument {
   runId?: string
   repo?: string
   kind?: 'note' | 'source' | 'answer'
-  sources?: Pick<Evidence, 'id' | 'title' | 'url'>[]
+  sources?: (Pick<Evidence, 'id' | 'title' | 'url'> & { text?: string })[]
 }
 
 export function knowledgeRepository(

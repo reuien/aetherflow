@@ -68,7 +68,7 @@ export function saveKnowledge(documents: KnowledgeDocument[]) {
       for (const document of documents) {
         const next = {
           ...document,
-          text: document.text.slice(0, MAX_DOCUMENT_LENGTH),
+          text: document.kind === 'answer' ? document.text : document.text.slice(0, MAX_DOCUMENT_LENGTH),
         }
         if (document.kind !== 'answer') {
           store.put(next)

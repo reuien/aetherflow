@@ -404,7 +404,7 @@ export function Knowledge({ repository }: { repository?: RepositoryContext }) {
                         className="knowledge-references"
                         aria-label="报告来源"
                       >
-                        {document.sources.map(({ id, title, url }) => (
+                        {document.sources.map(({ id, title, url, text }) => (
                           <li key={id}>
                             [{id}]{' '}
                             {url ? (
@@ -414,6 +414,7 @@ export function Knowledge({ repository }: { repository?: RepositoryContext }) {
                             ) : (
                               title
                             )}
+                            {text && <details><summary>查看当时的资料</summary><pre>{text}</pre></details>}
                           </li>
                         ))}
                       </ul>
