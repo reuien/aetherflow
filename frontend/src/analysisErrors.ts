@@ -4,6 +4,7 @@ const stages: Record<string, string> = {
   project: '获取仓库信息',
   readme: '获取 README',
   release: '获取 Release 发布说明',
+  baseline: '获取起始版本资料',
   report: '生成分析报告',
 }
 

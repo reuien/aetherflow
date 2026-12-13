@@ -1,5 +1,7 @@
 import type { Evidence } from './analysisEvidence'
 import type { Definition } from './types'
+import { buildAnalysis } from './analysisWorkflows'
+import { githubRepoId, type RepositoryContext } from './repositoryContext'
 
 export const MAX_DOCUMENTS = 100
 export const MAX_DOCUMENT_LENGTH = 32_000
@@ -13,6 +15,24 @@ export interface KnowledgeDocument {
   date: string
   url?: string
   runId?: string
+  repo?: string
+  kind?: 'note' | 'source' | 'answer'
+  sources?: Pick<Evidence, 'id' | 'title' | 'url'>[]
+}
+
+export function knowledgeRepository(
+  document: Pick<KnowledgeDocument, 'repo' | 'url'>,
+) {
+  if (document.repo && githubRepoId(document.repo)) return document.repo
+  try {
+    const url = new URL(document.url ?? '')
+    const repo = url.pathname.split('/').slice(1, 3).join('/')
+    return url.origin === 'https://github.com' && githubRepoId(repo)
+      ? repo
+      : undefined
+  } catch {
+    return undefined
+  }
 }
 
 interface Match {
@@ -117,12 +137,54 @@ export function knowledgeEvidence(matches: Match[]): Evidence[] {
 export function knowledgeRequest(
   question: string,
   matches: Match[],
+  options: { evidence?: Evidence[]; repository?: RepositoryContext } = {},
 ): {
   definition: Definition
   input: Record<string, string>
 } {
-  if (!question.trim() || !matches.length)
+  const evidence = [...(options.evidence ?? []), ...knowledgeEvidence(matches)]
+    .slice(0, 6)
+    .map((item, index) => ({
+      ...item,
+      id: `S${index + (options.repository ? 5 : 1)}`,
+      text: item.text.slice(0, 4000),
+    }))
+  if (!question.trim() || (!evidence.length && !options.repository))
     throw new Error('请填写问题并确认知识库中有相关资料。')
+  if (options.repository) {
+    const { repo, from, to } = options.repository
+    const repoUrl = `https://github.com/${repo}`
+    const versionUrl = (tag: string) =>
+      `${repoUrl}/releases/tag/${encodeURIComponent(tag)}`
+    const { definition, input } = buildAnalysis(to ? 'release' : 'question', {
+      repo: repoUrl,
+      release: to ? versionUrl(to) : '',
+      baseline:
+        from && to && from !== to ? { url: versionUrl(from) } : undefined,
+      question,
+      background: '',
+      relationship: '技术参考',
+    })
+    const report = definition.nodes?.find(({ id }) => id === 'report')
+    if (!report?.inputs) throw new Error('分析流程缺少报告节点。')
+    definition.input = {
+      ...definition.input,
+      question: 'string',
+      evidence: 'string',
+    }
+    report.inputs.question = { from: 'workflow.question', type: 'string' }
+    report.inputs.evidence = { from: 'workflow.evidence', type: 'string' }
+    report.prompt +=
+      ' 回答 question，结合本次读取的仓库来源与 evidence 中的历史资料。引用每条证据的编号，区分本次读取和历史记录，勿将历史记录当作当前事实。'
+    return {
+      definition,
+      input: {
+        ...input,
+        question: question.trim(),
+        evidence: JSON.stringify(evidence),
+      },
+    }
+  }
   return {
     definition: {
       name: KNOWLEDGE_WORKFLOW,
@@ -147,7 +209,7 @@ export function knowledgeRequest(
     },
     input: {
       question: question.trim(),
-      evidence: JSON.stringify(knowledgeEvidence(matches)),
+      evidence: JSON.stringify(evidence),
     },
   }
 }

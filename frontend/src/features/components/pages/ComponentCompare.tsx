@@ -925,6 +925,7 @@ function Compare({
           key={`${source.citation.doc_id}:${source.citation.line_start ?? source.citation.char_start}`}
           citation={source.citation}
           scope={sourceScope}
+          repo={repo}
           onClose={() => setSelectedSource(undefined)}
           load={async (id) =>
             source.document.id === id ? source.document : null

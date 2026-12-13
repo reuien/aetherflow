@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { analysisCoverage, collectedEvidence } from './analysisEvidence'
 import { CitedReport, EvidenceList } from './EvidenceView'
 import { saveKnowledge } from './knowledgeStorage'
-import { KNOWLEDGE_WORKFLOW } from './knowledgeLibrary'
+import { knowledgeRepository, KNOWLEDGE_WORKFLOW } from './knowledgeLibrary'
 import { analysisFailure } from './analysisErrors'
 import { analysisLabels, isAnalysisWorkflow } from './analysisWorkflows'
 import { exportReport, type ReportFormat } from './reportExport'
@@ -291,6 +291,7 @@ export function RunDetail({ id }: { id: string }) {
   const [exportBusy, setExportBusy] = useState(false)
   const [archiveBusy, setArchiveBusy] = useState(false)
   const [archived, setArchived] = useState(false)
+  const [reportArchive, setReportArchive] = useState<'saving' | 'saved'>()
   if (!live.run)
     return live.error ? (
       <ErrorBanner message={live.error} onRetry={live.reload} />
@@ -298,11 +299,12 @@ export function RunDetail({ id }: { id: string }) {
       <Loading />
     )
   const run = live.run
-  const analysisError = isAnalysisWorkflow(run.workflow)
-    ? analysisFailure(run)
-    : run.error
+  const fromAnalysis = isAnalysisWorkflow(run.workflow)
+  const fromKnowledge = run.workflow === KNOWLEDGE_WORKFLOW
+  const analysisError =
+    fromAnalysis || fromKnowledge ? analysisFailure(run) : run.error
   const report =
-    isAnalysisWorkflow(run.workflow) && typeof run.outputs?.report === 'string'
+    (fromAnalysis || fromKnowledge) && typeof run.outputs?.report === 'string'
       ? run.outputs.report
       : undefined
   const evidence = isAnalysisWorkflow(run.workflow)
@@ -487,6 +489,50 @@ export function RunDetail({ id }: { id: string }) {
             </h2>
             <div className="report-actions">
               <span className="muted">模型生成 · 请核对原始资料</span>
+              {run.status === 'SUCCESS' && (
+                <button
+                  className="button secondary small"
+                  type="button"
+                  disabled={!!reportArchive}
+                  onClick={async () => {
+                    setReportArchive('saving')
+                    setActionError('')
+                    try {
+                      const url = evidence[0]?.url
+                      const repo = knowledgeRepository({ url })
+                      await saveKnowledge([
+                        {
+                          id: `${run.id}:answer`,
+                          title: [workflowLabel(run.workflow), repo]
+                            .filter(Boolean)
+                            .join(' · '),
+                          text: report,
+                          date: run.completed_at || run.created_at,
+                          runId: run.id,
+                          url,
+                          repo,
+                          kind: 'answer',
+                          sources: evidence.map(({ id, title, url }) => ({
+                            id,
+                            title,
+                            url,
+                          })),
+                        },
+                      ])
+                      setReportArchive('saved')
+                    } catch (error) {
+                      setActionError(errorMessage(error))
+                      setReportArchive(undefined)
+                    }
+                  }}
+                >
+                  {reportArchive === 'saved'
+                    ? '报告已收录'
+                    : reportArchive === 'saving'
+                      ? '收录中…'
+                      : '收录报告'}
+                </button>
+              )}
               <label className="sr-only" htmlFor="report-format">
                 报告导出格式
               </label>
@@ -523,7 +569,11 @@ export function RunDetail({ id }: { id: string }) {
               </button>
             </div>
           </div>
-          <CitedReport text={report} sources={evidence} />
+          {evidence.length ? (
+            <CitedReport text={report} sources={evidence} />
+          ) : (
+            <div className="analysis-report">{report}</div>
+          )}
         </section>
       )}
       <section className="panel">

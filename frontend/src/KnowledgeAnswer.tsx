@@ -1,0 +1,156 @@
+import { useRef, useState } from 'react'
+import { api, errorMessage, terminal } from './api'
+import { analysisFailure } from './analysisErrors'
+import {
+  analysisSubmissionKey,
+  clearAnalysisSubmission,
+} from './analysisSubmission'
+import { collectedEvidence, type Evidence } from './analysisEvidence'
+import { ErrorBanner, Loading, StatusBadge } from './components'
+import { CitedReport, EvidenceList } from './EvidenceView'
+import { useLiveRun } from './hooks'
+import { saveKnowledge } from './knowledgeStorage'
+import type { knowledgeRequest } from './knowledgeLibrary'
+
+export function useKnowledgeAnalysis() {
+  const pending = useRef<
+    Awaited<ReturnType<typeof analysisSubmissionKey>> | undefined
+  >(undefined)
+  const submitting = useRef(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [answer, setAnswer] = useState<{
+    id: string
+    sources: Evidence[]
+    title: string
+    repo?: string
+  }>()
+
+  async function start(
+    makeRequest: () => ReturnType<typeof knowledgeRequest>,
+    title: string,
+    repo?: string,
+  ) {
+    if (submitting.current) return
+    submitting.current = true
+    setBusy(true)
+    setError('')
+    setAnswer(undefined)
+    try {
+      const { definition, input } = makeRequest()
+      pending.current = await analysisSubmissionKey(
+        JSON.stringify({ definition, input }),
+        pending.current,
+      )
+      const result = await api.submit(definition, input, pending.current.key)
+      if (!result?.run?.id)
+        throw new Error('服务未确认执行结果，请查看执行记录后重试。')
+      clearAnalysisSubmission(pending.current.digest)
+      pending.current = undefined
+      const sources = JSON.parse(input.evidence) as Evidence[]
+      setAnswer({ id: result.run.id, sources, title, repo })
+    } catch (error) {
+      setError(errorMessage(error))
+    } finally {
+      submitting.current = false
+      setBusy(false)
+    }
+  }
+
+  return { busy, error, answer, start }
+}
+
+export function KnowledgeAnswer({
+  id,
+  sources,
+  title,
+  repo,
+  onArchive,
+}: {
+  id: string
+  sources: Evidence[]
+  title: string
+  repo?: string
+  onArchive?: () => void
+}) {
+  const live = useLiveRun(id)
+  const run = live.run
+  const report = run?.status === 'SUCCESS' ? run.outputs?.report : undefined
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const evidence = [...(run ? collectedEvidence(run) : []), ...sources]
+
+  return (
+    <section className="knowledge-answer">
+      <div className="knowledge-bar">
+        <h2>分析结果 {run && <StatusBadge status={run.status} />}</h2>
+        <div className="knowledge-actions">
+          <a className="text-button" href={`#/runs/${encodeURIComponent(id)}`}>
+            执行记录
+          </a>
+          {typeof report === 'string' && !!report.trim() && (
+            <button
+              className="button secondary small"
+              type="button"
+              disabled={saving || saved}
+              onClick={async () => {
+                setSaving(true)
+                setSaveError('')
+                try {
+                  await saveKnowledge([
+                    {
+                      id: `${id}:answer`,
+                      title,
+                      text: report,
+                      date: run?.completed_at || new Date().toISOString(),
+                      runId: id,
+                      repo,
+                      kind: 'answer',
+                      url: sources[0]?.url ?? evidence[0]?.url,
+                      sources: evidence.map(({ id, title, url }) => ({
+                        id,
+                        title,
+                        url,
+                      })),
+                    },
+                  ])
+                  setSaved(true)
+                  onArchive?.()
+                } catch (error) {
+                  setSaveError(errorMessage(error))
+                } finally {
+                  setSaving(false)
+                }
+              }}
+            >
+              {saved ? '已收录' : saving ? '收录中…' : '收录分析结果'}
+            </button>
+          )}
+        </div>
+      </div>
+      <ErrorBanner
+        message={live.error || saveError || (run ? analysisFailure(run) : '')}
+        onRetry={live.error ? live.reload : undefined}
+      />
+      {typeof report === 'string' && report.trim() ? (
+        <CitedReport text={report} sources={evidence} />
+      ) : (!run || !terminal(run.status)) && !live.error ? (
+        <Loading label="正在生成分析结果" />
+      ) : run?.status === 'SUCCESS' ? (
+        <p className="muted">本次运行没有返回分析内容。</p>
+      ) : run?.status === 'CANCELLED' ? (
+        <p className="muted">本次分析已取消。</p>
+      ) : null}
+      {evidence.length > 0 && (
+        <details
+          className="knowledge-answer-sources"
+          open={typeof report === 'string'}
+        >
+          <summary>本次引用 · {evidence.length} 项</summary>
+          <EvidenceList sources={evidence} />
+        </details>
+      )}
+    </section>
+  )
+}

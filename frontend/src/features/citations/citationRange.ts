@@ -9,6 +9,17 @@ export interface CitationData {
   score?: number
 }
 
+export function sourceLines(text: string) {
+  const lines: Array<{ start: number; end: number }> = []
+  let start = 0
+  for (const newline of text.matchAll(/\r\n|\r|\n/g)) {
+    lines.push({ start, end: newline.index })
+    start = newline.index + newline[0].length
+  }
+  lines.push({ start, end: text.length })
+  return lines
+}
+
 function validRange(start: number, end: number, max: number) {
   return (
     Number.isSafeInteger(start) &&
@@ -36,20 +47,14 @@ export function resolveCitation(
   const hasLines = line_start !== undefined || line_end !== undefined
   let lineRange: [number, number] | undefined
   if (hasLines) {
-    const starts = [0]
-    const ends: number[] = []
-    for (const match of text.matchAll(/\r\n|\r|\n/g)) {
-      ends.push(match.index)
-      starts.push(match.index + match[0].length)
-    }
-    ends.push(text.length)
+    const lines = sourceLines(text)
     if (
       line_start === undefined ||
       line_end === undefined ||
-      !validRange(line_start - 1, line_end, starts.length)
+      !validRange(line_start - 1, line_end, lines.length)
     )
       throw new Error('引用行号不在原文范围内。')
-    lineRange = [starts[line_start - 1], ends[line_end - 1]]
+    lineRange = [lines[line_start - 1].start, lines[line_end - 1].end]
   }
   if (hasChars) {
     if (

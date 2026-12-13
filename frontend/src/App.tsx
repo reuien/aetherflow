@@ -161,7 +161,7 @@ export default function App() {
             onRepository={selectRepository}
           />
         ) : path === '/knowledge' ? (
-          <Knowledge />
+          <Knowledge repository={context} />
         ) : path === '/workflows/new' ? (
           <Editor navigate={navigate} />
         ) : path.startsWith('/workflows/') ? (

@@ -380,7 +380,6 @@
 }
 .compare-drawer[open] {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
 }
 .compare-drawer::backdrop {
   background: #000a;
@@ -389,25 +388,9 @@
   overflow: auto;
   padding: 13px;
 }
-.compare-drawer-body .compare-document-name {
-  color: var(--foreground);
-  font-size: 13px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
 .compare-drawer-body p {
   margin: 0 0 6px;
   color: var(--muted-foreground);
-}
-.compare-original {
-  margin: 10px 0 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.6;
-}
-.compare-original mark {
-  background: #ffe0a0;
-  color: #261303;
 }
 @media (max-width: 900px) {
   .compare-columns {

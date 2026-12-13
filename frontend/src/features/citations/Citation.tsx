@@ -1,7 +1,14 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, Quote, X } from 'lucide-react'
 import { resolveCitation, type CitationData } from './citationRange'
+import { OriginalSource, SourcePreview } from './SourceReader'
+import { KnowledgeAnswer, useKnowledgeAnalysis } from '../../KnowledgeAnswer'
+import { knowledgeRequest } from '../../knowledgeLibrary'
+import { saveKnowledge } from '../../knowledgeStorage'
+import { ErrorBanner, Loading } from '../../components'
+import { errorMessage } from '../../api'
+import './citationReader.css'
 
 export type CitationDocument = {
   id: string
@@ -41,14 +48,20 @@ export function CitationDrawer({
   scope,
   load,
   onClose,
+  repo,
 }: {
   citation: CitationData
   scope: string
   load: CitationLoader
   onClose: () => void
+  repo?: string
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const mark = useRef<HTMLElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  const [view, setView] = useState<'raw' | 'preview' | 'analysis'>('raw')
+  const analysis = useKnowledgeAnalysis()
+  const [archive, setArchive] = useState<'saving' | 'saved'>()
+  const [archiveError, setArchiveError] = useState('')
   const document = useQuery({
     queryKey: [
       'citation-original',
@@ -76,10 +89,14 @@ export function CitationDrawer({
     return () => element?.close()
   }, [])
   const source = document.data
-  useEffect(() => {
-    if (source)
-      mark.current?.scrollIntoView({ block: 'center', inline: 'nearest' })
-  }, [source])
+  const startLine = citation.line_start
+  const endLine = citation.line_end
+  const location =
+    startLine !== undefined && endLine !== undefined
+      ? startLine === endLine
+        ? `第 ${startLine} 行`
+        : `第 ${startLine}–${endLine} 行`
+      : undefined
   let url: URL | undefined
   try {
     const candidate = new URL(source?.source.url || '')
@@ -98,7 +115,53 @@ export function CitationDrawer({
     citation.line_end !== undefined &&
     /^\/[^/]+\/[^/]+\/blob\//.test(url.pathname)
   )
-    url.hash = `L${citation.line_start}-L${citation.line_end}`
+    url.hash =
+      citation.line_start === citation.line_end
+        ? `L${citation.line_start}`
+        : `L${citation.line_start}-L${citation.line_end}`
+  const excerpt = source?.source.text.slice(source.start, source.end) ?? ''
+  const documentTitle = [
+    citation.doc_name,
+    location,
+    citation.char_start !== undefined
+      ? `字符 [${citation.char_start}, ${citation.char_end})`
+      : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const markdown =
+    !!source &&
+    (/\.md(?:own)?$/i.test(source.source.name) ||
+      (url?.hostname === 'github.com' &&
+        url.pathname.includes('/releases/tag/')))
+  function switchView(next: typeof view) {
+    body.current?.scrollTo(0, 0)
+    setView(next)
+  }
+  function analyzeExcerpt() {
+    switchView('analysis')
+    void analysis.start(
+      () =>
+        knowledgeRequest(
+          '根据当前引用分析升级影响、适用条件和迁移验证步骤。若片段不足以判断，请说明还需要哪些证据。',
+          [],
+          {
+            evidence: [
+              {
+                id: 'S1',
+                title:
+                  documentTitle +
+                  (excerpt.length > 4000 ? ' · 前 4000 字符' : ''),
+                text: excerpt,
+                url: url?.href,
+              },
+            ],
+          },
+        ),
+      `升级影响 · ${documentTitle}`,
+      repo,
+    )
+  }
   return (
     <dialog
       className="compare-drawer"
@@ -120,30 +183,111 @@ export function CitationDrawer({
           <X size={16} />
         </button>
       </header>
-      <div className="compare-drawer-body">
-        <p className="compare-document-name">{citation.doc_name}</p>
-        {citation.line_start !== undefined &&
-          citation.line_end !== undefined && (
-            <p>
-              第 {citation.line_start}–{citation.line_end} 行
-            </p>
+      <div className="source-doc-heading">
+        <p className="compare-document-name" title={citation.doc_name}>
+          {citation.doc_name}
+        </p>
+        <div className="source-location">
+          {location && <span>{location}</span>}
+          {citation.char_start !== undefined &&
+            citation.char_end !== undefined && (
+              <span>
+                字符区间 [{citation.char_start}, {citation.char_end})
+              </span>
+            )}
+          {url && (
+            <a
+              href={url.href}
+              target="_blank"
+              rel="noreferrer"
+              className="compare-text-link"
+            >
+              在 GitHub 查看 <ArrowUpRight size={14} />
+            </a>
           )}
-        {citation.char_start !== undefined &&
-          citation.char_end !== undefined && (
-            <p>
-              字符区间 [{citation.char_start}, {citation.char_end})
-            </p>
-          )}
-        {url && (
-          <a
-            href={url.href}
-            target="_blank"
-            rel="noreferrer"
-            className="compare-text-link"
-          >
-            在 GitHub 查看 <ArrowUpRight size={14} />
-          </a>
+        </div>
+        {source && (
+          <div className="source-controls">
+            <div
+              role="group"
+              aria-label="证据视图"
+              className="source-view-toggle"
+            >
+              <button
+                type="button"
+                className="compare-filter"
+                aria-pressed={view === 'preview'}
+                onClick={() => switchView('preview')}
+              >
+                排版预览
+              </button>
+              <button
+                type="button"
+                className="compare-filter"
+                aria-pressed={view === 'raw'}
+                onClick={() => switchView('raw')}
+              >
+                原文定位
+              </button>
+              {(analysis.busy || analysis.error || analysis.answer) && (
+                <button
+                  type="button"
+                  className="compare-filter"
+                  aria-pressed={view === 'analysis'}
+                  onClick={() => switchView('analysis')}
+                >
+                  分析结果
+                </button>
+              )}
+            </div>
+            <div className="source-actions">
+              <button
+                type="button"
+                className="text-button"
+                disabled={!!archive || !excerpt.trim()}
+                onClick={async () => {
+                  setArchive('saving')
+                  setArchiveError('')
+                  try {
+                    await saveKnowledge([
+                      {
+                        id: `citation:${source.source.id}:${source.start}:${source.end}`,
+                        title: documentTitle,
+                        text: excerpt,
+                        date: new Date().toISOString(),
+                        url: url?.href,
+                        kind: 'source',
+                        repo,
+                      },
+                    ])
+                    setArchive('saved')
+                  } catch (error) {
+                    setArchiveError(errorMessage(error))
+                    setArchive(undefined)
+                  }
+                }}
+              >
+                {archive === 'saved'
+                  ? '已收录'
+                  : archive === 'saving'
+                    ? '收录中…'
+                    : '收录片段'}
+              </button>
+              <button
+                type="button"
+                className="button primary small"
+                disabled={analysis.busy || !excerpt.trim()}
+                title="将当前引用片段发送给后端和模型"
+                onClick={analyzeExcerpt}
+              >
+                分析升级影响
+              </button>
+            </div>
+          </div>
         )}
+      </div>
+      <div className="compare-drawer-body" ref={body}>
+        <ErrorBanner message={archiveError} />
         {document.isPending ? (
           <div
             className="compare-skeleton"
@@ -162,13 +306,21 @@ export function CitationDrawer({
             </button>
           </div>
         ) : source ? (
-          <pre className="compare-original">
-            {source.source.text.slice(0, source.start)}
-            <mark ref={mark}>
-              {source.source.text.slice(source.start, source.end)}
-            </mark>
-            {source.source.text.slice(source.end)}
-          </pre>
+          view === 'preview' ? (
+            <SourcePreview text={source.source.text} markdown={markdown} />
+          ) : view === 'raw' ? (
+            <OriginalSource
+              text={source.source.text}
+              start={source.start}
+              end={source.end}
+            />
+          ) : analysis.busy ? (
+            <Loading label="正在提交证据分析" />
+          ) : analysis.error ? (
+            <ErrorBanner message={analysis.error} onRetry={analyzeExcerpt} />
+          ) : analysis.answer ? (
+            <KnowledgeAnswer key={analysis.answer.id} {...analysis.answer} />
+          ) : null
         ) : (
           <div className="compare-empty">当前来源未返回可查看的原文。</div>
         )}

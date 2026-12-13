@@ -1,72 +1,77 @@
-import { useRef, useState } from 'react'
-import { api, errorMessage, formatDate, terminal } from './api'
-import { analysisFailure } from './analysisErrors'
+import { useState } from 'react'
+import { BookOpen, Download, Plus, Search } from 'lucide-react'
+import { errorMessage, formatDate } from './api'
+import { readRepositoryMaterial } from './api/versionsApi'
+import { ErrorBanner, Field, Loading } from './components'
+import { useResource } from './hooks'
 import {
-  analysisSubmissionKey,
-  clearAnalysisSubmission,
-} from './analysisSubmission'
-import type { Evidence } from './analysisEvidence'
-import { ErrorBanner, Field, Loading, StatusBadge } from './components'
-import { CitedReport, EvidenceList } from './EvidenceView'
-import { useLiveRun, useResource } from './hooks'
-import {
-  knowledgeEvidence,
+  knowledgeRepository,
   knowledgeRequest,
   MAX_DOCUMENT_LENGTH,
   retrieveKnowledge,
+  type KnowledgeDocument,
 } from './knowledgeLibrary'
 import {
   listKnowledge,
   removeKnowledge,
   saveKnowledge,
 } from './knowledgeStorage'
+import { KnowledgeAnswer, useKnowledgeAnalysis } from './KnowledgeAnswer'
+import type { RepositoryContext } from './repositoryContext'
+import './knowledge.css'
 
-function KnowledgeAnswer({ id, sources }: { id: string; sources: Evidence[] }) {
-  const live = useLiveRun(id)
-  const run = live.run
-  const report = run?.status === 'SUCCESS' ? run.outputs?.report : undefined
-  return (
-    <section className="panel">
-      <div className="section-header">
-        <h2>知识库回答 {run && <StatusBadge status={run.status} />}</h2>
-        <a className="text-button" href={`#/runs/${encodeURIComponent(id)}`}>
-          查看执行记录
-        </a>
-      </div>
-      <div className="analysis-sources">
-        <ErrorBanner
-          message={live.error || (run ? analysisFailure(run) : '')}
-          onRetry={live.error ? live.reload : undefined}
-        />
-        {typeof report === 'string' && report.trim() ? (
-          <CitedReport text={report} sources={sources} />
-        ) : (!run || !terminal(run.status)) && !live.error ? (
-          <Loading label="正在生成回答" />
-        ) : (
-          run?.status === 'SUCCESS' && <p>这次运行没有返回回答。</p>
-        )}
-        <h3>本次引用范围</h3>
-        <EvidenceList sources={sources} />
-      </div>
-    </section>
-  )
-}
+type Scope = 'library' | 'combined' | 'repository'
+const kindLabels = { note: '笔记', source: '原始资料', answer: '分析结果' }
+const documentKind = (document: KnowledgeDocument) =>
+  document.kind ?? (document.id.startsWith('note:') ? 'note' : 'source')
 
-export function Knowledge() {
+export function Knowledge({ repository }: { repository?: RepositoryContext }) {
   const library = useResource('personal-knowledge', listKnowledge)
+  const analysis = useKnowledgeAnalysis()
+  const [scope, setScope] = useState<Scope>(repository ? 'combined' : 'library')
   const [question, setQuestion] = useState('')
   const [title, setTitle] = useState('')
   const [note, setNote] = useState('')
+  const [noteOpen, setNoteOpen] = useState(false)
+  const [repoFilter, setRepoFilter] = useState('')
+  const [kindFilter, setKindFilter] = useState('')
+  const [keyword, setKeyword] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const [answer, setAnswer] = useState<{ id: string; sources: Evidence[] }>()
-  const pending = useRef<
-    Awaited<ReturnType<typeof analysisSubmissionKey>> | undefined
-  >(undefined)
-  const documents = library.data || []
+  const documents = library.data ?? []
+  const repo = repository?.repo
+  const intendedRepo = scope === 'library' ? undefined : repository
+  const readsLibrary = scope !== 'repository'
+  const repositories = new Map<string, string>()
+  for (const document of documents) {
+    const name = knowledgeRepository(document)
+    if (name) repositories.set(name.toLowerCase(), name)
+  }
+  const scopedDocuments = documents.filter(
+    (document) =>
+      (!repoFilter ||
+        knowledgeRepository(document)?.toLowerCase() === repoFilter) &&
+      (!kindFilter || documentKind(document) === kindFilter),
+  )
+  const needle = keyword.trim().toLowerCase()
+  const visible = scopedDocuments.filter(
+    (document) =>
+      !needle ||
+      `${document.title} ${knowledgeRepository(document) ?? ''}`
+        .toLowerCase()
+        .includes(needle),
+  )
+  const canAsk =
+    !!question.trim() &&
+    !analysis.busy &&
+    (!!intendedRepo || (readsLibrary && scopedDocuments.length > 0)) &&
+    (!readsLibrary || (!library.loading && !library.error))
 
-  async function changeLibrary(operation: () => Promise<void>) {
+  async function changeLibrary(
+    operation: () => Promise<void>,
+    confirmation: string,
+  ) {
     if (busy) return
     setBusy(true)
     setError('')
@@ -74,6 +79,7 @@ export function Knowledge() {
     try {
       await operation()
       library.reload()
+      setNotice(confirmation)
     } catch (error) {
       setError(errorMessage(error))
     } finally {
@@ -81,159 +87,165 @@ export function Knowledge() {
     }
   }
 
-  async function ask() {
-    if (busy || !question.trim()) return
-    setError('')
+  function ask() {
+    if (!canAsk) return
     setNotice('')
-    setAnswer(undefined)
-    const matches = retrieveKnowledge(documents, question)
-    if (!matches.length) {
-      setNotice(
-        '知识库未检索到相关资料。可以调整问题中的关键词，或先补充资料。',
-      )
+    const matches = readsLibrary
+      ? retrieveKnowledge(scopedDocuments, question)
+      : []
+    if (!matches.length && !intendedRepo) {
+      setNotice('未检索到相关资料。试试更具体的关键词，或先补充资料。')
       return
     }
-    setBusy(true)
-    try {
-      const { definition, input } = knowledgeRequest(question, matches)
-      pending.current = await analysisSubmissionKey(
-        JSON.stringify({ definition, input }),
-        pending.current,
-      )
-      const result = await api.submit(definition, input, pending.current.key)
-      if (!result?.run?.id)
-        throw new Error('服务未确认执行结果，请查看执行记录后重试。')
-      clearAnalysisSubmission(pending.current.digest)
-      pending.current = undefined
-      setAnswer({ id: result.run.id, sources: knowledgeEvidence(matches) })
-    } catch (error) {
-      setError(errorMessage(error))
-    } finally {
-      setBusy(false)
-    }
+    if (readsLibrary && !matches.length)
+      setNotice('知识库无相关资料，本次使用当前仓库资料。')
+    void analysis.start(
+      () => knowledgeRequest(question, matches, { repository: intendedRepo }),
+      question.trim().slice(0, 180),
+      intendedRepo?.repo ?? knowledgeRepository(matches[0]?.document ?? {}),
+    )
+  }
+
+  const archiveLabel = repository?.to ? '收录目标 Release' : '收录仓库 README'
+  const selectedVersion = repository?.to
+  function archiveCurrent() {
+    if (!repo) return
+    void changeLibrary(async () => {
+      const material = await readRepositoryMaterial(repo, selectedVersion)
+      if (!material.text.trim()) throw new Error('当前来源没有可收录的正文。')
+      await saveKnowledge([
+        {
+          id: `github:${repo.toLowerCase()}:${selectedVersion ? 'release:' + selectedVersion : 'readme'}`,
+          title: material.name,
+          text: material.text,
+          url: material.url,
+          date: new Date().toISOString(),
+          kind: 'source',
+          repo,
+        },
+      ])
+    }, '已收录当前资料。')
   }
 
   return (
-    <>
-      <header className="page-header">
+    <div className="knowledge-workbench">
+      <header className="knowledge-bar knowledge-heading">
         <div>
           <h1>我的知识库</h1>
-          <p>在已收录的历史资料和个人笔记中查找答案。</p>
+          <p>
+            {repo ? <code title={repo}>{repo}</code> : '浏览器本地资料库'}
+            {repository?.to && (
+              <span
+                title={[repository.from, repository.to]
+                  .filter(Boolean)
+                  .join(' → ')}
+              >
+                {repository.from ? `${repository.from} → ` : ''}
+                {repository.to}
+              </span>
+            )}
+          </p>
+        </div>
+        <div className="knowledge-actions">
+          {repo && (
+            <button
+              type="button"
+              className="button secondary"
+              disabled={busy}
+              onClick={archiveCurrent}
+            >
+              {archiveLabel}
+            </button>
+          )}
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => setNoteOpen(!noteOpen)}
+            aria-expanded={noteOpen}
+            aria-controls="knowledge-note"
+          >
+            <Plus size={14} aria-hidden /> 添加笔记
+          </button>
         </div>
       </header>
       <ErrorBanner
-        message={error || library.error}
+        message={library.error || error}
         onRetry={library.error ? library.reload : undefined}
       />
-      <section className="panel">
-        <div className="section-header">
-          <h2>向知识库提问</h2>
-        </div>
+      {notice && (
+        <p className="knowledge-notice" role="status">
+          {notice}
+        </p>
+      )}
+      <section className="knowledge-card">
         <form
-          className="analysis-form"
+          className="knowledge-ask"
           onSubmit={(event) => {
             event.preventDefault()
-            void ask()
+            ask()
           }}
         >
-          <Field
-            label="问题"
-            help="资料保存在此浏览器。问题与命中片段会发往后端和模型，并可能留在执行记录。"
-          >
+          <div className="knowledge-bar">
+            <h2>检索与提问</h2>
+            <select
+              aria-label="分析资料范围"
+              value={scope}
+              onChange={(event) => setScope(event.target.value as Scope)}
+            >
+              <option value="library">仅知识库</option>
+              {repo && <option value="combined">知识库 + 当前仓库</option>}
+              {repo && <option value="repository">仅当前仓库</option>}
+            </select>
+          </div>
+          <div className="knowledge-query">
             <textarea
-              rows={3}
+              rows={2}
+              maxLength={4000}
+              aria-label="问题"
               value={question}
               onChange={(event) => setQuestion(event.target.value)}
-              required
-              maxLength={4000}
+              placeholder="询问升级影响、迁移步骤或项目背景"
             />
-          </Field>
-          <button
-            className="button primary"
-            disabled={
-              busy || library.loading || !documents.length || !!library.error
-            }
-          >
-            检索并提问
-          </button>
-          {notice && <p role="status">{notice}</p>}
+            <button type="submit" className="button primary" disabled={!canAsk}>
+              {analysis.busy ? '提交中…' : '开始分析'}
+            </button>
+          </div>
+          <div className="knowledge-actions knowledge-suggestions">
+            {(repo
+              ? ['这次升级有哪些风险？', '需要哪些迁移与验证步骤？']
+              : ['有哪些兼容性风险？', '哪些结论需要进一步验证？']
+            ).map((example) => (
+              <button
+                type="button"
+                key={example}
+                className="text-button"
+                onClick={() => setQuestion(example)}
+              >
+                {example}
+              </button>
+            ))}
+          </div>
+          <p className="muted knowledge-privacy">
+            问题和选中的资料会发送给后端及所配置的模型。
+          </p>
         </form>
+        <ErrorBanner message={analysis.error} />
       </section>
-      {answer && <KnowledgeAnswer key={answer.id} {...answer} />}
-      <section className="panel">
-        <div className="section-header">
-          <h2>我的资料 · {documents.length} 份</h2>
-          <button
-            type="button"
-            className="button secondary small"
-            disabled={!documents.length || library.loading || !!library.error}
-            onClick={() => {
-              const backup = new Blob(
-                [JSON.stringify({ version: 1, documents }, null, 2)],
-                { type: 'application/json' },
-              )
-              const url = URL.createObjectURL(backup)
-              const link = document.createElement('a')
-              link.href = url
-              link.download = 'aetherflow-knowledge.json'
-              link.click()
-              setTimeout(() => URL.revokeObjectURL(url), 30_000)
-            }}
-          >
-            下载知识库备份
-          </button>
-        </div>
-        <div className="analysis-sources">
-          {library.loading ? (
-            <Loading />
-          ) : !documents.length ? (
-            <p>
-              可以从<a href="#/runs">执行记录</a>
-              收录已获取的资料，也可以添加自己的笔记。
-            </p>
-          ) : (
-            <ul className="evidence-list">
-              {documents.map((document) => (
-                <li key={document.id}>
-                  <details>
-                    <summary>
-                      {document.title}
-                      <time dateTime={document.date}>
-                        {formatDate(document.date)}
-                      </time>
-                    </summary>
-                    <pre>{document.text}</pre>
-                    {document.url && (
-                      <p>
-                        <a href={document.url} target="_blank" rel="noreferrer">
-                          打开原始资料
-                        </a>
-                      </p>
-                    )}
-                    <button
-                      type="button"
-                      className="button secondary small"
-                      disabled={busy}
-                      onClick={() => {
-                        if (confirm('从知识库删除这份资料？'))
-                          void changeLibrary(() => removeKnowledge(document.id))
-                      }}
-                    >
-                      删除资料
-                    </button>
-                  </details>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </section>
-      <section className="panel">
-        <div className="section-header">
-          <h2>添加个人笔记</h2>
-        </div>
+      {analysis.answer && (
+        <KnowledgeAnswer
+          key={analysis.answer.id}
+          {...analysis.answer}
+          onArchive={library.reload}
+        />
+      )}
+      <section
+        className="knowledge-card"
+        id="knowledge-note"
+        hidden={!noteOpen}
+      >
+        <h2>添加笔记</h2>
         <form
-          className="analysis-form"
+          className="knowledge-note"
           onSubmit={(event) => {
             event.preventDefault()
             if (!title.trim() || !note.trim()) return
@@ -244,11 +256,14 @@ export function Knowledge() {
                   title: title.trim(),
                   text: note.trim(),
                   date: new Date().toISOString(),
+                  repo,
+                  kind: 'note',
                 },
               ])
               setTitle('')
               setNote('')
-            })
+              setNoteOpen(false)
+            }, '已保存笔记。')
           }}
         >
           <Field label="笔记标题">
@@ -261,18 +276,189 @@ export function Knowledge() {
           </Field>
           <Field label="笔记内容">
             <textarea
+              rows={3}
               value={note}
               onChange={(event) => setNote(event.target.value)}
-              rows={5}
               required
               maxLength={MAX_DOCUMENT_LENGTH}
             />
           </Field>
-          <button className="button secondary" disabled={busy}>
+          <button className="button primary" disabled={busy}>
             保存笔记
           </button>
         </form>
       </section>
-    </>
+      <section className="knowledge-card">
+        <div className="knowledge-bar">
+          <h2>
+            我的资料 <span className="muted">{documents.length} 份</span>
+          </h2>
+          <button
+            type="button"
+            className="text-button"
+            disabled={!documents.length || library.loading || !!library.error}
+            onClick={() => {
+              const url = URL.createObjectURL(
+                new Blob([JSON.stringify({ version: 1, documents }, null, 2)], {
+                  type: 'application/json',
+                }),
+              )
+              const link = document.createElement('a')
+              link.href = url
+              link.download = 'aetherflow-knowledge.json'
+              link.click()
+              setTimeout(() => URL.revokeObjectURL(url), 30_000)
+            }}
+          >
+            <Download size={14} aria-hidden /> 下载备份
+          </button>
+        </div>
+        {library.loading ? (
+          <Loading label="正在读取知识库" />
+        ) : library.error ? null : !documents.length ? (
+          <div className="knowledge-empty">
+            <BookOpen size={18} aria-hidden />
+            <div>
+              <strong>还没有收录资料</strong>
+              <p>
+                {repo
+                  ? '可收录当前仓库资料、添加笔记，或从已有报告开始。'
+                  : '从执行记录收录报告，或添加第一份个人笔记。'}
+              </p>
+              <a className="text-button" href="#/runs">
+                查看执行记录
+              </a>
+              {!repo && (
+                <a className="text-button" href="#/analysis">
+                  分析公开仓库
+                </a>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="knowledge-filters">
+              <label>
+                <Search size={14} aria-hidden />
+                <input
+                  aria-label="搜索资料标题"
+                  placeholder="搜索标题"
+                  value={keyword}
+                  onChange={(event) => setKeyword(event.target.value)}
+                />
+              </label>
+              <select
+                aria-label="按仓库筛选"
+                value={repoFilter}
+                onChange={(event) => setRepoFilter(event.target.value)}
+              >
+                <option value="">所有仓库</option>
+                {Array.from(repositories)
+                  .sort((a, b) => a[0].localeCompare(b[0]))
+                  .map(([key, name]) => (
+                    <option key={key} value={key}>
+                      {name}
+                    </option>
+                  ))}
+              </select>
+              <select
+                aria-label="按类型筛选"
+                value={kindFilter}
+                onChange={(event) => setKindFilter(event.target.value)}
+              >
+                <option value="">所有类型</option>
+                {Object.entries(kindLabels).map(([kind, label]) => (
+                  <option key={kind} value={kind}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {!visible.length && (
+              <p className="knowledge-notice">没有符合筛选条件的资料。</p>
+            )}
+            <ul className="knowledge-list">
+              {visible.map((document) => (
+                <li key={document.id}>
+                  <details>
+                    <summary>
+                      <span
+                        className="knowledge-entry-title"
+                        title={document.title}
+                      >
+                        {document.title}
+                      </span>
+                      <span>
+                        {kindLabels[documentKind(document)]}
+                        {knowledgeRepository(document)
+                          ? ` · ${knowledgeRepository(document)}`
+                          : ''}
+                      </span>
+                      <time dateTime={document.date}>
+                        {formatDate(document.date)}
+                      </time>
+                    </summary>
+                    <pre>{document.text}</pre>
+                    {!!document.sources?.length && (
+                      <ul
+                        className="knowledge-references"
+                        aria-label="报告来源"
+                      >
+                        {document.sources.map(({ id, title, url }) => (
+                          <li key={id}>
+                            [{id}]{' '}
+                            {url ? (
+                              <a href={url} target="_blank" rel="noreferrer">
+                                {title}
+                              </a>
+                            ) : (
+                              title
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="knowledge-actions">
+                      {document.url && (
+                        <a
+                          className="text-button"
+                          href={document.url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          打开原始资料
+                        </a>
+                      )}
+                      {document.runId && (
+                        <a
+                          className="text-button"
+                          href={`#/runs/${encodeURIComponent(document.runId)}`}
+                        >
+                          查看来源运行
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={busy}
+                        onClick={() => {
+                          if (confirm('从知识库删除这份资料？'))
+                            void changeLibrary(
+                              () => removeKnowledge(document.id),
+                              '已删除资料。',
+                            )
+                        }}
+                      >
+                        删除资料
+                      </button>
+                    </div>
+                  </details>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </section>
+    </div>
   )
 }

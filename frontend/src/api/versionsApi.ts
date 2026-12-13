@@ -184,6 +184,30 @@ async function readSource(response: Response) {
   }
 }
 
+export async function readRepositoryMaterial(repo: string, tag?: string) {
+  const signal = AbortSignal.timeout(12_000)
+  const path = repoPath(repo)
+  if (tag) {
+    const response = await request(
+      `${path}/releases/tags/${encodeURIComponent(tag)}`,
+      signal,
+    )
+    return releaseFrom(await response.json(), repo).document
+  }
+  const response = await request(
+    `${path}/readme`,
+    signal,
+    'application/vnd.github.raw+json',
+  )
+  const url = `https://github.com/${path}#readme`
+  return {
+    id: url,
+    name: `${repo} · README`,
+    url,
+    text: await readSource(response),
+  }
+}
+
 async function versionFile(
   repo: string,
   tag: string,

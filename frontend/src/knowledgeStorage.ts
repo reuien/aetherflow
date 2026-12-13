@@ -65,11 +65,27 @@ export function saveKnowledge(documents: KnowledgeDocument[]) {
         abort(`知识库最多保存 ${MAX_DOCUMENTS} 份资料，请先删除不需要的资料。`)
         return
       }
-      for (const document of documents)
-        store.put({
+      for (const document of documents) {
+        const next = {
           ...document,
           text: document.text.slice(0, MAX_DOCUMENT_LENGTH),
-        })
+        }
+        if (document.kind !== 'answer') {
+          store.put(next)
+          continue
+        }
+        const previous = store.get(document.id)
+        previous.onsuccess = () => {
+          const existing = previous.result as KnowledgeDocument | undefined
+          // The run view may have fewer citations than the original answer view.
+          store.put(
+            (existing?.sources?.length ?? 0) >= (next.sources?.length ?? 0) &&
+              existing
+              ? existing
+              : next,
+          )
+        }
+      }
       finish(undefined)
     }
   })
