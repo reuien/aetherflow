@@ -39,6 +39,12 @@ import {
   type CanvasNode,
 } from './graph'
 import { FlowNode } from './FlowNode'
+import { RequestHeaders } from './RequestHeaders'
+import {
+  headerDraftFrom,
+  validateHeaderDraft,
+  type HeaderDraft,
+} from './headerDraft'
 import { setPendingChanges } from './navigation'
 import type { Draft, Validation, WorkflowNode } from './types'
 import './editor.css'
@@ -192,6 +198,9 @@ export function Editor({
     {},
   )
   const [jsonDrafts, setJsonDrafts] = useState<Record<string, string>>({})
+  const [headerDrafts, setHeaderDrafts] = useState(
+    () => new Map<string, HeaderDraft>(),
+  )
   const preparedRun = useRef<Draft['definition'] | null>(null)
   useEffect(() => {
     const live = new Set(nodes.map((n) => n.id))
@@ -200,6 +209,9 @@ export function Editor({
       Object.fromEntries(Object.entries(all).filter(keep)),
     )
     setJsonDrafts((all) => Object.fromEntries(Object.entries(all).filter(keep)))
+    setHeaderDrafts(
+      (all) => new Map(Array.from(all).filter(([id]) => live.has(id))),
+    )
   }, [nodes.length])
   const [jsonRevision, setJsonRevision] = useState(0)
   useEffect(() => {
@@ -286,6 +298,17 @@ export function Editor({
     touch()
   }
   async function save(copy = false): Promise<Draft | undefined> {
+    for (const { id, data } of nodes) {
+      if (data.definition.type !== 'http') continue
+      const result = validateHeaderDraft(
+        headerDrafts.get(id) ?? headerDraftFrom(data.definition.headers),
+      )
+      if ('error' in result) {
+        setSelected(id)
+        showPanel('inspector', true)
+        throw new Error(`节点 ${id} 的请求头：${result.error}`)
+      }
+    }
     if (Object.values(invalidFields).some(Boolean))
       throw new Error('请修正节点配置中的 JSON 格式错误后保存。')
     if (!name.trim()) throw new Error('请填写草稿名称。')
@@ -682,24 +705,23 @@ export function Editor({
                       )}
                     </select>
                   </Field>
-                  <JsonField
-                    drafts={jsonDrafts}
-                    draftKey={selected || ''}
-                    onText={(key, text) =>
-                      setJsonDrafts((all) => ({ ...all, [key]: text }))
+                  <RequestHeaders
+                    draft={
+                      headerDrafts.get(node.id) ??
+                      headerDraftFrom(node.data.definition.headers)
                     }
-                    onValidity={(valid, label) => {
-                      setInvalidFields((all) => ({
-                        ...all,
-                        [`${selected}:${label}`]: !valid,
-                      }))
-                      touch()
+                    savedHeaders={
+                      record?.definition.nodes?.find(({ id }) => id === node.id)
+                        ?.headers
+                    }
+                    onChange={(draft, edited) => {
+                      setHeaderDrafts((all) => new Map(all).set(node.id, draft))
+                      if (!edited) return
+                      const result = validateHeaderDraft(draft)
+                      if ('headers' in result)
+                        patch({ headers: result.headers })
+                      else touch()
                     }}
-                    label="请求头"
-                    value={node.data.definition.headers}
-                    onChange={(v) =>
-                      patch({ headers: v as Record<string, string> })
-                    }
                   />
                   <JsonField
                     drafts={jsonDrafts}
@@ -851,6 +873,7 @@ export function Editor({
                   setBase(value)
                   setInvalidFields({})
                   setJsonDrafts({})
+                  setHeaderDrafts(new Map())
                   setJsonRevision((v) => v + 1)
                   setNodes(graph.nodes)
                   setEdges(graph.edges)
