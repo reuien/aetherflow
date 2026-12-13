@@ -79,8 +79,12 @@ export function CitationDrawer({
       if (!source?.text) return null
       if (source.id !== citation.doc_id)
         throw new Error('来源文档与引用不匹配。')
-      const [start, end] = resolveCitation(source.text, citation)
-      return { source, start, end }
+      try {
+        const [start, end] = resolveCitation(source.text, citation)
+        return { source, start, end, located: true }
+      } catch {
+        return { source, start: 0, end: 0, located: false }
+      }
     },
   })
   useEffect(() => {
@@ -119,7 +123,7 @@ export function CitationDrawer({
       citation.line_start === citation.line_end
         ? `L${citation.line_start}`
         : `L${citation.line_start}-L${citation.line_end}`
-  const excerpt = source?.source.text.slice(source.start, source.end) ?? ''
+  const excerpt = source?.located ? source.source.text.slice(source.start, source.end) : citation.chunk_text || ''
   const documentTitle = [
     citation.doc_name,
     location,
@@ -188,7 +192,8 @@ export function CitationDrawer({
           {citation.doc_name}
         </p>
         <div className="source-location">
-          {location && <span>{location}</span>}
+          {source && !source.located && <span>引用位置不可验证，仅展示来源与已有片段</span>}
+          {source?.located && location && <span>{location}</span>}
           {citation.char_start !== undefined &&
             citation.char_end !== undefined && (
               <span>
@@ -307,7 +312,7 @@ export function CitationDrawer({
           </div>
         ) : source ? (
           view === 'preview' ? (
-            <SourcePreview text={source.source.text} markdown={markdown} />
+            <SourcePreview text={source.source.text} markdown={markdown} start={source.start} end={source.end} />
           ) : view === 'raw' ? (
             <OriginalSource
               text={source.source.text}

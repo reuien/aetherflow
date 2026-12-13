@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Plugin } from 'unified'
+import type { Root } from 'hast'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import { sourceLines } from './citationRange'
 
@@ -15,16 +17,40 @@ const previewComponents: Components = {
     ),
 }
 
+// Markdown AST offsets use the same UTF-16 units as the original reader.
+const locateBlock: Plugin<[number, number], Root> = (start, end) => tree => {
+  let found = false
+  function visit(parent: Root | import('hast').Element) {
+    for (const child of parent.children) {
+      if (found || child.type !== 'element') continue
+      visit(child)
+      const pos = child.position
+      if (!found && /^(p|h[1-6]|li|pre|blockquote|table)$/.test(child.tagName) &&
+          pos && (pos.start.offset ?? Infinity) < end && (pos.end.offset ?? -1) > start) {
+        child.properties['data-citation-focus'] = 'true'
+        found = true
+      }
+    }
+  }
+  visit(tree)
+}
+
 export function SourcePreview({
   text,
-  markdown,
+  markdown, start, end,
 }: {
   text: string
+  start: number
+  end: number
   markdown: boolean
 }) {
+  const preview = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    preview.current?.querySelector('[data-citation-focus]')?.scrollIntoView({ block: 'nearest' })
+  }, [text, start, end])
   return markdown ? (
-    <div className="source-preview">
-      <ReactMarkdown skipHtml components={previewComponents}>
+    <div ref={preview} className="source-preview">
+      <ReactMarkdown skipHtml rehypePlugins={[[locateBlock, start, end]]} components={previewComponents}>
         {text}
       </ReactMarkdown>
     </div>

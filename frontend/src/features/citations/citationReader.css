@@ -100,3 +100,5 @@ div.source-preview {
   border-radius: 4px;
   background: var(--secondary);
 }
+
+.source-preview [data-citation-focus] { border-inline-start: 2px solid currentColor; padding-inline-start: .65rem; scroll-margin-block: 1rem; }
