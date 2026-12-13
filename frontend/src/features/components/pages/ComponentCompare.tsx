@@ -7,11 +7,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from 'react'
-import {
-  QueryClient,
-  QueryClientProvider,
-  type UseQueryResult,
-} from '@tanstack/react-query'
+import type { UseQueryResult } from '@tanstack/react-query'
 import {
   flexRender,
   getCoreRowModel,
@@ -46,11 +42,6 @@ import { Badge, Skeleton } from '../ui/comparePrimitives'
 import { githubRepoId } from '../../../repositoryContext'
 import './componentCompare.css'
 
-const client = new QueryClient({
-  defaultOptions: {
-    queries: { refetchOnWindowFocus: false, gcTime: 5 * 60_000 },
-  },
-})
 const releaseMarkdown: Components = {
   img: ({ alt }) => <span>{alt}</span>,
   a: ({ href, children }) =>
@@ -951,9 +942,5 @@ export default function ComponentCompare(props: {
   versionsOpen: boolean
   onVersionsOpen: (open: boolean) => void
 }) {
-  return (
-    <QueryClientProvider client={client}>
-      <Compare key={props.repo} {...props} />
-    </QueryClientProvider>
-  )
+  return <Compare key={props.repo} {...props} />
 }

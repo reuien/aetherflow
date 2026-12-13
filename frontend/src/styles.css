@@ -848,64 +848,9 @@ th {
 tbody tr:hover {
   background: var(--secondary);
 }
-.analysis-header {
-  margin-bottom: 30px;
-}
-.analysis-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 310px;
-  gap: 16px;
-  align-items: start;
-  max-width: 1200px;
-}
-.analysis-layout > * {
-  min-width: 0;
-}
-.analysis-panel {
-  margin: 0;
-}
-.analysis-panel-heading {
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  padding: 25px 30px;
-  border-bottom: 1px solid var(--border);
-}
-.analysis-panel-heading h2 {
-  font-size: 16px;
-}
-.analysis-panel-heading p {
-  margin-top: 3px;
-  font-size: 12px;
-  color: var(--muted);
-}
 .analysis-form {
   max-width: none;
   padding: 28px 30px 30px;
-}
-.analysis-form-section {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-  margin-bottom: 20px;
-}
-.analysis-form-section strong,
-.analysis-form-section small {
-  display: block;
-}
-.analysis-form-section strong {
-  font-size: 13px;
-  line-height: 1.3;
-}
-.analysis-form-section small {
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 11px;
-}
-.context-heading {
-  border-top: 1px solid var(--border);
-  padding-top: 25px;
-  margin-top: 27px;
 }
 .analysis-form .field {
   margin-bottom: 18px;
@@ -913,38 +858,7 @@ tbody tr:hover {
 .analysis-form textarea {
   min-height: 116px;
 }
-.analysis-submit {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 14px;
-  margin-top: 23px;
-  padding-top: 22px;
-  border-top: 1px solid var(--border);
-}
-.analysis-submit > span {
-  color: var(--muted);
-  font-size: 11px;
-}
-.analysis-submit .button {
-  padding-inline: 18px;
-}
-.analysis-aside {
-  padding: 26px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 7px;
-}
-.analysis-aside h2 {
-  margin-top: 27px;
-  font-size: 19px;
-  letter-spacing: -0.4px;
-}
 @media (max-width: 1100px) {
-  .analysis-layout {
-    grid-template-columns: minmax(0, 1fr) 265px;
-    gap: 16px;
-  }
   .main {
     padding-inline: 32px;
   }
@@ -953,46 +867,14 @@ tbody tr:hover {
   .main {
     padding: 25px 18px;
   }
-  .analysis-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .analysis-aside {
-    padding: 22px;
-  }
 }
 @media (max-width: 600px) {
   .main {
     padding: 20px 12px;
   }
-  .analysis-panel-heading,
   .analysis-form {
     padding-inline: 20px;
   }
-  .analysis-submit {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .analysis-submit .button {
-    width: 100%;
-  }
-}
-
-.repo-suggestion {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 12px;
-  margin: -6px 0 18px;
-  padding: 10px 12px;
-  border-radius: 7px;
-  background: var(--secondary);
-  color: var(--muted);
-  font-size: 11px;
-  overflow-wrap: anywhere;
-}
-.repo-suggestion strong {
-  font-weight: 600;
 }
 
 .report-actions {
@@ -1009,61 +891,6 @@ tbody tr:hover {
 }
 .report-actions .button {
   min-height: 34px;
-}
-
-.repo-search-status {
-  color: var(--muted);
-  font-size: 11px;
-  margin: -8px 0 12px;
-}
-.repo-candidates {
-  padding: 0;
-  margin: 0 0 18px;
-  list-style: none;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  overflow: hidden;
-}
-.repo-candidates li + li {
-  border-top: 1px solid var(--border);
-}
-.repo-candidates button {
-  width: 100%;
-  text-align: left;
-  border: 0;
-  padding: 7px 10px;
-  background: var(--card);
-}
-.repo-candidates button:hover {
-  background: var(--secondary);
-}
-.repo-candidates strong,
-.repo-candidates small {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  display: block;
-  overflow-wrap: anywhere;
-}
-.repo-candidates strong {
-  color: var(--accent);
-  font-size: 12px;
-}
-.repo-candidates small {
-  margin-top: 3px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.readme-option {
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-}
-.readme-option input {
-  width: auto;
-  min-height: auto;
 }
 .evidence-list {
   padding-left: 1.5rem;
@@ -1323,28 +1150,8 @@ tbody tr:hover {
 .stream-output pre {
   max-width: 100%;
 }
-.analysis-panel-heading,
-.analysis-form,
-.analysis-aside {
+.analysis-form {
   padding: 14px;
-}
-.analysis-aside dl {
-  margin: 8px 0 10px;
-}
-.analysis-aside dl > div {
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
-}
-.analysis-aside dt {
-  font-weight: 600;
-}
-.analysis-aside dd {
-  margin: 2px 0 0;
-  color: var(--muted);
-}
-.analysis-aside > p {
-  color: var(--muted);
-  font-size: 12px;
 }
 ::selection {
   color: var(--foreground);

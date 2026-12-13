@@ -5,6 +5,7 @@ const sourceDefinitions = [
   { node: 'project', id: 'S1', title: '仓库元数据' },
   { node: 'readme', id: 'S2', title: 'README' },
   { node: 'release', id: 'S3', title: 'Release 发布说明' },
+  { node: 'baseline', id: 'S4', title: '起始版本发布说明' },
 ] as const
 
 export interface Evidence {
@@ -29,8 +30,12 @@ export function collectedEvidence(run: Run): Evidence[] {
     const link = node === 'readme' ? repo : githubSource(output)
     if (!link && node !== 'readme') return []
     let text = raw
+    let sourceTitle: string = title
     if (node !== 'readme') {
       const data = JSON.parse(raw) as Record<string, unknown>
+      const isTagCommit = node !== 'project' && typeof data.sha === 'string'
+      if (isTagCommit)
+        sourceTitle = node === 'baseline' ? '起始标签提交' : '目标标签提交'
       const fields =
         node === 'project'
           ? [
@@ -41,7 +46,9 @@ export function collectedEvidence(run: Run): Evidence[] {
               'topics',
               'archived',
             ]
-          : ['name', 'tag_name', 'published_at', 'body', 'prerelease']
+          : isTagCommit
+            ? ['sha', 'commit']
+            : ['name', 'tag_name', 'published_at', 'body', 'prerelease']
       text = JSON.stringify(
         Object.fromEntries(
           fields.filter((key) => key in data).map((key) => [key, data[key]]),
@@ -53,7 +60,7 @@ export function collectedEvidence(run: Run): Evidence[] {
     return [
       {
         id,
-        title: link ? `${title} · ${link.title}` : title,
+        title: link ? `${sourceTitle} · ${link.title}` : sourceTitle,
         text,
         url: link?.url,
       },
@@ -67,6 +74,10 @@ export function analysisCoverage(run: Run, evidence = collectedEvidence(run)) {
     .filter(
       ({ node }) =>
         node !== 'release' || run.workflow === 'technical_change_analysis',
+    )
+    .filter(
+      ({ node }) =>
+        node !== 'baseline' || nodes.baseline || run.outputs?.baseline,
     )
     .map((source) => {
       const state = nodes[source.node]

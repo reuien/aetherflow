@@ -87,10 +87,10 @@ function releaseFrom(value: unknown, repo: string): PublishedRelease {
   }
 }
 
-export function usePublishedVersions(repo: string) {
+export function usePublishedVersions(repo: string, enabled = true) {
   return useQuery<ReleaseIndex>({
     queryKey: ['compare-release-index', repo],
-    enabled: githubRepoId(repo),
+    enabled: enabled && githubRepoId(repo),
     staleTime: 3 * 60_000,
     retry: retryGitHub,
     queryFn: async ({ signal }) => {
@@ -118,6 +118,44 @@ export function usePublishedVersions(repo: string) {
         )
       return {
         releases,
+        truncated: /rel="next"/.test(response.headers.get('link') || ''),
+      }
+    },
+  })
+}
+
+export function useRepositoryTags(repo: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['repository-tags', repo],
+    enabled: enabled && githubRepoId(repo),
+    staleTime: 3 * 60_000,
+    retry: retryGitHub,
+    queryFn: async ({ signal }) => {
+      const response = await request(
+        `${repoPath(repo)}/tags?per_page=100`,
+        signal,
+      )
+      const data: unknown = await response.json()
+      if (!Array.isArray(data))
+        throw new Error('GitHub 返回的标签列表格式不正确。')
+      const tags = data.flatMap((entry: unknown) => {
+        if (
+          !entry ||
+          typeof entry !== 'object' ||
+          !('name' in entry) ||
+          typeof entry.name !== 'string' ||
+          !('commit' in entry) ||
+          !entry.commit ||
+          typeof entry.commit !== 'object' ||
+          !('sha' in entry.commit) ||
+          typeof entry.commit.sha !== 'string' ||
+          !/^[a-f0-9]{40}$/i.test(entry.commit.sha)
+        )
+          return []
+        return [{ tag: entry.name, sha: entry.commit.sha }]
+      })
+      return {
+        tags,
         truncated: /rel="next"/.test(response.headers.get('link') || ''),
       }
     },

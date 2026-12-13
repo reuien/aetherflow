@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowRight, GitCompare } from 'lucide-react'
+import { usePublishedVersions, useRepositoryTags } from './api/versionsApi'
 import { api, errorMessage } from './api'
 import { ErrorBanner, Field } from './components'
 import { rememberRun } from './graph'
@@ -12,14 +13,28 @@ import {
   analysisNames,
   buildAnalysis,
   type AnalysisMode,
+  type AnalysisVersionSource,
 } from './analysisWorkflows'
-
-import { repoParts, releaseParts } from './analysisSources'
+import { AnalysisRepository } from './AnalysisRepository'
+import { releaseParts } from './analysisSources'
 import {
   comparisonPath,
   normalizeRepository,
   type RepositoryContext,
 } from './repositoryContext'
+import './analysis.css'
+
+type VersionOption = { tag: string; commit?: string }
+
+function versionSource(
+  repo: string,
+  option: VersionOption,
+): AnalysisVersionSource {
+  return {
+    url: `https://github.com/${repo}/releases/tag/${encodeURIComponent(option.tag)}`,
+    commit: option.commit,
+  }
+}
 
 export function Analysis({
   navigate,
@@ -32,144 +47,128 @@ export function Analysis({
 }) {
   const [mode, setMode] = useState<AnalysisMode>('release')
   const [question, setQuestion] = useState('')
-  const contextRepo = repository?.repo
-  const contextRelease =
-    contextRepo && repository?.to
-      ? `https://github.com/${contextRepo}/releases/tag/${encodeURIComponent(repository.to)}`
-      : ''
-  const [repo, setRepo] = useState(
-    contextRepo ? `https://github.com/${contextRepo}` : '',
+  const [repoInput, setRepoInput] = useState(repository?.repo ?? '')
+  const [selection, setSelection] = useState<{
+    repo: string
+    from?: string
+    to?: string
+    manual?: string
+  }>()
+  const contextRepo = repository?.repo ?? ''
+  const parsedRepo = normalizeRepository(repoInput)
+  const repo =
+    parsedRepo?.toLowerCase() === contextRepo.toLowerCase() ? contextRepo : ''
+
+  useEffect(() => setRepoInput(contextRepo), [contextRepo])
+  useEffect(() => {
+    if (!parsedRepo || repo) return
+    const timer = window.setTimeout(() => onRepository(parsedRepo), 350)
+    return () => window.clearTimeout(timer)
+  }, [parsedRepo, repo, onRepository])
+
+  function selectRepo(next: string) {
+    setRepoInput(next)
+    onRepository(next)
+    setError('')
+  }
+
+  const releaseMode = mode === 'release'
+  const releases = usePublishedVersions(repo, releaseMode)
+  const tags = useRepositoryTags(repo, releaseMode)
+  const published = releases.data?.releases ?? []
+  const versions = new Map<string, VersionOption>()
+  for (const { version } of published) versions.set(version, { tag: version })
+  for (const { tag, sha } of tags.data?.tags ?? []) {
+    if (!versions.has(tag)) versions.set(tag, { tag, commit: sha })
+  }
+  const options = Array.from(versions.values()).filter(
+    ({ tag }) => tag.length <= 200,
   )
-  const [release, setRelease] = useState(contextRelease)
-  const previousContextRelease = useRef(contextRelease)
-  useEffect(() => {
-    if (contextRepo) setRepo(`https://github.com/${contextRepo}`)
-  }, [contextRepo])
-  useEffect(() => {
-    const previous = previousContextRelease.current
-    previousContextRelease.current = contextRelease
-    setRelease((current) => (current === previous ? contextRelease : current))
-  }, [contextRelease])
-  function confirmRepo(input: string) {
-    const parsed = normalizeRepository(input)
-    if (parsed) onRepository(parsed)
+  const current = selection?.repo === repo ? selection : undefined
+  const validOptions = new Map(options.map((option) => [option.tag, option]))
+  const from = validOptions.get(current?.from ?? repository?.from ?? '')
+  const to =
+    validOptions.get(current?.to ?? repository?.to ?? '') ??
+    (releases.isPending ? undefined : options[0])
+  const manual = current?.manual ?? ''
+  const baseline = from && versionSource(repo, from)
+  let target: AnalysisVersionSource | undefined = to && versionSource(repo, to)
+  let targetTag = to?.tag
+  let manualError = ''
+  if (manual.trim()) {
+    try {
+      const [owner, name, tag] = releaseParts(manual)
+      if (`${owner}/${name}`.toLowerCase() !== repo.toLowerCase())
+        throw new Error('Release 链接必须属于当前仓库。')
+      target = versionSource(repo, { tag })
+      targetTag = tag
+    } catch (e) {
+      manualError =
+        e instanceof TypeError || e instanceof URIError
+          ? '请输入有效的 GitHub Release 链接。'
+          : errorMessage(e)
+      target = undefined
+    }
+  }
+
+  const setVersion = (key: 'from' | 'to' | 'manual', value: string) => {
+    setSelection({ ...current, repo, [key]: value })
+    setError('')
   }
   const [omitReadme, setOmitReadme] = useState(false)
   const [background, setBackground] = useState('')
   const [relationship, setRelationship] = useState('技术参考')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [search, setSearch] = useState('')
-  const [candidates, setCandidates] = useState<
-    Array<{ name: string; url: string; description: string }>
-  >([])
-  const [searchStatus, setSearchStatus] = useState('')
+  const form = useRef<HTMLFormElement>(null)
+  const inFlight = useRef(false)
   const pending = useRef<
     { body: string; key: string; digest?: string } | undefined
   >(undefined)
   useEffect(() => {
-    const query = search.trim()
-    if (query.length < 3) {
-      setCandidates([])
-      setSearchStatus('')
-      return
+    const shortcut = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.key !== 'Enter' ||
+        (!event.ctrlKey && !event.metaKey)
+      )
+        return
+      event.preventDefault()
+      form.current?.requestSubmit()
     }
-    const controller = new AbortController()
-    setCandidates([])
-    setSearchStatus('等待搜索…')
-    const timer = window.setTimeout(async () => {
-      setSearchStatus('正在搜索 GitHub…')
-      try {
-        const response = await fetch(
-          `https://api.github.com/search/repositories?per_page=5&q=${encodeURIComponent(query)}`,
-          {
-            signal: AbortSignal.any([
-              controller.signal,
-              AbortSignal.timeout(10000),
-            ]),
-            headers: { Accept: 'application/vnd.github+json' },
-          },
-        )
-        if (!response.ok)
-          throw new Error(
-            response.status === 403 || response.status === 429
-              ? '搜索受限，请稍后重试或手动填写仓库链接。'
-              : '搜索暂不可用，请手动填写仓库链接。',
-          )
-        const body: unknown = await response.json()
-        if (
-          !body ||
-          typeof body !== 'object' ||
-          !('items' in body) ||
-          !Array.isArray(body.items)
-        )
-          throw new Error('搜索结果无法识别，请手动填写仓库链接。')
-        const results = body.items.flatMap((item: unknown) => {
-          if (
-            !item ||
-            typeof item !== 'object' ||
-            !('html_url' in item) ||
-            typeof item.html_url !== 'string'
-          )
-            return []
-          try {
-            const [owner, name] = repoParts(item.html_url)
-            return [
-              {
-                name: `${owner}/${name}`,
-                url: `https://github.com/${owner}/${name}`,
-                description:
-                  'description' in item && typeof item.description === 'string'
-                    ? item.description
-                    : '',
-              },
-            ]
-          } catch {
-            return []
-          }
-        })
-        if (!controller.signal.aborted) {
-          setCandidates(results)
-          setSearchStatus(
-            results.length
-              ? '选择符合预期的仓库'
-              : '没有找到匹配仓库，可以手动填写链接。',
-          )
-        }
-      } catch (e) {
-        if (!controller.signal.aborted) {
-          setCandidates([])
-          setSearchStatus(
-            e instanceof Error && e.name === 'TimeoutError'
-              ? '搜索超时，请检查网络或手动填写链接。'
-              : e instanceof Error && e.message.startsWith('搜索')
-                ? e.message
-                : '无法连接 GitHub，请检查网络或手动填写链接。',
-          )
-        }
-      }
-    }, 500)
-    return () => {
-      window.clearTimeout(timer)
-      controller.abort()
-    }
-  }, [search])
-  let suggestedRepo = ''
-  try {
-    const [owner, name] = releaseParts(release)
-    suggestedRepo = `https://github.com/${owner}/${name}`
-  } catch {
-    // A partially entered link is not yet a candidate.
-  }
-  async function submit(event: React.FormEvent) {
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  }, [])
+  const loadingVersions = !!repo && (releases.isFetching || tags.isFetching)
+  const dateOrTag = (option: VersionOption) =>
+    `${option.tag} · ${option.commit ? 'Tag' : 'Release'}`
+  const reason = !repo
+    ? '请选择公开 GitHub 仓库。'
+    : releaseMode && manualError
+      ? manualError
+      : releaseMode && !target
+        ? loadingVersions
+          ? '正在读取版本…'
+          : '请选择目标版本或填写特殊 Release 链接。'
+        : releaseMode && from && from.tag === targetTag
+          ? '起始版本与目标版本必须不同。'
+          : mode === 'question' && !question.trim()
+            ? '请先填写问题。'
+            : ''
+
+  async function submit(event: FormEvent) {
     event.preventDefault()
-    if (busy) return
+    if (reason || inFlight.current) return
+    inFlight.current = true
     setBusy(true)
     setError('')
     try {
       const { definition, input } = buildAnalysis(mode, {
-        repo,
-        release,
+        repo: `https://github.com/${repo}`,
+        release: target?.url ?? '',
+        releaseCommit: target?.commit,
+        baseline,
         background,
         relationship,
         question,
@@ -187,164 +186,158 @@ export function Analysis({
     } catch (e) {
       setError(
         e instanceof TypeError || e instanceof URIError
-          ? '链接格式无效，请检查后重试。'
+          ? '请求未完成，请检查网络和仓库地址后重试。'
           : errorMessage(e),
       )
     } finally {
+      inFlight.current = false
       setBusy(false)
     }
   }
+
+  const compare =
+    repo && target && from?.tag !== targetTag
+      ? comparisonPath({ repo, from: from?.tag, to: targetTag })
+      : undefined
   return (
-    <>
-      <header className="page-header analysis-header">
-        <div>
-          <h1>项目资料分析</h1>
-          <p>基于公开仓库资料，调研项目、分析版本或提出问题。</p>
-        </div>
-        {repository && (
-          <a
-            className="button secondary"
-            href={`#${comparisonPath(repository)}`}
+    <form className="research-workbench" ref={form} onSubmit={submit}>
+      <header className="research-toolbar">
+        <h1>项目资料分析</h1>
+        <div className="research-actions">
+          <span id="analysis-action-status" role="status">
+            {busy ? '正在创建分析任务…' : reason || 'Ctrl / ⌘ + Enter'}
+          </span>
+          <button
+            type="submit"
+            className="button primary"
+            disabled={busy || !!reason}
+            aria-describedby="analysis-action-status"
+            aria-keyshortcuts="Control+Enter Meta+Enter"
           >
-            <GitCompare size={15} />
-            对比版本
-          </a>
-        )}
+            {busy ? '提交中…' : '开始分析'}
+            {!busy && <ArrowRight size={15} aria-hidden />}
+          </button>
+        </div>
       </header>
-      <div className="analysis-layout">
-        <section className="panel analysis-panel">
-          <div className="analysis-panel-heading">
-            <h2>分析设置</h2>
-          </div>
-          <form onSubmit={submit} className="analysis-form">
-            <Field label="分析类型">
-              <select
-                value={mode}
-                onChange={(e) => {
-                  setMode(e.target.value as AnalysisMode)
+      <div className="research-body">
+        <ErrorBanner message={error} />
+        <fieldset className="research-fields" disabled={busy}>
+          <div className="research-modes" role="group" aria-label="分析类型">
+            {(['research', 'release', 'question'] as const).map((item) => (
+              <button
+                key={item}
+                type="button"
+                aria-pressed={mode === item}
+                onClick={() => {
+                  setMode(item)
                   setError('')
                 }}
               >
-                {(['research', 'release', 'question'] as const).map((item) => (
-                  <option key={item} value={item}>
-                    {analysisLabels[analysisNames[item]]}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <div className="analysis-form-section">
-              <div>
-                <strong>资料来源</strong>
-                <small>
-                  {mode === 'release'
-                    ? '公开仓库及指定版本'
-                    : '公开 GitHub 仓库'}
-                </small>
-              </div>
-            </div>
-            <Field
-              label="搜索公开仓库"
-              help="输入至少 3 个字符，搜索词会发送给 GitHub。选择候选后填入链接。"
-            >
-              <input
-                value={search}
-                maxLength={150}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="例如：dbos-transact-golang"
-              />
-            </Field>
-            {searchStatus && (
-              <p className="repo-search-status" role="status">
-                {searchStatus}
-              </p>
-            )}
-            {candidates.length > 0 && (
-              <ul className="repo-candidates">
-                {candidates.map((candidate) => (
-                  <li key={candidate.url}>
+                {analysisLabels[analysisNames[item]]}
+              </button>
+            ))}
+          </div>
+          <section className="research-sources" aria-label="资料来源">
+            <AnalysisRepository
+              value={repoInput}
+              onChange={(value) => {
+                setRepoInput(value)
+                setError('')
+              }}
+              onSelect={selectRepo}
+            />
+            {releaseMode && repo && (
+              <>
+                <div className="research-version-row">
+                  <Field label="起始版本（可选）">
+                    <select
+                      value={from?.tag ?? ''}
+                      onChange={(e) => setVersion('from', e.target.value)}
+                      disabled={!options.length}
+                    >
+                      <option value="">仅分析目标版本</option>
+                      {options.map((option) => (
+                        <option key={option.tag} value={option.tag}>
+                          {dateOrTag(option)}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="目标版本">
+                    <select
+                      value={to?.tag ?? ''}
+                      onChange={(e) => setVersion('to', e.target.value)}
+                      disabled={!options.length || !!manual.trim()}
+                    >
+                      {!to && (
+                        <option value="">
+                          {loadingVersions ? '读取版本中…' : '没有可选版本'}
+                        </option>
+                      )}
+                      {options.map((option) => (
+                        <option key={option.tag} value={option.tag}>
+                          {dateOrTag(option)}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </div>
+                {(releases.isError || tags.isError) && (
+                  <div className="research-notice" role="status">
+                    <span>
+                      {releases.isError && tags.isError
+                        ? '版本列表暂不可用。'
+                        : `${releases.isError ? 'Release' : 'Tag'} 列表暂不可用。`}
+                    </span>
                     <button
                       type="button"
+                      className="text-button"
                       onClick={() => {
-                        setRepo(candidate.url)
-                        confirmRepo(candidate.url)
-                        setSearch('')
+                        if (releases.isError) void releases.refetch()
+                        if (tags.isError) void tags.refetch()
                       }}
                     >
-                      <strong title={candidate.name}>{candidate.name}</strong>
-                      {candidate.description && (
-                        <small title={candidate.description}>
-                          {candidate.description}
-                        </small>
-                      )}
+                      重试
                     </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <Field label="项目仓库链接">
-              <input
-                type="url"
-                required
-                value={repo}
-                onChange={(e) => setRepo(e.target.value)}
-                onBlur={(e) => confirmRepo(e.target.value)}
-                placeholder="https://github.com/组织名/仓库名"
-              />
-            </Field>
-            {mode === 'release' && (
-              <Field label="Release 链接">
-                <input
-                  type="url"
-                  required
-                  value={release}
-                  onChange={(e) => setRelease(e.target.value)}
-                  placeholder="https://github.com/组织名/仓库名/releases/tag/版本"
-                />
-              </Field>
-            )}
-            {mode === 'release' &&
-              suggestedRepo &&
-              suggestedRepo.toLowerCase() !==
-                repo.trim().replace(/\/$/, '').toLowerCase() && (
-                <div className="repo-suggestion">
-                  <span>
-                    从 Release 链接识别到：<strong>{suggestedRepo}</strong>
-                  </span>
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() => {
-                      setRepo(suggestedRepo)
-                      confirmRepo(suggestedRepo)
-                    }}
-                  >
-                    使用此仓库
-                  </button>
+                  </div>
+                )}
+                <div className="research-version-meta">
+                  {options.length > 0 && (
+                    <small>
+                      {options.length} 个版本
+                      {releases.data?.truncated || tags.data?.truncated
+                        ? ' · 仅显示近期版本'
+                        : ''}
+                    </small>
+                  )}
+                  {(from?.commit || target?.commit) && (
+                    <small>Tag 仅分析其所指提交</small>
+                  )}
+                  {baseline && target && <small>区间分析比较两端资料</small>}
+                  {compare && !from?.commit && !target?.commit && (
+                    <a className="text-button" href={`#${compare}`}>
+                      <GitCompare size={14} aria-hidden /> 查看版本差异
+                    </a>
+                  )}
                 </div>
-              )}
-            {mode === 'release' && (
-              <label className="readme-option">
-                <input
-                  type="checkbox"
-                  checked={omitReadme}
-                  onChange={(event) => setOmitReadme(event.target.checked)}
-                />
-                跳过 README，仅使用仓库信息与 Release
-              </label>
+                <details className="research-special">
+                  <summary>指定特殊 Release 链接</summary>
+                  <Field label="Release 链接（可选）">
+                    <input
+                      type="text"
+                      value={manual}
+                      onChange={(e) => setVersion('manual', e.target.value)}
+                      placeholder="https://github.com/owner/repo/releases/tag/版本"
+                      aria-invalid={!!manualError}
+                    />
+                  </Field>
+                </details>
+              </>
             )}
-            <div className="analysis-form-section context-heading">
-              <div>
-                <strong>分析上下文</strong>
-              </div>
-            </div>
             {mode === 'question' && (
-              <Field
-                label="你想了解什么"
-                help="回答只基于已获取的仓库信息和 README。"
-              >
+              <Field label="你想了解什么">
                 <textarea
-                  rows={4}
-                  required
+                  rows={2}
                   maxLength={4000}
                   value={question}
                   onChange={(e) => setQuestion(e.target.value)}
@@ -352,56 +345,44 @@ export function Analysis({
                 />
               </Field>
             )}
-            <Field label="项目与组件的关系">
-              <select
-                value={relationship}
-                onChange={(e) => setRelationship(e.target.value)}
-              >
-                <option>技术参考</option>
-                <option>实际依赖</option>
-              </select>
-            </Field>
-            <Field
-              label="项目背景与关注点"
-              help="可补充现有架构、使用版本和希望重点了解的问题。"
-            >
-              <textarea
-                rows={5}
-                maxLength={12000}
-                value={background}
-                onChange={(e) => setBackground(e.target.value)}
-                placeholder="例如：我们正在构建一个 Go 工作流平台，希望了解持久化和故障恢复方面的变化。"
-              />
-            </Field>
-            <ErrorBanner message={error} />
-            <div className="analysis-submit">
-              <span>模型调用可能产生费用</span>
-              <button className="button primary" disabled={busy}>
-                {busy ? '提交中…' : '开始分析'}
-                {!busy && <ArrowRight size={16} />}
-              </button>
+          </section>
+          <details className="research-context">
+            <summary>
+              分析上下文 <span>可选</span>
+            </summary>
+            <div className="research-context-fields">
+              <Field label="项目与组件的关系">
+                <select
+                  value={relationship}
+                  onChange={(e) => setRelationship(e.target.value)}
+                >
+                  <option>技术参考</option>
+                  <option>实际依赖</option>
+                </select>
+              </Field>
+              <Field label="项目背景与关注点">
+                <textarea
+                  rows={2}
+                  maxLength={12000}
+                  value={background}
+                  onChange={(e) => setBackground(e.target.value)}
+                  placeholder="架构、当前版本或重点关注的问题"
+                />
+              </Field>
+              {releaseMode && (
+                <label className="research-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={omitReadme}
+                    onChange={(e) => setOmitReadme(e.target.checked)}
+                  />
+                  跳过 README
+                </label>
+              )}
             </div>
-          </form>
-        </section>
-        <aside className="analysis-aside" aria-label="分析范围">
-          <h2>分析范围</h2>
-          <dl>
-            <div>
-              <dt>开源项目调研</dt>
-              <dd>公开仓库资料与 README。</dd>
-            </div>
-            <div>
-              <dt>版本更新分析</dt>
-              <dd>发布说明与项目背景。没有 README 时可跳过。</dd>
-            </div>
-            <div>
-              <dt>项目资料问答</dt>
-              <dd>基于仓库资料和 README 回答问题。</dd>
-            </div>
-          </dl>
-          <p>分析结论以获取的资料为准，源码验证需要单独完成。</p>
-        </aside>
+          </details>
+        </fieldset>
       </div>
-    </>
+    </form>
   )
 }

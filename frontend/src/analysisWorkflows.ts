@@ -2,6 +2,7 @@ import { repoParts, releaseParts } from './analysisSources'
 import type { Definition, WorkflowNode } from './types'
 
 export type AnalysisMode = 'research' | 'release' | 'question'
+export type AnalysisVersionSource = { url: string; commit?: string }
 export const analysisNames: Record<AnalysisMode, string> = {
   research: 'open_source_research',
   release: 'technical_change_analysis',
@@ -21,6 +22,8 @@ export function buildAnalysis(
   values: {
     repo: string
     release: string
+    releaseCommit?: string
+    baseline?: AnalysisVersionSource
     background: string
     relationship: string
     question: string
@@ -64,14 +67,29 @@ export function buildAnalysis(
     project_url: values.repo.trim(),
   }
   if (mode === 'release') {
-    const [releaseOwner, releaseRepo, tag] = releaseParts(values.release)
-    nodes.push(
-      source(
-        'release',
-        `https://api.github.com/repos/${encodeURIComponent(releaseOwner)}/${encodeURIComponent(releaseRepo)}/releases/tags/${encodeURIComponent(tag)}`,
-      ),
-    )
-    input.release_url = values.release.trim()
+    const versionSource = (
+      id: 'release' | 'baseline',
+      url: string,
+      commit?: string,
+    ) => {
+      const [releaseOwner, releaseRepo, tag] = releaseParts(url)
+      const path = `${encodeURIComponent(releaseOwner)}/${encodeURIComponent(releaseRepo)}`
+      const encodedTag = encodeURIComponent(tag)
+      if (commit && !/^[a-f0-9]{40}$/i.test(commit))
+        throw new Error('标签提交标识无效。')
+      nodes.push(
+        source(
+          id,
+          `https://api.github.com/repos/${path}/${commit ? `commits/${commit}` : `releases/tags/${encodedTag}`}`,
+        ),
+      )
+      input[`${id}_url`] = commit
+        ? `https://github.com/${path}/tree/${encodedTag}`
+        : url.trim()
+    }
+    versionSource('release', values.release, values.releaseCommit)
+    if (values.baseline)
+      versionSource('baseline', values.baseline.url, values.baseline.commit)
   }
   if (mode === 'question') {
     if (!values.question.trim()) throw new Error('请填写想了解的问题。')
@@ -96,6 +114,10 @@ export function buildAnalysis(
   if (mode === 'release') {
     inputs.release = { from: 'dependencies.release.body', type: 'string' }
     inputs.release_url = { from: 'workflow.release_url', type: 'string' }
+    if (values.baseline) {
+      inputs.baseline = { from: 'dependencies.baseline.body', type: 'string' }
+      inputs.baseline_url = { from: 'workflow.baseline_url', type: 'string' }
+    }
   }
   if (mode === 'question')
     inputs.question = { from: 'workflow.question', type: 'string' }
@@ -115,7 +137,15 @@ export function buildAnalysis(
       includeReadme
         ? '[S2] 对应 readme（README）。'
         : '未读取 README，请在报告中明确这一点。',
-      mode === 'release' ? '[S3] 对应 release（Release）。' : '',
+      mode === 'release'
+        ? `[S3] 对应 release（目标版本${values.releaseCommit ? '标签所指提交' : '发布说明'}）。`
+        : '',
+      mode === 'release' && values.baseline
+        ? `[S4] 对应 baseline（起始版本${values.baseline.commit ? '标签所指提交' : '发布说明'}）。按起始到目标比较两端资料，说明未扫描区间内所有发布或提交。`
+        : '',
+      mode === 'release' && (values.releaseCommit || values.baseline?.commit)
+        ? '标签来源只提供所指提交的元数据，不能当作发布说明，也不能据此推断完整版本变化。'
+        : '',
     ]
       .filter(Boolean)
       .join(' '),
