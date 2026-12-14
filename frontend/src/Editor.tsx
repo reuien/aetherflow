@@ -35,6 +35,7 @@ import {
   savePositions,
   serialize,
   starter,
+  singleStep,
   wouldCycle,
   type CanvasNode,
 } from './graph'
@@ -160,14 +161,14 @@ export function Editor({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [validation, setValidation] = useState<Validation>()
-  const [modal, setModal] = useState<'json' | 'run'>()
+  const [modal, setModal] = useState<'json' | 'run' | 'config'>()
   const [raw, setRaw] = useState('')
   const [input, setInput] = useState('{}')
   const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode>>()
   const [narrow, setNarrow] = useState(() => matchMedia(narrowEditor).matches)
   const [desktopPanels, setDesktopPanels] = useState({
     palette: true,
-    inspector: true,
+    inspector: false,
   })
   const [mobilePanel, setMobilePanel] = useState<Panel>()
   const paletteOpen = narrow ? mobilePanel === 'palette' : desktopPanels.palette
@@ -263,7 +264,7 @@ export function Editor({
       { id, type: 'workflow', position: nodePosition, data: { definition } },
     ])
     setSelected(id)
-    if (narrow) showPanel('inspector', true)
+    showPanel('inspector', true)
     touch()
     if (!position && flow) {
       void flow.setCenter(nodePosition.x + 111, nodePosition.y + 55, {
@@ -404,7 +405,16 @@ export function Editor({
           onDiscard={leaveEditor}
         />
         <div className="editor-identity">
-          <h1 title={name}>{name}</h1>
+          <h1>
+            <button
+              type="button"
+              className="text-button"
+              title="工作流配置"
+              onClick={() => setModal('config')}
+            >
+              {name}
+            </button>
+          </h1>
           <span className="editor-save-state" data-dirty={dirty} role="status">
             <span>{dirty ? '未保存' : `v${record?.version}`}</span>
           </span>
@@ -430,7 +440,9 @@ export function Editor({
             aria-controls="editor-inspector"
             aria-label="配置面板"
             title="配置面板"
-            onClick={() => showPanel('inspector', !inspectorOpen)}
+            onClick={() =>
+              node ? showPanel('inspector', !inspectorOpen) : setModal('config')
+            }
           >
             <PanelRight size={15} aria-hidden />
           </button>
@@ -599,7 +611,7 @@ export function Editor({
             onConnect={connect}
             onNodeClick={(_, n) => {
               setSelected(n.id)
-              if (narrow) showPanel('inspector', true)
+              showPanel('inspector', true)
             }}
             onPaneClick={() => setSelected(undefined)}
             fitView
@@ -626,7 +638,7 @@ export function Editor({
         <form
           className="inspector"
           id="editor-inspector"
-          hidden={!inspectorOpen}
+          hidden={!node || !inspectorOpen}
           ref={form}
           onSubmit={(e) => e.preventDefault()}
           key={`${selected || 'workflow'}-${jsonRevision}`}
@@ -808,49 +820,79 @@ export function Editor({
                 help="使用定义 JSON 配置高级执行策略。"
               />
             </>
-          ) : (
-            <>
-              <Field label="草稿名称">
-                <input
-                  required
-                  maxLength={200}
-                  value={name}
-                  onChange={(e) => {
-                    setName(e.target.value)
-                    touch()
-                  }}
-                />
-              </Field>
-              <Field label="说明">
-                <textarea
-                  rows={3}
-                  value={description}
-                  onChange={(e) => {
-                    setDescription(e.target.value)
-                    touch()
-                  }}
-                />
-              </Field>
-              <Field label="工作流标识">
-                <input
-                  required
-                  value={base.name || ''}
-                  onChange={(e) => {
-                    setBase({ ...base, name: e.target.value })
-                    touch()
-                  }}
-                />
-              </Field>
-            </>
-          )}
+          ) : null}
         </form>
       </fieldset>
+      {modal === 'config' && (
+        <Modal title="工作流配置" onClose={() => setModal(undefined)}>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              setModal(undefined)
+            }}
+          >
+            <Field label="草稿名称">
+              <input
+                required
+                maxLength={200}
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value)
+                  touch()
+                }}
+              />
+            </Field>
+            <Field label="说明">
+              <textarea
+                rows={3}
+                value={description}
+                onChange={(e) => {
+                  setDescription(e.target.value)
+                  touch()
+                }}
+              />
+            </Field>
+            <Field label="工作流标识">
+              <input
+                required
+                value={base.name || ''}
+                onChange={(e) => {
+                  setBase({ ...base, name: e.target.value })
+                  touch()
+                }}
+              />
+            </Field>
+            <button className="button primary">完成</button>
+          </form>
+        </Modal>
+      )}
       {modal === 'json' && (
         <Modal title="工作流定义" wide onClose={() => setModal(undefined)}>
           <ErrorBanner message={error} />
           <p className="muted">
             保留完整定义，可配置输入声明、重试和恢复策略。
           </p>
+          <Field label="从模板载入 JSON">
+            <select
+              value=""
+              onChange={(e) => {
+                const definition =
+                  e.target.value === 'release'
+                    ? starter
+                    : e.target.value === 'single'
+                      ? singleStep
+                      : { name: 'untitled_workflow', nodes: [] }
+                setRaw(JSON.stringify(definition, null, 2))
+              }}
+            >
+              <option value="" disabled>
+                选择起点（应用后替换画布）
+              </option>
+              <option value="release">仓库版本分析 · 4 个节点</option>
+              <option value="single">单步模型</option>
+              <option value="empty">空白画布</option>
+            </select>
+          </Field>
           <textarea
             className="code-input raw-editor"
             value={raw}
