@@ -5,7 +5,8 @@ import {
 } from './features/citations/TextReader'
 import { KnowledgeAnswer, useKnowledgeAnalysis } from './KnowledgeAnswer'
 import { knowledgeRequest } from './knowledgeLibrary'
-import { useState } from 'react'
+import { useState, useRef } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { analysisCoverage, collectedEvidence } from './analysisEvidence'
 import { CitedReport, EvidenceList } from './EvidenceView'
 import { saveKnowledge } from './knowledgeStorage'
@@ -29,7 +30,7 @@ import {
   PaginationFooter,
   StatusBadge,
 } from './components'
-import { useLiveRun, usePages, useResource } from './hooks'
+import { useLiveRun, usePages } from './hooks'
 import type { DraftSummary, RunSummary, Stats } from './types'
 
 function workflowLabel(name: string) {
@@ -738,49 +739,142 @@ export function RunDetail({ id }: { id: string }) {
   )
 }
 export function ServiceStatus() {
-  const stats = useResource('stats', (signal) =>
-    request<Stats>('/v1/status', { signal }),
-  )
+  const [automatic, setAutomatic] = useState(true)
+  const [seconds, setSeconds] = useState(15)
+  const failures = useRef(0)
+  const stats = useQuery({
+    queryKey: ['service-status'],
+    retry: false,
+    refetchOnWindowFocus: automatic,
+    refetchOnReconnect: automatic,
+    refetchIntervalInBackground: false,
+    refetchInterval: () =>
+      automatic
+        ? Math.min(120, seconds * 2 ** Math.min(failures.current, 5)) * 1000
+        : false,
+    queryFn: async ({ signal }) => {
+      try {
+        const value = await request<Stats>('/v1/status', { signal })
+        failures.current = 0
+        return value
+      } catch (error) {
+        if (!signal.aborted) failures.current++
+        throw error
+      }
+    },
+  })
+  const data = stats.data
   return (
     <>
       <header className="page-header">
         <div>
-          <h1>运行中的执行引擎</h1>
-          <p>当前服务实例的实际容量与资源占用。</p>
+          <h1>服务状态</h1>
+          <p>
+            最后成功更新 ·{' '}
+            {stats.dataUpdatedAt
+              ? new Date(stats.dataUpdatedAt).toLocaleTimeString('zh-CN', {
+                  hour12: false,
+                })
+              : '尚未取得数据'}
+          </p>
         </div>
-        <button className="button secondary" onClick={stats.reload}>
-          <RefreshCw size={16} />
-          刷新
-        </button>
-      </header>
-      <ErrorBanner message={stats.error} onRetry={stats.reload} />
-      {stats.loading ? (
-        <Loading />
-      ) : (
-        stats.data && (
-          <div className="stats-grid">
-            {[
-              ['登记运行', stats.data.registered_runs, stats.data.max_records],
-              ['活跃运行', stats.data.active_runs, undefined],
-              [
-                '正在执行',
-                stats.data.executing_runs,
-                stats.data.max_concurrent,
-              ],
-              ['排队运行', stats.data.queued_runs, undefined],
-              ['事件订阅', stats.data.subscribers, stats.data.max_subscribers],
-              ['慢消费者断连', stats.data.slow_consumer_disconnects, undefined],
-            ].map(([label, value, max]) => (
-              <section className="panel stat" key={String(label)}>
-                <span>{label}</span>
-                <strong>
-                  {value ?? '—'}
-                  {max !== undefined && <small> / {max}</small>}
-                </strong>
-              </section>
+        <div className="actions">
+          <label>
+            <input
+              type="checkbox"
+              checked={automatic}
+              onChange={(e) => setAutomatic(e.target.checked)}
+            />{' '}
+            自动刷新
+          </label>
+          <select
+            aria-label="刷新间隔"
+            value={seconds}
+            disabled={!automatic}
+            onChange={(e) => setSeconds(Number(e.target.value))}
+          >
+            {[5, 15, 30].map((n) => (
+              <option key={n} value={n}>
+                {n} 秒
+              </option>
             ))}
-          </div>
-        )
+          </select>
+          <button
+            className="button secondary"
+            disabled={stats.isFetching}
+            onClick={() => void stats.refetch()}
+          >
+            <RefreshCw size={15} />
+            {stats.isFetching ? '刷新中…' : '立即刷新'}
+          </button>
+        </div>
+      </header>
+      <ErrorBanner
+        message={
+          stats.error
+            ? errorMessage(stats.error) +
+              (automatic ? ' · 自动刷新已退避。' : '')
+            : ''
+        }
+      />
+      {stats.isPending && <Loading />}
+      {data && (
+        <>
+          <section className="panel">
+            <div className="section-header">
+              <h2>执行容量</h2>
+              <span>
+                {data.persistence_fault
+                  ? '持久化异常'
+                  : data.queued_runs
+                    ? '有运行正在排队'
+                    : data.executing_runs >= data.max_concurrent
+                      ? '并发已满'
+                      : '当前无排队'}
+              </span>
+            </div>
+            <div className="stats-grid">
+              {[
+                ['登记运行', data.registered_runs, data.max_records],
+                ['正在执行', data.executing_runs, data.max_concurrent],
+                ['活跃运行', data.active_runs],
+                ['排队运行', data.queued_runs],
+              ].map(([label, value, max]) => (
+                <div className="stat" key={label}>
+                  <span>{label}</span>
+                  <strong>
+                    {value}
+                    {max !== undefined && <small> / {max}</small>}
+                  </strong>
+                </div>
+              ))}
+            </div>
+          </section>
+          <section className="panel">
+            <div className="section-header">
+              <h2>事件流</h2>
+              <span>
+                {data.subscribers >= data.max_subscribers
+                  ? '订阅容量已满'
+                  : data.slow_consumer_disconnects
+                    ? '曾发生慢消费者断连'
+                    : '暂无慢消费者断连'}
+              </span>
+            </div>
+            <div className="stats-grid">
+              <div className="stat">
+                <span>事件订阅</span>
+                <strong>
+                  {data.subscribers} / {data.max_subscribers}
+                </strong>
+              </div>
+              <div className="stat">
+                <span>慢消费者断连（累计）</span>
+                <strong>{data.slow_consumer_disconnects}</strong>
+              </div>
+            </div>
+          </section>
+        </>
       )}
     </>
   )
