@@ -1,15 +1,18 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { Globe, Sparkles, GripVertical, Box } from 'lucide-react'
 import { StatusBadge } from './components'
-import type { CanvasNode } from './graph'
+import { designNode, type CanvasNode } from './graph'
 
 export function FlowNode({ data, selected }: NodeProps<CanvasNode>) {
   const config = data.definition
+  const design = designNode(config.type)
   const isHTTP = config.type === 'http'
   const Icon = isHTTP ? Globe : config.type === 'llm' ? Sparkles : Box
-  const subtitle = isHTTP
-    ? config.url || '配置请求地址'
-    : config.model || '使用后端默认模型'
+  const subtitle = design
+    ? '仅编排 · 后端暂不执行'
+    : isHTTP
+      ? config.url || '配置请求地址'
+      : config.model || '使用后端默认模型'
   return (
     <div
       className={`flow-node ${selected ? 'selected' : ''} ${isHTTP ? 'http-node' : 'llm-node'}`}
@@ -24,7 +27,7 @@ export function FlowNode({ data, selected }: NodeProps<CanvasNode>) {
             ? 'HTTP 请求'
             : config.type === 'llm'
               ? '模型生成'
-              : config.type}
+              : design?.label || config.type}
         </strong>
         <GripVertical className="node-grip" size={16} />
       </div>

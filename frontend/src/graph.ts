@@ -148,6 +148,36 @@ export function wouldCycle(source: string, target: string, edges: Edge[]) {
   return false
 }
 
+export const emptyWorkflow: Definition = {
+  name: 'untitled_workflow',
+  nodes: [],
+}
+
+export const designNodes = [
+  {
+    type: 'transform',
+    label: '数据提取',
+    parameter: '字段路径',
+    hint: '例如 items.0.name',
+  },
+  {
+    type: 'filter',
+    label: '条件过滤',
+    parameter: '匹配条件',
+    hint: '例如 status 等于 published',
+  },
+  {
+    type: 'merge',
+    label: '结果合并',
+    parameter: '合并说明',
+    hint: '例如按输入名称组织为对象',
+  },
+]
+
+export function designNode(type: string) {
+  return designNodes.find((node) => node.type === type)
+}
+
 export const singleStep: Definition = {
   name: 'untitled_workflow',
   nodes: [

@@ -35,6 +35,9 @@ import {
   savePositions,
   serialize,
   starter,
+  emptyWorkflow,
+  designNodes,
+  designNode,
   singleStep,
   wouldCycle,
   type CanvasNode,
@@ -148,11 +151,11 @@ export function Editor({
   navigate: (path: string) => void
 }) {
   const initial = useRef(
-    arrange(draft?.definition || starter, readPositions(draft?.id)),
+    arrange(draft?.definition || emptyWorkflow, readPositions(draft?.id)),
   )
   const [nodes, setNodes, onNodesChange] = useNodesState(initial.current.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState(initial.current.edges)
-  const [base, setBase] = useState(draft?.definition || starter)
+  const [base, setBase] = useState(draft?.definition || emptyWorkflow)
   const [record, setRecord] = useState(draft)
   const [name, setName] = useState(draft?.name || '未命名工作流')
   const [description, setDescription] = useState(draft?.description || '')
@@ -241,6 +244,7 @@ export function Editor({
     }
   }, [inspectorOpen, busy])
   const node = nodes.find((n) => n.id === selected)
+  const design = node && designNode(node.data.definition.type)
   const touch = () => {
     setDirty(true)
     setValidation(undefined)
@@ -258,7 +262,9 @@ export function Editor({
     const definition: WorkflowNode =
       type === 'http'
         ? { id, type, method: 'GET', url: '', timeout: '30s' }
-        : { id, type, prompt: '', timeout: '60s' }
+        : type === 'llm'
+          ? { id, type, prompt: '', timeout: '60s' }
+          : { id, type, design_parameter: '' }
     setNodes((n) => [
       ...n,
       { id, type: 'workflow', position: nodePosition, data: { definition } },
@@ -341,6 +347,24 @@ export function Editor({
     setBusy(true)
     setError('')
     try {
+      if (action === 'validate' || action === 'run') {
+        const unsupported = nodes.filter(
+          ({ data }) => !['http', 'llm'].includes(data.definition.type),
+        )
+        if (unsupported.length) {
+          setValidation({
+            id: record?.id ?? '',
+            version: record?.version ?? 0,
+            topological_order: [],
+            valid: false,
+            errors: unsupported.map(
+              ({ id, data }) =>
+                `${id}（${designNode(data.definition.type)?.label ?? data.definition.type}）：当前 Go 引擎仅执行 HTTP 和模型节点。`,
+            ),
+          })
+          return
+        }
+      }
       const saved = await save(action === 'copy')
       if (!saved) return
       if (action === 'save-exit') {
@@ -543,6 +567,11 @@ export function Editor({
               label: 'HTTP 请求',
               Icon: Globe,
             },
+            ...designNodes.map(({ type, label }) => ({
+              type,
+              label: label + ' · 仅编排',
+              Icon: Code2,
+            })),
           ].map(({ type, label, Icon }) => (
             <button
               key={type}
@@ -577,13 +606,29 @@ export function Editor({
             e.preventDefault()
             if (busy) return
             const type = e.dataTransfer.getData('application/aetherflow')
-            if (['llm', 'http'].includes(type))
+            if (['llm', 'http'].includes(type) || designNode(type))
               add(
                 type,
                 flow?.screenToFlowPosition({ x: e.clientX, y: e.clientY }),
               )
           }}
         >
+          {!nodes.length && (
+            <div className="canvas-start">
+              <strong>空白工作流</strong>
+              <span>从节点库添加节点，或选择模板后应用。</span>
+              <button
+                type="button"
+                className="button secondary small"
+                onClick={() => {
+                  setRaw(JSON.stringify(serialize(base, nodes, edges), null, 2))
+                  setModal('json')
+                }}
+              >
+                使用模板
+              </button>
+            </div>
+          )}
           <div className="canvas-label">
             {nodes.length} 个节点 <span>·</span> {edges.length} 条依赖
           </div>
@@ -694,7 +739,23 @@ export function Editor({
               <Field label="节点类型">
                 <input value={node.data.definition.type} readOnly />
               </Field>
-              {node.data.definition.type === 'http' ? (
+              {design ? (
+                <>
+                  <p className="muted">
+                    仅用于编排。当前 Go 引擎没有此节点执行器。
+                  </p>
+                  <Field label={design.parameter} help={design.hint}>
+                    <input
+                      value={String(
+                        node.data.definition.design_parameter ?? '',
+                      )}
+                      onChange={(e) =>
+                        patch({ design_parameter: e.target.value })
+                      }
+                    />
+                  </Field>
+                </>
+              ) : node.data.definition.type === 'http' ? (
                 <>
                   <Field label="请求地址">
                     <input
@@ -881,7 +942,7 @@ export function Editor({
                     ? starter
                     : e.target.value === 'single'
                       ? singleStep
-                      : { name: 'untitled_workflow', nodes: [] }
+                      : emptyWorkflow
                 setRaw(JSON.stringify(definition, null, 2))
               }}
             >
