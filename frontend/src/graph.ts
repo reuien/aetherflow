@@ -164,7 +164,7 @@ export const singleStep: Definition = {
 const repositoryApi =
   'https://api.github.com/repos/dbos-inc/dbos-transact-golang'
 export const starter: Definition = {
-  name: 'repository_release_review',
+  name: 'technical_change_analysis',
   nodes: [
     ...[
       ['project', '', 'application/vnd.github+json'],

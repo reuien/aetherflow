@@ -537,12 +537,6 @@ export function RunDetail({ id }: { id: string }) {
                 </li>
               ))}
             </ul>
-            {evidence.length > 0 && (
-              <details open={run.status === 'FAILED'}>
-                <summary>查看已获取资料 · {evidence.length} 项</summary>
-                <EvidenceList sources={evidence} />
-              </details>
-            )}
             {run.status === 'FAILED' &&
               evidence.length > 0 &&
               coverage.some(
@@ -582,6 +576,12 @@ export function RunDetail({ id }: { id: string }) {
                   )}
                 </div>
               )}
+            {evidence.length > 0 && (
+              <details open={run.status === 'FAILED'}>
+                <summary>查看已获取资料 · {evidence.length} 项</summary>
+                <EvidenceList sources={evidence} />
+              </details>
+            )}
           </div>
         </section>
       )}
