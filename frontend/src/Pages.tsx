@@ -1,3 +1,8 @@
+import {
+  ReaderDetails,
+  responseMime,
+  TextReader,
+} from './features/citations/TextReader'
 import { KnowledgeAnswer, useKnowledgeAnalysis } from './KnowledgeAnswer'
 import { knowledgeRequest } from './knowledgeLibrary'
 import { useState } from 'react'
@@ -619,7 +624,7 @@ export function RunDetail({ id }: { id: string }) {
           {evidence.length ? (
             <CitedReport text={report} sources={evidence} />
           ) : (
-            <div className="analysis-report">{report}</div>
+            <TextReader text={report} fallback="md" />
           )}
         </section>
       )}
@@ -627,13 +632,42 @@ export function RunDetail({ id }: { id: string }) {
         <div className="section-header">
           <h2>执行结果</h2>
         </div>
-        <pre className="json-output">
-          {run.outputs
-            ? JSON.stringify(run.outputs, null, 2)
-            : terminal(run.status)
+        {Object.entries(run.outputs ?? {})
+          .filter(([name]) => name !== 'report' || !report)
+          .map(([name, value]) => {
+            const body =
+              typeof value === 'object' && value && 'body' in value
+                ? value.body
+                : value
+            return (
+              <ReaderDetails key={name} summary={name}>
+                <TextReader
+                  name={name}
+                  mime={responseMime(value)}
+                  text={
+                    typeof body === 'string'
+                      ? body
+                      : (JSON.stringify(body, null, 2) ?? '')
+                  }
+                />
+              </ReaderDetails>
+            )
+          })}
+        {run.outputs && Object.keys(run.outputs).length ? (
+          <details>
+            <summary>原始执行数据</summary>
+            <TextReader
+              name="outputs.json"
+              text={JSON.stringify(run.outputs, null, 2)}
+            />
+          </details>
+        ) : (
+          <p>
+            {terminal(run.status)
               ? '本次运行未返回可用输出。'
               : '结果将在节点完成后显示。'}
-        </pre>
+          </p>
+        )}
       </section>
       {Object.keys(live.text).length > 0 && (
         <section className="panel">

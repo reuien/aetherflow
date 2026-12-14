@@ -1,5 +1,5 @@
-import { Fragment } from 'react'
-import { citedText, type Evidence } from './analysisEvidence'
+import { TextReader } from './features/citations/TextReader'
+import { type Evidence } from './analysisEvidence'
 
 export function CitedReport({
   text,
@@ -8,31 +8,7 @@ export function CitedReport({
   text: string
   sources: Evidence[]
 }) {
-  return (
-    <div className="analysis-report">
-      {citedText(text, sources).map((part, index) => {
-        if (part.source)
-          return (
-            <a
-              key={index}
-              href={`#${part.source.id}`}
-              onClick={(event) => {
-                event.preventDefault()
-                document.getElementById(part.source!.id)?.focus()
-              }}
-            >
-              {part.text}
-            </a>
-          )
-        return (
-          <Fragment key={index}>
-            {part.text}
-            {part.unverified && '（未找到来源）'}
-          </Fragment>
-        )
-      })}
-    </div>
-  )
+  return <TextReader text={text} fallback="md" sources={sources} />
 }
 
 export function EvidenceList({ sources }: { sources: Evidence[] }) {
@@ -48,11 +24,10 @@ export function EvidenceList({ sources }: { sources: Evidence[] }) {
           ) : (
             source.title
           )}
-          <pre>
-            {source.text.length > 800
-              ? source.text.slice(0, 800) + '…'
-              : source.text}
-          </pre>
+          <details>
+            <summary>资料正文</summary>
+            <TextReader text={source.text} name={source.title} />
+          </details>
         </li>
       ))}
     </ul>

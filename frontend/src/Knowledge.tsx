@@ -1,3 +1,4 @@
+import { ReaderDetails, TextReader } from './features/citations/TextReader'
 import { useState } from 'react'
 import { BookOpen, Download, Plus, Search } from 'lucide-react'
 import { errorMessage, formatDate } from './api'
@@ -380,25 +381,33 @@ export function Knowledge({ repository }: { repository?: RepositoryContext }) {
             <ul className="knowledge-list">
               {visible.map((document) => (
                 <li key={document.id}>
-                  <details>
-                    <summary>
-                      <span
-                        className="knowledge-entry-title"
-                        title={document.title}
-                      >
-                        {document.title}
-                      </span>
-                      <span>
-                        {kindLabels[documentKind(document)]}
-                        {knowledgeRepository(document)
-                          ? ` · ${knowledgeRepository(document)}`
-                          : ''}
-                      </span>
-                      <time dateTime={document.date}>
-                        {formatDate(document.date)}
-                      </time>
-                    </summary>
-                    <pre>{document.text}</pre>
+                  <ReaderDetails
+                    summary={
+                      <>
+                        <span
+                          className="knowledge-entry-title"
+                          title={document.title}
+                        >
+                          {document.title}
+                        </span>
+                        <span>
+                          {kindLabels[documentKind(document)]}
+                          {knowledgeRepository(document)
+                            ? ` · ${knowledgeRepository(document)}`
+                            : ''}
+                        </span>
+                        <time dateTime={document.date}>
+                          {formatDate(document.date)}
+                        </time>
+                      </>
+                    }
+                  >
+                    <TextReader
+                      text={document.text}
+                      name={document.title}
+                      url={document.url}
+                      fallback={document.kind === 'answer' ? 'md' : 'text'}
+                    />
                     {!!document.sources?.length && (
                       <ul
                         className="knowledge-references"
@@ -417,7 +426,11 @@ export function Knowledge({ repository }: { repository?: RepositoryContext }) {
                             {text && (
                               <details>
                                 <summary>查看当时的资料</summary>
-                                <pre>{text}</pre>
+                                <TextReader
+                                  text={text}
+                                  name={title}
+                                  url={url}
+                                />
                               </details>
                             )}
                           </li>
@@ -458,7 +471,7 @@ export function Knowledge({ repository }: { repository?: RepositoryContext }) {
                         删除资料
                       </button>
                     </div>
-                  </details>
+                  </ReaderDetails>
                 </li>
               ))}
             </ul>

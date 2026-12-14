@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, Quote, X } from 'lucide-react'
 import { resolveCitation, type CitationData } from './citationRange'
-import { OriginalSource, SourcePreview } from './SourceReader'
+import { contentFormat, FormatPreview } from './TextReader'
+import { OriginalSource } from './SourceReader'
 import { KnowledgeAnswer, useKnowledgeAnalysis } from '../../KnowledgeAnswer'
 import { knowledgeRequest } from '../../knowledgeLibrary'
 import { saveKnowledge } from '../../knowledgeStorage'
@@ -136,11 +137,6 @@ export function CitationDrawer({
   ]
     .filter(Boolean)
     .join(' · ')
-  const markdown =
-    !!source &&
-    (/\.md(?:own)?$/i.test(source.source.name) ||
-      (url?.hostname === 'github.com' &&
-        url.pathname.includes('/releases/tag/')))
   function switchView(next: typeof view) {
     body.current?.scrollTo(0, 0)
     setView(next)
@@ -320,9 +316,9 @@ export function CitationDrawer({
           </div>
         ) : source ? (
           view === 'preview' ? (
-            <SourcePreview
+            <FormatPreview
               text={source.source.text}
-              markdown={markdown}
+              format={contentFormat(source.source.name, url?.href)}
               start={source.start}
               end={source.end}
             />

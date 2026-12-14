@@ -106,3 +106,31 @@ div.source-preview {
   padding-inline-start: 0.65rem;
   scroll-margin-block: 1rem;
 }
+.document-reader {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.safe-document {
+  display: block;
+  width: 100%;
+  height: 24rem;
+  border: 1px solid var(--border);
+}
+.source-preview table {
+  display: block;
+  overflow: auto;
+  border-collapse: collapse;
+}
+.source-preview :is(td, th) {
+  border: 1px solid var(--border);
+  padding: 3px 7px;
+}
+.mdx-callout {
+  border-inline-start: 2px solid var(--accent);
+  padding-inline-start: 10px;
+}
+.mdx-callout::before {
+  content: attr(data-label);
+  font-weight: 600;
+}
