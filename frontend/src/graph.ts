@@ -155,27 +155,26 @@ export const emptyWorkflow: Definition = {
 
 export const designNodes = [
   {
-    type: 'transform',
+    type: 'extract',
     label: '数据提取',
-    parameter: '字段路径',
-    hint: '例如 items.0.name',
+    hint: 'path 使用 JSON Pointer，例如 /body/items/0；allow_missing 可选。',
   },
   {
     type: 'filter',
     label: '条件过滤',
-    parameter: '匹配条件',
-    hint: '例如 status 等于 published',
+    hint: '设置 path 和 operator（exists、is_null、truthy、eq、contains、regex）；后三种还需 value。',
   },
   {
     type: 'merge',
     label: '结果合并',
-    parameter: '合并说明',
-    hint: '例如按输入名称组织为对象',
+    hint: 'strategy 可选 summary、object、concat；skip_missing 可选。',
   },
 ]
 
 export function designNode(type: string) {
-  return designNodes.find((node) => node.type === type)
+  return designNodes.find(
+    (node) => node.type === (type === 'transform' ? 'extract' : type),
+  )
 }
 
 export const singleStep: Definition = {

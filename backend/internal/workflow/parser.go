@@ -64,6 +64,8 @@ type definitionDocument struct {
 }
 
 type nodeDocument struct {
+	// Legacy editor annotation. Executable data-node configuration lives in body.
+	DesignParameter   string                          `json:"design_parameter,omitempty" yaml:"design_parameter,omitempty"`
 	ID                string                          `json:"id" yaml:"id"`
 	Type              NodeType                        `json:"type" yaml:"type"`
 	DependsOn         []string                        `json:"depends_on,omitempty" yaml:"depends_on,omitempty"`

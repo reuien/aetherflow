@@ -72,6 +72,9 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	}
 	httpNodeClient := executor.NewHTTPClient(2*time.Minute, config.AllowPrivateHTTP)
 	registry := executor.NewRegistry()
+	if err := executor.RegisterDataNodes(registry); err != nil {
+		return err
+	}
 	httpExecutor, err := executor.NewHTTPExecutor(executor.HTTPConfig{Client: httpNodeClient, MaxResponseBytes: config.MaxResponseBytes})
 	if err != nil {
 		return err

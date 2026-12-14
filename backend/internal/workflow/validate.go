@@ -156,6 +156,9 @@ func Validate(definition Definition) error {
 			}
 		}
 
+		if IsDataNode(node.Type) {
+			validationErrors = append(validationErrors, ValidateDataNode(node)...)
+		}
 		if node.Timeout < 0 {
 			validationErrors = append(validationErrors, ValidationError{Code: CodeInvalid, NodeID: node.ID, Field: "timeout"})
 		}
@@ -226,7 +229,7 @@ func isSupportedInputType(inputType string) bool {
 
 func isSupportedNodeType(nodeType NodeType) bool {
 	switch nodeType {
-	case NodeTypeLLM, NodeTypeHTTP, NodeTypeTool, NodeTypeMCP, NodeTypeCode, NodeTypeCondition, NodeTypeAggregate:
+	case NodeTypeExtract, NodeTypeTransform, NodeTypeFilter, NodeTypeMerge, NodeTypeLLM, NodeTypeHTTP, NodeTypeTool, NodeTypeMCP, NodeTypeCode, NodeTypeCondition, NodeTypeAggregate:
 		return true
 	default:
 		return false

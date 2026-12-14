@@ -264,7 +264,17 @@ export function Editor({
         ? { id, type, method: 'GET', url: '', timeout: '30s' }
         : type === 'llm'
           ? { id, type, prompt: '', timeout: '60s' }
-          : { id, type, design_parameter: '' }
+          : {
+              id,
+              type,
+              body:
+                type === 'merge'
+                  ? { strategy: 'summary' }
+                  : type === 'filter'
+                    ? { path: '', operator: 'exists' }
+                    : { path: '' },
+              execution_policy: 'replay_safe',
+            }
     setNodes((n) => [
       ...n,
       { id, type: 'workflow', position: nodePosition, data: { definition } },
@@ -347,24 +357,6 @@ export function Editor({
     setBusy(true)
     setError('')
     try {
-      if (action === 'validate' || action === 'run') {
-        const unsupported = nodes.filter(
-          ({ data }) => !['http', 'llm'].includes(data.definition.type),
-        )
-        if (unsupported.length) {
-          setValidation({
-            id: record?.id ?? '',
-            version: record?.version ?? 0,
-            topological_order: [],
-            valid: false,
-            errors: unsupported.map(
-              ({ id, data }) =>
-                `${id}（${designNode(data.definition.type)?.label ?? data.definition.type}）：当前 Go 引擎仅执行 HTTP 和模型节点。`,
-            ),
-          })
-          return
-        }
-      }
       const saved = await save(action === 'copy')
       if (!saved) return
       if (action === 'save-exit') {
@@ -569,7 +561,7 @@ export function Editor({
             },
             ...designNodes.map(({ type, label }) => ({
               type,
-              label: label + ' · 仅编排',
+              label,
               Icon: Code2,
             })),
           ].map(({ type, label, Icon }) => (
@@ -741,19 +733,24 @@ export function Editor({
               </Field>
               {design ? (
                 <>
-                  <p className="muted">
-                    仅用于编排。当前 Go 引擎没有此节点执行器。
-                  </p>
-                  <Field label={design.parameter} help={design.hint}>
-                    <input
-                      value={String(
-                        node.data.definition.design_parameter ?? '',
-                      )}
-                      onChange={(e) =>
-                        patch({ design_parameter: e.target.value })
-                      }
-                    />
-                  </Field>
+                  <JsonField
+                    label="节点参数"
+                    draftKey={`${node.id}:data`}
+                    drafts={jsonDrafts}
+                    onText={(key, text) =>
+                      setJsonDrafts((all) => ({ ...all, [key]: text }))
+                    }
+                    value={node.data.definition.body}
+                    help={design.hint}
+                    onChange={(body) => patch({ body })}
+                    onValidity={(valid) => {
+                      setInvalidFields((all) => ({
+                        ...all,
+                        [`${node.id}:data`]: !valid,
+                      }))
+                      touch()
+                    }}
+                  />
                 </>
               ) : node.data.definition.type === 'http' ? (
                 <>

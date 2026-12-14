@@ -9,7 +9,7 @@ export function FlowNode({ data, selected }: NodeProps<CanvasNode>) {
   const isHTTP = config.type === 'http'
   const Icon = isHTTP ? Globe : config.type === 'llm' ? Sparkles : Box
   const subtitle = design
-    ? '仅编排 · 后端暂不执行'
+    ? '处理上游数据'
     : isHTTP
       ? config.url || '配置请求地址'
       : config.model || '使用后端默认模型'
