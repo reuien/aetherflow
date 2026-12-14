@@ -23,8 +23,8 @@ const ComponentCompare = lazy(
 function currentPath() {
   const direct = location.pathname + location.search
   return (
-    location.hash.slice(1) ||
-    (compareRoute.test(direct) ? direct : '/workflows')
+    location.hash.slice(1).replace(/\/+(?=\?|$)/, '') ||
+    (compareRoute.test(direct) ? direct : '/analysis')
   )
 }
 

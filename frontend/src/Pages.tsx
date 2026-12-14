@@ -174,6 +174,7 @@ export function Workflows({ navigate }: { navigate: (path: string) => void }) {
 export function Runs({ navigate }: { navigate: (path: string) => void }) {
   const [status, setStatus] = useState('')
   const [workflow, setWorkflow] = useState('')
+  const [kind, setKind] = useState('')
   const [filter, setFilter] = useState('')
   const page = usePages<RunSummary>(`/v1/runs?limit=20${filter}`)
   return (
@@ -194,7 +195,7 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
           onSubmit={(e) => {
             e.preventDefault()
             setFilter(
-              `${status ? `&status=${status}` : ''}${workflow ? `&workflow=${encodeURIComponent(workflow)}` : ''}`,
+              `${status ? `&status=${status}` : ''}${kind || workflow.trim() ? `&workflow=${encodeURIComponent(kind || workflow.trim())}` : ''}`,
             )
           }}
         >
@@ -215,8 +216,23 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
             </select>
           </label>
           <label>
+            分析类型
+            <select value={kind} onChange={(e) => setKind(e.target.value)}>
+              <option value="">全部类型</option>
+              {Object.entries({
+                ...analysisLabels,
+                [KNOWLEDGE_WORKFLOW]: '知识库问答',
+              }).map(([id, title]) => (
+                <option key={id} value={id}>
+                  {title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
             工作流标识
             <input
+              disabled={!!kind}
               placeholder="精确匹配工作流名称"
               value={workflow}
               onChange={(e) => setWorkflow(e.target.value)}
@@ -224,11 +240,14 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
           </label>
           <button className="button secondary">筛选</button>
         </form>
+        <small className="muted">
+          历史接口支持状态和工作流筛选；仓库与版本可在分析详情中查看。
+        </small>
         <ErrorBanner message={page.error} onRetry={page.reload} />
         {page.loading && !page.items.length ? (
           <Loading />
         ) : !page.items.length && !page.error ? (
-          <EmptyState title="还没有执行记录">
+          <EmptyState title={filter ? '没有匹配的执行记录' : '还没有执行记录'}>
             在工作流编辑器中校验并执行，结果会显示在这里。
           </EmptyState>
         ) : (
@@ -374,69 +393,101 @@ export function RunDetail({ id }: { id: string }) {
         </div>
       </header>
       <ErrorBanner message={actionError || live.error || analysisError || ''} />
-      <div className="run-overview">
-        <div>
-          <small>连接状态</small>
-          <strong>
-            <span className="live-dot" />
-            {live.connection}
-          </strong>
-        </div>
-        <div>
-          <small>开始时间</small>
-          <strong>{formatDate(run.started_at)}</strong>
-        </div>
-        <div>
-          <small>运行耗时</small>
-          <strong>{duration(run.started_at, run.completed_at)}</strong>
-        </div>
-        <div>
-          <small>使用 Token</small>
-          <strong>
-            {(run.usage?.input_tokens || 0) + (run.usage?.output_tokens || 0)}
-          </strong>
-        </div>
-      </div>
-      <section className="panel">
-        <div className="section-header">
-          <h2>节点执行</h2>
-          <span className="muted">状态以服务端记录为准</span>
-        </div>
-        <div
-          className="table-scroll"
-          role="region"
-          aria-label="节点状态"
-          tabIndex={0}
-        >
-          <table>
-            <thead>
-              <tr>
-                <th>节点</th>
-                <th>状态</th>
-                <th>尝试次数</th>
-                <th>最近错误</th>
-              </tr>
-            </thead>
-            <tbody>
-              {Object.entries(run.state?.nodes || {}).map(([key, value]) => (
-                <tr key={key}>
-                  <td className="mono">{key}</td>
-                  <td>
-                    <StatusBadge status={value.status} />
-                  </td>
-                  <td>{value.attempts?.length || 0}</td>
-                  <td>
-                    {isAnalysisWorkflow(run.workflow) &&
-                    value.status === 'FAILED'
-                      ? analysisError
-                      : value.attempts?.at(-1)?.error || '—'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      {report && (
+        <section className="panel">
+          <div className="section-header">
+            <h2>
+              {run.workflow === 'repository_question' ? '资料回答' : '分析报告'}
+            </h2>
+            <div className="report-actions">
+              <span className="muted">模型生成 · 请核对原始资料</span>
+              {run.status === 'SUCCESS' && (
+                <button
+                  className="button secondary small"
+                  type="button"
+                  disabled={!!reportArchive}
+                  onClick={async () => {
+                    setReportArchive('saving')
+                    setActionError('')
+                    try {
+                      const url = evidence[0]?.url
+                      const repo = knowledgeRepository({ url })
+                      await saveKnowledge([
+                        {
+                          id: `${run.id}:answer`,
+                          title: [workflowLabel(run.workflow), repo]
+                            .filter(Boolean)
+                            .join(' · '),
+                          text: report,
+                          date: run.completed_at || run.created_at,
+                          runId: run.id,
+                          url,
+                          repo,
+                          kind: 'answer',
+                          sources: evidence.map(({ id, title, url }) => ({
+                            id,
+                            title,
+                            url,
+                          })),
+                        },
+                      ])
+                      setReportArchive('saved')
+                    } catch (error) {
+                      setActionError(errorMessage(error))
+                      setReportArchive(undefined)
+                    }
+                  }}
+                >
+                  {reportArchive === 'saved'
+                    ? '报告已收录'
+                    : reportArchive === 'saving'
+                      ? '收录中…'
+                      : '收录报告'}
+                </button>
+              )}
+              <label className="sr-only" htmlFor="report-format">
+                报告导出格式
+              </label>
+              <select
+                id="report-format"
+                value={exportFormat}
+                onChange={(e) =>
+                  setExportFormat(e.target.value as ReportFormat)
+                }
+              >
+                <option value="md">Markdown</option>
+                <option value="pdf">PDF</option>
+                <option value="html">HTML</option>
+                <option value="json">JSON</option>
+                <option value="docx">Word（DOCX）</option>
+              </select>
+              <button
+                className="button secondary small"
+                disabled={exportBusy}
+                onClick={async () => {
+                  setExportBusy(true)
+                  try {
+                    await exportReport(run, report, exportFormat)
+                    setActionError('')
+                  } catch (e) {
+                    if (!(e instanceof DOMException && e.name === 'AbortError'))
+                      setActionError(errorMessage(e))
+                  } finally {
+                    setExportBusy(false)
+                  }
+                }}
+              >
+                {exportBusy ? '处理中…' : '导出'}
+              </button>
+            </div>
+          </div>
+          {evidence.length ? (
+            <CitedReport text={report} sources={evidence} />
+          ) : (
+            <TextReader text={report} fallback="md" />
+          )}
+        </section>
+      )}
       {coverage.length > 0 && (
         <section className="panel">
           <div className="section-header">
@@ -533,101 +584,70 @@ export function RunDetail({ id }: { id: string }) {
           </div>
         </section>
       )}
-      {report && (
-        <section className="panel">
-          <div className="section-header">
-            <h2>
-              {run.workflow === 'repository_question' ? '资料回答' : '分析报告'}
-            </h2>
-            <div className="report-actions">
-              <span className="muted">模型生成 · 请核对原始资料</span>
-              {run.status === 'SUCCESS' && (
-                <button
-                  className="button secondary small"
-                  type="button"
-                  disabled={!!reportArchive}
-                  onClick={async () => {
-                    setReportArchive('saving')
-                    setActionError('')
-                    try {
-                      const url = evidence[0]?.url
-                      const repo = knowledgeRepository({ url })
-                      await saveKnowledge([
-                        {
-                          id: `${run.id}:answer`,
-                          title: [workflowLabel(run.workflow), repo]
-                            .filter(Boolean)
-                            .join(' · '),
-                          text: report,
-                          date: run.completed_at || run.created_at,
-                          runId: run.id,
-                          url,
-                          repo,
-                          kind: 'answer',
-                          sources: evidence.map(({ id, title, url }) => ({
-                            id,
-                            title,
-                            url,
-                          })),
-                        },
-                      ])
-                      setReportArchive('saved')
-                    } catch (error) {
-                      setActionError(errorMessage(error))
-                      setReportArchive(undefined)
-                    }
-                  }}
-                >
-                  {reportArchive === 'saved'
-                    ? '报告已收录'
-                    : reportArchive === 'saving'
-                      ? '收录中…'
-                      : '收录报告'}
-                </button>
-              )}
-              <label className="sr-only" htmlFor="report-format">
-                报告导出格式
-              </label>
-              <select
-                id="report-format"
-                value={exportFormat}
-                onChange={(e) =>
-                  setExportFormat(e.target.value as ReportFormat)
-                }
-              >
-                <option value="md">Markdown</option>
-                <option value="pdf">PDF</option>
-                <option value="html">HTML</option>
-                <option value="json">JSON</option>
-                <option value="docx">Word（DOCX）</option>
-              </select>
-              <button
-                className="button secondary small"
-                disabled={exportBusy}
-                onClick={async () => {
-                  setExportBusy(true)
-                  try {
-                    await exportReport(run, report, exportFormat)
-                    setActionError('')
-                  } catch (e) {
-                    if (!(e instanceof DOMException && e.name === 'AbortError'))
-                      setActionError(errorMessage(e))
-                  } finally {
-                    setExportBusy(false)
-                  }
-                }}
-              >
-                {exportBusy ? '处理中…' : '导出'}
-              </button>
-            </div>
-          </div>
-          {evidence.length ? (
-            <CitedReport text={report} sources={evidence} />
-          ) : (
-            <TextReader text={report} fallback="md" />
-          )}
-        </section>
-      )}
+      <div className="run-overview">
+        <div>
+          <small>连接状态</small>
+          <strong>
+            <span className="live-dot" />
+            {live.connection}
+          </strong>
+        </div>
+        <div>
+          <small>开始时间</small>
+          <strong>{formatDate(run.started_at)}</strong>
+        </div>
+        <div>
+          <small>运行耗时</small>
+          <strong>{duration(run.started_at, run.completed_at)}</strong>
+        </div>
+        <div>
+          <small>使用 Token</small>
+          <strong>
+            {(run.usage?.input_tokens || 0) + (run.usage?.output_tokens || 0)}
+          </strong>
+        </div>
+      </div>
+      <details className="panel">
+        <summary>节点执行与尝试记录</summary>
+        <div className="section-header">
+          <h2>节点执行</h2>
+          <span className="muted">状态以服务端记录为准</span>
+        </div>
+        <div
+          className="table-scroll"
+          role="region"
+          aria-label="节点状态"
+          tabIndex={0}
+        >
+          <table>
+            <thead>
+              <tr>
+                <th>节点</th>
+                <th>状态</th>
+                <th>尝试次数</th>
+                <th>最近错误</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.entries(run.state?.nodes || {}).map(([key, value]) => (
+                <tr key={key}>
+                  <td className="mono">{key}</td>
+                  <td>
+                    <StatusBadge status={value.status} />
+                  </td>
+                  <td>{value.attempts?.length || 0}</td>
+                  <td>
+                    {isAnalysisWorkflow(run.workflow) &&
+                    value.status === 'FAILED'
+                      ? analysisError
+                      : value.attempts?.at(-1)?.error || '—'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
       <section className="panel">
         <div className="section-header">
           <h2>执行结果</h2>
@@ -684,10 +704,8 @@ export function RunDetail({ id }: { id: string }) {
         </section>
       )}
       {plan && (
-        <section className="panel">
-          <div className="section-header">
-            <h2>安全恢复计划</h2>
-          </div>
+        <details className="panel" open>
+          <summary>安全恢复计划</summary>
           <pre className="json-output">{plan}</pre>
           <div className="panel-actions">
             <button
@@ -714,7 +732,7 @@ export function RunDetail({ id }: { id: string }) {
               请求恢复
             </button>
           </div>
-        </section>
+        </details>
       )}
     </>
   )
