@@ -1,7 +1,10 @@
-import { Component, useState, type ReactNode } from 'react'
+import { Component, Suspense, lazy, useState, type ReactNode } from 'react'
 import type { Evidence } from '../../analysisEvidence'
 import DOMPurify from 'dompurify'
-import { OriginalSource, SourcePreview } from './SourceReader'
+import { OriginalSource } from './OriginalSource'
+const SourcePreview = lazy(() =>
+  import('./SourceReader').then((m) => ({ default: m.SourcePreview })),
+)
 import './citationReader.css'
 
 type Format = 'md' | 'mdx' | 'html' | 'text'
@@ -136,13 +139,15 @@ export function FormatPreview({
       {format === 'html' ? (
         <HtmlPreview text={text} />
       ) : (
-        <SourcePreview
-          sources={sources}
-          text={text}
-          mdx={format === 'mdx'}
-          start={start}
-          end={end}
-        />
+        <Suspense fallback={<p role="status">正在加载排版预览…</p>}>
+          <SourcePreview
+            sources={sources}
+            text={text}
+            mdx={format === 'mdx'}
+            start={start}
+            end={end}
+          />
+        </Suspense>
       )}
     </PreviewBoundary>
   )

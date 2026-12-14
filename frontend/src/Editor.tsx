@@ -1,3 +1,4 @@
+import '@xyflow/react/dist/style.css'
 import { useEffect, useId, useRef, useState } from 'react'
 import {
   ReactFlow,
@@ -39,6 +40,8 @@ import {
   designNodes,
   designNode,
   singleStep,
+  dataPipeline,
+  dataPresets,
   wouldCycle,
   type CanvasNode,
 } from './graph'
@@ -733,6 +736,38 @@ export function Editor({
               </Field>
               {design ? (
                 <>
+                  <Field label="参数预设">
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        const body =
+                          dataPresets[design.type][Number(e.target.value)][1]
+                        patch({ body })
+                        setJsonDrafts((prev) => ({
+                          ...prev,
+                          [node.id + ':data:节点参数']: JSON.stringify(
+                            body,
+                            null,
+                            2,
+                          ),
+                        }))
+                        setInvalidFields((prev) => ({
+                          ...prev,
+                          [node.id + ':data']: false,
+                        }))
+                        setJsonRevision((n) => n + 1)
+                      }}
+                    >
+                      <option value="" disabled>
+                        选择并填入，可继续编辑
+                      </option>
+                      {dataPresets[design.type].map(([label], i) => (
+                        <option value={i} key={label}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
                   <JsonField
                     label="节点参数"
                     draftKey={`${node.id}:data`}
@@ -935,16 +970,21 @@ export function Editor({
               value=""
               onChange={(e) => {
                 const definition =
-                  e.target.value === 'release'
-                    ? starter
-                    : e.target.value === 'single'
-                      ? singleStep
-                      : emptyWorkflow
+                  e.target.value === 'pipeline'
+                    ? dataPipeline
+                    : e.target.value === 'release'
+                      ? starter
+                      : e.target.value === 'single'
+                        ? singleStep
+                        : emptyWorkflow
                 setRaw(JSON.stringify(definition, null, 2))
               }}
             >
               <option value="" disabled>
                 选择起点（应用后替换画布）
+              </option>
+              <option value="pipeline">
+                发布标签提取、过滤与模型报告 · 5 个节点
               </option>
               <option value="release">仓库版本分析 · 4 个节点</option>
               <option value="single">单步模型</option>

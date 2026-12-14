@@ -248,3 +248,62 @@ export function recalledDefinition(id: string): Definition | undefined {
     return undefined
   }
 }
+
+export const dataPipeline: Definition = {
+  name: 'release_data_pipeline',
+  nodes: [
+    {
+      id: 'release',
+      type: 'http',
+      method: 'GET',
+      url: 'https://api.github.com/repos/dbos-inc/dbos-transact-golang/releases/latest',
+    },
+    {
+      id: 'tag',
+      type: 'extract',
+      depends_on: ['release'],
+      body: { path: '/body/tag_name' },
+    },
+    {
+      id: 'check',
+      type: 'filter',
+      depends_on: ['tag'],
+      body: { path: '/value', operator: 'regex', value: '^v[0-9]' },
+    },
+    {
+      id: 'summary',
+      type: 'merge',
+      depends_on: ['tag', 'check'],
+      body: { strategy: 'summary' },
+    },
+    {
+      id: 'report',
+      type: 'llm',
+      depends_on: ['summary'],
+      inputs: { data: { from: 'dependencies.summary', type: 'object' } },
+      prompt: '根据 data 总结版本标签和匹配结果。',
+    },
+  ],
+}
+export const dataPresets: Record<string, [string, Record<string, unknown>][]> =
+  {
+    extract: [
+      ['发布版本号', { path: '/body/tag_name' }],
+      ['仓库全名', { path: '/body/full_name' }],
+      ['完整输出', { path: '' }],
+    ],
+    filter: [
+      ['字段存在', { path: '/value', operator: 'exists' }],
+      ['等于 true', { path: '/value', operator: 'eq', value: true }],
+      [
+        '包含指定文字',
+        { path: '/value', operator: 'contains', value: 'release' },
+      ],
+      ['匹配版本标签', { path: '/value', operator: 'regex', value: '^v[0-9]' }],
+    ],
+    merge: [
+      ['按上游节点名汇总', { strategy: 'summary' }],
+      ['合并对象，后者覆盖同名键', { strategy: 'object' }],
+      ['按依赖顺序拼接数组', { strategy: 'concat' }],
+    ],
+  }

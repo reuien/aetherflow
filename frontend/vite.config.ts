@@ -16,13 +16,5 @@ export default defineConfig(({ mode }) => {
     css: { postcss: { plugins: [tailwindcss()] } },
     server: { host: '127.0.0.1', port: 5173, strictPort: true, proxy },
     preview: { host: '127.0.0.1', port: 5173, strictPort: true, proxy },
-    build: {
-      rollupOptions: {
-        output: {
-          manualChunks: (id: string) =>
-            id.includes('@xyflow') ? 'flow' : undefined,
-        },
-      },
-    },
   }
 })

@@ -6,7 +6,8 @@ import {
 import { KnowledgeAnswer, useKnowledgeAnalysis } from './KnowledgeAnswer'
 import { knowledgeRequest } from './knowledgeLibrary'
 import { useState, useRef } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { githubSource } from './analysisSources'
+import { useQuery, useQueries } from '@tanstack/react-query'
 import { analysisCoverage, collectedEvidence } from './analysisEvidence'
 import { CitedReport, EvidenceList } from './EvidenceView'
 import { saveKnowledge } from './knowledgeStorage'
@@ -36,6 +37,65 @@ import type { DraftSummary, RunSummary, Stats } from './types'
 function workflowLabel(name: string) {
   if (name === KNOWLEDGE_WORKFLOW) return '知识库问答'
   return isAnalysisWorkflow(name) ? analysisLabels[name] : name
+}
+function DraftTools({
+  draft,
+  navigate,
+}: {
+  draft: DraftSummary
+  navigate: (path: string) => void
+}) {
+  const detail = useQuery({
+    queryKey: ['draft-composition', draft.id, draft.version],
+    queryFn: ({ signal }) => api.draft(draft.id, signal),
+    staleTime: Infinity,
+  })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const key = useRef(crypto.randomUUID())
+  if (detail.isError)
+    return (
+      <ErrorBanner
+        message="节点构成加载失败"
+        onRetry={() => void detail.refetch()}
+      />
+    )
+  if (!detail.data) return <small>正在读取节点…</small>
+  const { definition, name, description } = detail.data
+  const counts = new Map<string, number>()
+  for (const node of definition.nodes ?? [])
+    counts.set(node.type, (counts.get(node.type) ?? 0) + 1)
+  return (
+    <div className="draft-composition">
+      {[...counts].map(([type, n]) => (
+        <code key={type}>
+          {type} × {n}
+        </code>
+      ))}
+      {!counts.size && <small>空白草稿</small>}
+      <button
+        className="text-button"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true)
+          try {
+            const copy = await api.create(
+              { name: name.slice(0, 195) + ' 副本', description, definition },
+              key.current,
+            )
+            navigate('/workflows/' + copy.id)
+          } catch (e) {
+            setError(errorMessage(e))
+          } finally {
+            setBusy(false)
+          }
+        }}
+      >
+        复制并编辑
+      </button>
+      <ErrorBanner message={error} />
+    </div>
+  )
 }
 export function Workflows({ navigate }: { navigate: (path: string) => void }) {
   const page = usePages<DraftSummary>('/v1/workflows?limit=20')
@@ -116,6 +176,11 @@ export function Workflows({ navigate }: { navigate: (path: string) => void }) {
                         <span>{d.name}</span>
                         <ArrowUpRight size={14} aria-hidden />
                       </button>
+                      <DraftTools
+                        key={d.version}
+                        draft={d}
+                        navigate={navigate}
+                      />
                       {d.description && (
                         <small
                           className="table-description"
@@ -178,6 +243,35 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
   const [kind, setKind] = useState('')
   const [filter, setFilter] = useState('')
   const page = usePages<RunSummary>(`/v1/runs?limit=20${filter}`)
+  const [keyword, setKeyword] = useState('')
+  const contexts = useQueries({
+    queries: page.items.map((r) => ({
+      queryKey: ['run-source-summary', r.id, r.status],
+      enabled: isAnalysisWorkflow(r.workflow),
+      staleTime: 60000,
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const { outputs } = await api.run(r.id, signal)
+        const project = githubSource(outputs?.project)
+        const tags = [outputs?.baseline, outputs?.release]
+          .map((output) => githubSource(output)?.url.split('/releases/tag/')[1])
+          .filter(Boolean)
+        return [
+          project && new URL(project.url).pathname.slice(1),
+          tags.join(' → '),
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      },
+    })),
+  })
+  const visible = page.items
+    .map((run, i) => ({ run, context: contexts[i]?.data || '' }))
+    .filter(({ run, context }) =>
+      [run.id, run.workflow, workflowLabel(run.workflow), context]
+        .join(' ')
+        .toLowerCase()
+        .includes(keyword.trim().toLowerCase()),
+    )
   return (
     <>
       <header className="page-header">
@@ -241,8 +335,14 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
           </label>
           <button className="button secondary">筛选</button>
         </form>
+        <input
+          aria-label="搜索已加载记录"
+          placeholder="搜索仓库、版本、分析类型或运行编号"
+          value={keyword}
+          onChange={(e) => setKeyword(e.target.value)}
+        />
         <small className="muted">
-          历史接口支持状态和工作流筛选；仓库与版本可在分析详情中查看。
+          仓库与版本来自已获取的资料。快速搜索仅筛选已加载记录。
         </small>
         <ErrorBanner message={page.error} onRetry={page.reload} />
         {page.loading && !page.items.length ? (
@@ -269,7 +369,12 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
                 </tr>
               </thead>
               <tbody>
-                {page.items.map((r) => (
+                {!visible.length && (
+                  <tr>
+                    <td colSpan={5}>已加载记录中没有匹配项。</td>
+                  </tr>
+                )}
+                {visible.map(({ run: r, context }) => (
                   <tr key={r.id}>
                     <td>
                       <button
@@ -277,10 +382,11 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
                         onClick={() => navigate(`/runs/${r.id}`)}
                         title={workflowLabel(r.workflow)}
                       >
-                        <span>{workflowLabel(r.workflow)}</span>
+                        <span>{context || workflowLabel(r.workflow)}</span>
                         <ArrowUpRight size={14} aria-hidden />
                       </button>
                       <small className="mono table-id" title={r.id}>
+                        {context && workflowLabel(r.workflow) + ' · '}
                         {r.id}
                       </small>
                     </td>

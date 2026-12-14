@@ -9,13 +9,26 @@ import {
   storedContext,
   type RepositoryContext,
 } from './repositoryContext'
-import { Editor } from './Editor'
+const Editor = lazy(() =>
+  import('./Editor').then((m) => ({ default: m.Editor })),
+)
 import { Analysis } from './Analysis'
-import { Knowledge } from './Knowledge'
+const Knowledge = lazy(() =>
+  import('./Knowledge').then((m) => ({ default: m.Knowledge })),
+)
 import { canLeave } from './navigation'
 import { api } from './api'
 import { useResource } from './hooks'
-import { RunDetail, Runs, ServiceStatus, Workflows } from './Pages'
+const RunDetail = lazy(() =>
+  import('./Pages').then((m) => ({ default: m.RunDetail })),
+)
+const Runs = lazy(() => import('./Pages').then((m) => ({ default: m.Runs })))
+const ServiceStatus = lazy(() =>
+  import('./Pages').then((m) => ({ default: m.ServiceStatus })),
+)
+const Workflows = lazy(() =>
+  import('./Pages').then((m) => ({ default: m.Workflows })),
+)
 const ComponentCompare = lazy(
   () => import('./features/components/pages/ComponentCompare'),
 )
@@ -138,46 +151,48 @@ export default function App() {
           compare ? 'main compare-route' : editing ? 'editor-main' : 'main'
         }
       >
-        {compare ? (
-          <Suspense fallback={<Loading label="正在加载版本对比" />}>
-            <ComponentCompare
-              repo={
-                compare[1] ? decodeComponent(compare[1]) : context?.repo || ''
-              }
-              search={
-                compare[1]
-                  ? compare[2] || ''
-                  : comparisonPath(context).split('?')[1] || ''
-              }
-              versionsOpen={versionsOpen}
-              onVersionsOpen={setVersionsOpen}
+        <Suspense fallback={<Loading label="正在加载视图" />}>
+          {compare ? (
+            <Suspense fallback={<Loading label="正在加载版本对比" />}>
+              <ComponentCompare
+                repo={
+                  compare[1] ? decodeComponent(compare[1]) : context?.repo || ''
+                }
+                search={
+                  compare[1]
+                    ? compare[2] || ''
+                    : comparisonPath(context).split('?')[1] || ''
+                }
+                versionsOpen={versionsOpen}
+                onVersionsOpen={setVersionsOpen}
+                navigate={navigate}
+              />
+            </Suspense>
+          ) : path === '/analysis' ? (
+            <Analysis
+              navigate={navigate}
+              repository={context}
+              onRepository={selectRepository}
+            />
+          ) : path === '/knowledge' ? (
+            <Knowledge repository={context} />
+          ) : path === '/workflows/new' ? (
+            <Editor navigate={navigate} />
+          ) : path.startsWith('/workflows/') ? (
+            <DraftEditor
+              id={decodeURIComponent(path.slice(11))}
               navigate={navigate}
             />
-          </Suspense>
-        ) : path === '/analysis' ? (
-          <Analysis
-            navigate={navigate}
-            repository={context}
-            onRepository={selectRepository}
-          />
-        ) : path === '/knowledge' ? (
-          <Knowledge repository={context} />
-        ) : path === '/workflows/new' ? (
-          <Editor navigate={navigate} />
-        ) : path.startsWith('/workflows/') ? (
-          <DraftEditor
-            id={decodeURIComponent(path.slice(11))}
-            navigate={navigate}
-          />
-        ) : path.startsWith('/runs/') ? (
-          <RunDetail id={decodeURIComponent(path.slice(6))} />
-        ) : path === '/runs' ? (
-          <Runs navigate={navigate} />
-        ) : path === '/status' ? (
-          <ServiceStatus />
-        ) : (
-          <Workflows navigate={navigate} />
-        )}
+          ) : path.startsWith('/runs/') ? (
+            <RunDetail id={decodeURIComponent(path.slice(6))} />
+          ) : path === '/runs' ? (
+            <Runs navigate={navigate} />
+          ) : path === '/status' ? (
+            <ServiceStatus />
+          ) : (
+            <Workflows navigate={navigate} />
+          )}
+        </Suspense>
       </main>
     </div>
   )

@@ -140,70 +140,70 @@ export function WorkspaceHeader({
           ))}
         </nav>
       </div>
-      <div className="workspace-context">
-        <div className="workspace-repository">
-          <GitBranch size={16} aria-hidden />
-          {context ? (
-            <a
-              href={`https://github.com/${context.repo}`}
-              target="_blank"
-              rel="noreferrer"
-              className="workspace-repo-link"
-            >
-              <span title={context.repo}>{context.repo}</span>
-              <ArrowUpRight size={13} aria-hidden />
-            </a>
-          ) : (
-            <span className="workspace-no-repo">仓库工作区</span>
-          )}
-          <RepositorySwitch
-            key={context?.repo || ''}
-            repo={context?.repo}
-            onSelect={onRepository}
-          />
-        </div>
-        {context && (
-          <button
-            type="button"
-            className="workspace-action workspace-versions"
-            onClick={onVersions}
-            aria-label="选择对比版本"
-          >
-            {context.from && context.to ? (
-              <>
-                <code title={context.from}>{context.from}</code>
-                <ArrowRight size={13} aria-hidden />
-                <code title={context.to}>{context.to}</code>
-              </>
-            ) : (
-              '选择对比版本'
+      {!activeTool && (
+        <>
+          <div className="workspace-context">
+            <div className="workspace-repository">
+              <GitBranch size={16} aria-hidden />
+              {context ? (
+                <a
+                  href={`https://github.com/${context.repo}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="workspace-repo-link"
+                >
+                  <span title={context.repo}>{context.repo}</span>
+                  <ArrowUpRight size={13} aria-hidden />
+                </a>
+              ) : (
+                <span className="workspace-no-repo">仓库工作区</span>
+              )}
+              <RepositorySwitch
+                key={context?.repo || ''}
+                repo={context?.repo}
+                onSelect={onRepository}
+              />
+            </div>
+            {context && (
+              <button
+                type="button"
+                className="workspace-action workspace-versions"
+                onClick={onVersions}
+                aria-label="选择对比版本"
+              >
+                {context.from && context.to ? (
+                  <>
+                    <code title={context.from}>{context.from}</code>
+                    <ArrowRight size={13} aria-hidden />
+                    <code title={context.to}>{context.to}</code>
+                  </>
+                ) : (
+                  '选择对比版本'
+                )}
+                <ChevronDown size={14} aria-hidden />
+              </button>
             )}
-            <ChevronDown size={14} aria-hidden />
-          </button>
-        )}
-      </div>
-      <nav className="workspace-tabs" aria-label="仓库视图">
-        <a
-          href="#/analysis"
-          aria-current={active === '/analysis' ? 'page' : undefined}
-        >
-          <ScanSearch size={15} aria-hidden />
-          技术分析
-        </a>
-        <a
-          href={`#${compare}`}
-          aria-current={active === '/components/compare' ? 'page' : undefined}
-        >
-          <GitCompare size={15} aria-hidden />
-          版本对比
-        </a>
-        {activeTool && (
-          <span>
-            <activeTool.Icon size={15} aria-hidden />
-            {activeTool.label}
-          </span>
-        )}
-      </nav>
+          </div>
+          <nav className="workspace-tabs" aria-label="仓库视图">
+            <a
+              href="#/analysis"
+              aria-current={active === '/analysis' ? 'page' : undefined}
+            >
+              <ScanSearch size={15} aria-hidden />
+              技术分析
+            </a>
+            <a
+              href={`#${compare}`}
+              aria-current={
+                active === '/components/compare' ? 'page' : undefined
+              }
+            >
+              <GitCompare size={15} aria-hidden />
+              版本对比
+            </a>
+          </nav>
+        </>
+      )}
     </header>
   )
 }
