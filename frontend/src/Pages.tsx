@@ -778,10 +778,11 @@ export function ServiceStatus() {
               : '尚未取得数据'}
           </p>
         </div>
-        <div className="actions">
-          <label>
+        <div className="actions status-toolbar">
+          <label className="status-toggle">
             <input
               type="checkbox"
+              role="switch"
               checked={automatic}
               onChange={(e) => setAutomatic(e.target.checked)}
             />{' '}
@@ -833,7 +834,7 @@ export function ServiceStatus() {
                       : '当前无排队'}
               </span>
             </div>
-            <div className="stats-grid">
+            <div className="stats-grid status-metrics">
               {[
                 ['登记运行', data.registered_runs, data.max_records],
                 ['正在执行', data.executing_runs, data.max_concurrent],
@@ -861,7 +862,7 @@ export function ServiceStatus() {
                     : '暂无慢消费者断连'}
               </span>
             </div>
-            <div className="stats-grid">
+            <div className="stats-grid status-metrics">
               <div className="stat">
                 <span>事件订阅</span>
                 <strong>

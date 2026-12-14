@@ -1181,3 +1181,40 @@ tbody tr:hover {
     font-size: 13px;
   }
 }
+
+.status-toolbar {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.status-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.status-toggle input[type='checkbox'] {
+  width: 14px;
+  height: 14px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.status-toolbar select {
+  width: auto;
+  min-height: 32px;
+  padding-block: 4px;
+}
+.stats-grid.status-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+.status-metrics .stat {
+  padding: 10px 12px;
+  border-inline-start: 1px solid var(--border);
+}
+.status-metrics .stat strong {
+  font-size: 24px;
+  margin-top: 4px;
+}
