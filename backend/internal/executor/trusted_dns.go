@@ -12,6 +12,7 @@ import (
 	"time"
 )
 
+var errResolverUnavailable = errors.New("trusted resolver unavailable")
 var benchmarkRange = netip.MustParsePrefix("198.18.0.0/15")
 var dnsLabel = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
@@ -74,6 +75,30 @@ func (dns *TrustedDNS) lookup(ctx context.Context, host string) ([]netip.Addr, e
 	if len(dns.domains) > 0 && !dns.domains[name] {
 		return nil, errors.New("fake_ip_domain_denied: domain outside trusted DNS policy")
 	}
+	answers, err := dns.query(ctx, name)
+	if err != nil && ctx.Err() == nil {
+		return nil, fmt.Errorf("%w: %w", errResolverUnavailable, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	onlyFake := true
+	for _, ip := range answers {
+		if !benchmarkRange.Contains(ip.Unmap()) {
+			onlyFake = false
+		}
+	}
+	if onlyFake {
+		return nil, fmt.Errorf("trusted_dns_blocked: repeated Fake-IP: %w", errResolverUnavailable)
+	}
+	for _, ip := range answers {
+		if ip.Zone() != "" || restrictedAddress(ip.Unmap()) {
+			return nil, errors.New("trusted_dns_blocked: unsafe address in trusted answer")
+		}
+	}
+	return answers, nil
+}
+func (dns *TrustedDNS) query(ctx context.Context, name string) ([]netip.Addr, error) {
 	query, cancel := context.WithTimeout(ctx, dns.timeout)
 	defer cancel()
 	// Absolute names prevent expansion through local DNS search domains.
@@ -93,11 +118,6 @@ func (dns *TrustedDNS) lookup(ctx context.Context, host string) ([]netip.Addr, e
 	}
 	if len(answers) == 0 {
 		return nil, errors.New("trusted_dns_empty: no addresses")
-	}
-	for _, ip := range answers {
-		if ip.Zone() != "" || restrictedAddress(ip.Unmap()) {
-			return nil, errors.New("trusted_dns_blocked: unsafe address in trusted answer")
-		}
 	}
 	return answers, nil
 }

@@ -79,6 +79,10 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	if err := executor.RegisterDataNodes(registry); err != nil {
 		return err
 	}
+	if config.LocalGitHubTUN {
+		httpNodeClient = executor.NewLocalGitHubClient(2*time.Minute, dns)
+		logger.Info("本地联调已启用 GitHub HTTPS Fake-IP (198.18.0.0/15) TUN 建连，保留 TLS 校验和内网拦截")
+	}
 	httpExecutor, err := executor.NewHTTPExecutor(executor.HTTPConfig{Client: httpNodeClient, MaxResponseBytes: config.MaxResponseBytes})
 	if err != nil {
 		return err

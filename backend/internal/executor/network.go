@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -32,6 +33,10 @@ func restrictedDialer(dialer *net.Dialer, resolver hostResolver, allowPrivate bo
 type dialFunc func(context.Context, string, string) (net.Conn, error)
 
 func dnsDialer(dial dialFunc, resolver hostResolver, allowPrivate bool, dns *TrustedDNS) dialFunc {
+	return networkDialer(dial, resolver, allowPrivate, dns, false)
+}
+
+func networkDialer(dial dialFunc, resolver hostResolver, allowPrivate bool, dns *TrustedDNS, localTLS bool) dialFunc {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
@@ -41,23 +46,32 @@ func dnsDialer(dial dialFunc, resolver hostResolver, allowPrivate bool, dns *Tru
 		if err != nil {
 			return nil, fmt.Errorf("executor: resolve HTTP destination %q: %w", host, err)
 		}
+		name := dnsName(host)
+		tun := localTLS && port == "443" && (name == "api.github.com" || name == "github.com" || name == "raw.githubusercontent.com")
+		hasFake := false
 		for _, ip := range addresses {
-			if dns != nil && benchmarkRange.Contains(ip.Unmap()) {
-				addresses, err = dns.lookup(ctx, host)
-				if err != nil {
-					return nil, fmt.Errorf("executor: resolve %q: %w", host, err)
-				}
-				break
+			if benchmarkRange.Contains(ip.Unmap()) {
+				hasFake = true
+			} else if tun && restrictedAddress(ip.Unmap()) {
+				return nil, fmt.Errorf("executor: HTTP destination %s is outside the allowed public network range", ip)
+			}
+		}
+		if dns != nil && hasFake {
+			answers, lookupErr := dns.lookup(ctx, host)
+			if lookupErr == nil {
+				addresses = answers
+			} else if !tun || ctx.Err() != nil || !errors.Is(lookupErr, errResolverUnavailable) {
+				return nil, fmt.Errorf("executor: resolve %q: %w", host, lookupErr)
 			}
 		}
 		var lastError error
 		for _, resolved := range addresses {
 			resolved = resolved.Unmap()
-			if benchmarkRange.Contains(resolved) {
+			if benchmarkRange.Contains(resolved) && !tun {
 				lastError = fmt.Errorf("executor: fake_ip_disabled: HTTP destination %s is outside the allowed public network range", resolved)
 				continue
 			}
-			if !allowPrivate && restrictedAddress(resolved) {
+			if !allowPrivate && restrictedAddress(resolved) && !(tun && benchmarkRange.Contains(resolved)) {
 				lastError = fmt.Errorf("executor: HTTP destination %s is outside the allowed public network range", resolved)
 				continue
 			}
@@ -94,4 +108,28 @@ var additionalRestrictedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT
 	benchmarkRange,                         // network benchmark range
 	netip.MustParsePrefix("fec0::/10"),     // deprecated IPv6 site-local range
+}
+
+// Separate connection pools prevent plaintext requests from using the TLS exception.
+type localTransport struct{ plain, secure *http.Transport }
+
+func (t localTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Scheme == "https" {
+		return t.secure.RoundTrip(r)
+	}
+	return t.plain.RoundTrip(r)
+}
+func (t localTransport) CloseIdleConnections() {
+	t.plain.CloseIdleConnections()
+	t.secure.CloseIdleConnections()
+}
+func NewLocalGitHubClient(timeout time.Duration, dns *TrustedDNS) *http.Client {
+	client := NewHTTPClientWithDNS(timeout, false, dns)
+	plain := client.Transport.(*http.Transport)
+	plain.Proxy = nil
+	secure := plain.Clone()
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	secure.DialContext = networkDialer(dialer.DialContext, net.DefaultResolver, false, dns, true)
+	client.Transport = localTransport{plain, secure}
+	return client
 }

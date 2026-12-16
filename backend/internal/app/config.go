@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -26,6 +27,7 @@ type LookupEnv func(string) (string, bool)
 
 // Config contains process-level settings for the single-process runtime.
 type Config struct {
+	LocalGitHubTUN         bool              `yaml:"-"`
 	TrustedDNSServer       string            `yaml:"trusted_dns_server"`
 	TrustedDNSDomains      []string          `yaml:"trusted_dns_domains"`
 	TrustedDNSTimeoutMS    int               `yaml:"trusted_dns_timeout_ms"`
@@ -84,13 +86,27 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 		configPath = DefaultConfigPath
 		explicitPath = false
 	}
+	localFile := false
 	if err := overlayConfigFile(configPath, &config); err != nil {
 		if !errors.Is(err, os.ErrNotExist) || explicitPath {
 			return Config{}, err
 		}
+	} else {
+		localFile = !explicitPath
 	}
 
 	config.Address = valueOrDefault(lookup, "AETHERFLOW_ADDRESS", config.Address)
+	// Existing hot reloaders may predate the Makefile environment flag.
+	local := localFile && config.Address == "127.0.0.1:18088"
+	if raw, ok := lookup("AETHERFLOW_LOCAL_GITHUB_TUN"); ok {
+		enabled, err := strconv.ParseBool(raw)
+		if err != nil {
+			return Config{}, errors.New("AETHERFLOW_LOCAL_GITHUB_TUN must be true or false")
+		}
+		local = enabled
+	}
+	addr, errAddr := netip.ParseAddrPort(config.Address)
+	config.LocalGitHubTUN = local && errAddr == nil && addr.Addr().IsLoopback()
 	config.DeepSeekAPIKey = valueOrDefault(lookup, "DEEPSEEK_API_KEY", config.DeepSeekAPIKey)
 	config.DeepSeekEndpoint = valueOrDefault(lookup, "DEEPSEEK_ENDPOINT", config.DeepSeekEndpoint)
 	config.DeepSeekModel = valueOrDefault(lookup, "DEEPSEEK_MODEL", config.DeepSeekModel)

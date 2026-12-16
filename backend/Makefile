@@ -2,6 +2,7 @@ BINARY := bin/aetherflow
 export AETHERFLOW_ADDRESS ?= 127.0.0.1:18088
 
 .PHONY: run hot build
+run hot: export AETHERFLOW_LOCAL_GITHUB_TUN ?= true
 
 run: build
 	@exec ./$(BINARY)
