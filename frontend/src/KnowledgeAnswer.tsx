@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, errorMessage, terminal } from './api'
 import { analysisFailure } from './analysisErrors'
 import {
@@ -68,6 +68,7 @@ export function KnowledgeAnswer({
   title,
   repo,
   compact = false,
+  onComplete,
   onArchive,
 }: {
   id: string
@@ -75,6 +76,7 @@ export function KnowledgeAnswer({
   title: string
   repo?: string
   compact?: boolean
+  onComplete?: (id: string, answer: string, failure?: string) => void
   onArchive?: () => void
 }) {
   const live = useLiveRun(id)
@@ -84,6 +86,16 @@ export function KnowledgeAnswer({
     .filter(([key]) => key.startsWith('report · attempt '))
     .at(-1)?.[1]
   const report = typeof final === 'string' && final.trim() ? final : fragment
+  useEffect(() => {
+    if (!onComplete || !run || !terminal(run.status)) return
+    const failure =
+      run.status === 'SUCCESS'
+        ? report
+          ? undefined
+          : '未返回回答。'
+        : analysisFailure(run) || '回答已中断。'
+    onComplete(id, report ?? '', failure)
+  }, [id, run, report, onComplete])
   const partial = !!report && report !== final
   const [saving, setSaving] = useState(false)
   const [savedText, setSavedText] = useState<string>()
@@ -95,7 +107,7 @@ export function KnowledgeAnswer({
     <section className="knowledge-answer" data-answer-id={id}>
       <div className="knowledge-bar">
         <h2>
-          {compact ? title : '分析结果'}{' '}
+          {compact ? null : '分析结果'}{' '}
           {run && <StatusBadge status={run.status} />}
         </h2>
         {!compact && (

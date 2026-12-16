@@ -1,42 +1,134 @@
-import { useRef, useState } from 'react'
-import { MessageSquareText, CornerDownLeft } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowUp, BookOpen, MessagesSquare, Trash2 } from 'lucide-react'
 import { KnowledgeAnswer, useKnowledgeAnalysis } from './KnowledgeAnswer'
 import {
+  knowledgeRepository,
   knowledgeRequest,
   retrieveKnowledge,
   type KnowledgeDocument,
 } from './knowledgeLibrary'
-import type { Evidence } from './analysisEvidence'
-import { ErrorBanner } from './components'
+import {
+  appendTurn,
+  clearTurns,
+  finishTurn,
+  listTurns,
+  type LibraryTurn,
+} from './knowledgeStorage'
+import { ErrorBanner, Loading } from './components'
+import { CitedReport, EvidenceList } from './EvidenceView'
+import { errorMessage } from './api'
 
-type Turn = { id: string; title: string; sources: Evidence[]; question: string }
 export function LibraryChat({
   documents,
   loading,
   failed,
-  filtered,
+  manage,
 }: {
   documents: KnowledgeDocument[]
   loading: boolean
   failed: boolean
-  filtered: boolean
+  manage: () => void
 }) {
   const chat = useKnowledgeAnalysis()
-  const [turns, setTurns] = useState<Turn[]>([])
+  const [turns, setTurns] = useState<LibraryTurn[]>([])
+  const [ready, setReady] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [scope, setScope] = useState('')
   const [draft, setDraft] = useState('')
   const [parent, setParent] = useState('')
   const input = useRef<HTMLTextAreaElement>(null)
-  const disabled = loading || failed || chat.busy
+  const flow = useRef<HTMLDivElement>(null)
+  const follow = useRef(true)
+  const repositories = [
+    ...new Set(
+      documents
+        .map((d) => knowledgeRepository(d)?.toLowerCase())
+        .filter((r): r is string => !!r),
+    ),
+  ]
+  const selected = documents.filter(
+    (d) =>
+      !scope ||
+      scope === 'doc:' + d.id ||
+      scope === 'repo:' + knowledgeRepository(d)?.toLowerCase(),
+  )
+  const label = scope.startsWith('doc:') ? selected[0]?.title : scope.slice(5)
+  const disabled = loading || failed || !ready || saving || chat.busy
+  useEffect(() => {
+    let active = true
+    listTurns()
+      .then((rows) => {
+        if (active) {
+          setTurns(rows)
+          setReady(true)
+        }
+      })
+      .catch((e) => {
+        if (active) setError(errorMessage(e))
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+  useEffect(() => {
+    const panel = flow.current
+    if (!panel || !ready) return
+    const scroll = () => {
+      if (follow.current)
+        panel.scrollTo({
+          top: panel.scrollHeight,
+          behavior: window.matchMedia('(prefers-reduced-motion: reduce)')
+            .matches
+            ? 'instant'
+            : 'smooth',
+        })
+    }
+    const observer = new ResizeObserver(scroll)
+    if (panel.firstElementChild) observer.observe(panel.firstElementChild)
+    scroll()
+    return () => observer.disconnect()
+  }, [ready, turns.length])
+  const complete = useCallback(
+    (id: string, answer: string, failure?: string) => {
+      setTurns((old) =>
+        old.map((t) => (t.id === id ? { ...t, answer, failure } : t)),
+      )
+      void finishTurn(id, answer, failure).catch((e) =>
+        setError(errorMessage(e)),
+      )
+    },
+    [],
+  )
+  function edit(text: string, previous = '') {
+    chat.clearError()
+    setDraft(text)
+    setParent(previous)
+    input.current?.focus()
+  }
+  async function clear() {
+    setSaving(true)
+    try {
+      await clearTurns()
+      setTurns([])
+      setError('')
+      edit('')
+      follow.current = true
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setSaving(false)
+    }
+  }
   async function ask() {
     const question = draft.trim()
     if (!question || disabled) return
     chat.clearError()
     const matches = retrieveKnowledge(
-      documents,
+      selected,
       question + (parent ? ' ' + parent : ''),
     )
-    const title = question
-    const answer = matches.length
+    const result = matches.length
       ? await chat.start(
           () =>
             knowledgeRequest(
@@ -46,43 +138,205 @@ export function LibraryChat({
               matches,
               { libraryOnly: true },
             ),
-          title,
+          question,
         )
-      : { id: crypto.randomUUID(), title, sources: [] }
-    if (!answer) return
-    setTurns((old) => [{ ...answer, question }, ...old].slice(0, 6))
+      : { id: crypto.randomUUID(), sources: [] }
+    if (!result) return
+    const turn: LibraryTurn = {
+      id: result.id,
+      question,
+      created: Date.now(),
+      scope: label || '全部资料',
+      sources: result.sources,
+      answer: matches.length
+        ? undefined
+        : '现有知识库资料未涵盖。' +
+          (scope
+            ? '可放宽检索范围或更换关键词。'
+            : '请补充相关笔记或收录项目资料。'),
+    }
+    setSaving(true)
+    try {
+      await appendTurn(turn)
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setSaving(false)
+    }
+    follow.current = true
+    setTurns((old) => [...old, turn])
     setDraft((value) => (value === draft ? '' : value))
     setParent('')
     input.current?.focus()
   }
   return (
-    <section className="knowledge-card library-chat" aria-label="知识库提问">
-      <div className="knowledge-bar">
-        <h2>
-          <MessageSquareText size={16} />
-          知识库提问
-        </h2>
-        <span className="muted">
-          {loading
-            ? '读取中…'
-            : failed
-              ? '资料读取失败'
-              : (filtered ? '当前筛选' : '全部资料') +
-                ' · ' +
-                documents.length +
-                ' 份'}{' '}
-          · 不联网检索
-        </span>
+    <>
+      <header className="knowledge-bar chat-toolbar">
+        <div className="knowledge-actions">
+          <h1>我的知识库</h1>
+          <select
+            aria-label="检索范围"
+            title={label || '全部资料'}
+            value={scope}
+            onChange={(e) => {
+              setScope(e.target.value)
+              setParent('')
+            }}
+          >
+            <option value="">全部资料</option>
+            {scope && !loading && !selected.length && (
+              <option value={scope}>范围已失效，请重选</option>
+            )}
+            {!!repositories.length && (
+              <optgroup label="按仓库">
+                {repositories.map((r) => (
+                  <option key={r} value={'repo:' + r}>
+                    {r}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {!!documents.length && (
+              <optgroup label="单份资料">
+                {documents.map((d) => (
+                  <option key={d.id} value={'doc:' + d.id}>
+                    {d.title}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+          <span className="muted">
+            {loading
+              ? '读取中…'
+              : failed
+                ? '资料读取失败'
+                : selected.length + ' 份'}{' '}
+            · 不联网检索
+          </span>
+        </div>
+        <div className="knowledge-actions">
+          <button
+            type="button"
+            className="text-button"
+            disabled={!turns.length || saving || chat.busy}
+            onClick={clear}
+          >
+            <Trash2 size={14} />
+            清空对话
+          </button>
+          <button className="button secondary small" onClick={manage}>
+            <BookOpen size={15} />
+            我的资料与笔记
+          </button>
+        </div>
+      </header>
+      <div
+        className="chat-flow"
+        ref={flow}
+        role="log"
+        aria-label="知识库对话"
+        onScroll={(e) => {
+          const el = e.currentTarget
+          follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 90
+        }}
+      >
+        <div className="chat-column">
+          {!ready && !error ? (
+            <Loading label="读取对话…" />
+          ) : !turns.length ? (
+            <div className="chat-start">
+              <MessagesSquare size={28} />
+              <h2>想从资料里了解什么？</h2>
+              <p className="muted">
+                {selected.length
+                  ? '回答会附上可核对的原文片段。'
+                  : scope
+                    ? '当前范围暂无资料，请重新选择。'
+                    : '打开「我的资料与笔记」收录资料或添加笔记。'}
+              </p>
+              <div className="knowledge-actions">
+                {['有哪些兼容性风险？', '哪些结论需要进一步验证？'].map((q) => (
+                  <button
+                    key={q}
+                    className="button secondary small"
+                    onClick={() => edit(q)}
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            turns.map((turn) => (
+              <article key={turn.id}>
+                <div className="chat-question">{turn.question}</div>
+                <div className="chat-response" data-answer-id={turn.id}>
+                  <small className="muted">{turn.scope}</small>
+                  {turn.answer === undefined ? (
+                    <KnowledgeAnswer
+                      compact
+                      id={turn.id}
+                      sources={turn.sources}
+                      title={turn.question}
+                      onComplete={complete}
+                    />
+                  ) : (
+                    <>
+                      {turn.failure && <ErrorBanner message={turn.failure} />}
+                      {turn.answer &&
+                        (turn.sources.length ? (
+                          <CitedReport
+                            text={turn.answer}
+                            sources={turn.sources}
+                          />
+                        ) : (
+                          <p>{turn.answer}</p>
+                        ))}
+                      {!!turn.sources.length && (
+                        <details className="knowledge-answer-sources">
+                          <summary>参考资料 · {turn.sources.length} 项</summary>
+                          <EvidenceList
+                            sources={turn.sources}
+                            prefix={turn.id}
+                          />
+                        </details>
+                      )}
+                    </>
+                  )}
+                  <div className="knowledge-actions">
+                    <button
+                      className="text-button"
+                      onClick={() => edit(turn.question)}
+                    >
+                      回填修改
+                    </button>
+                    {!!turn.sources.length && (
+                      <button
+                        className="text-button"
+                        onClick={() => edit('', turn.question)}
+                      >
+                        追问
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </article>
+            ))
+          )}
+        </div>
       </div>
       <form
+        className="chat-compose chat-column"
         onSubmit={(e) => {
           e.preventDefault()
           void ask()
         }}
       >
+        <ErrorBanner message={error || chat.error} />
         {parent && (
           <div className="knowledge-bar">
-            <span className="muted">追问 · {parent}</span>
+            <span title={parent}>追问 · {parent}</span>
             <button
               type="button"
               className="text-button"
@@ -92,15 +346,13 @@ export function LibraryChat({
             </button>
           </div>
         )}
-        <div className="knowledge-query">
+        <div className="chat-input">
           <textarea
             ref={input}
             rows={2}
             maxLength={4000}
             aria-label="知识库问题"
-            placeholder={
-              parent ? '继续问这件事…' : '输入项目名、概念或具体问题…'
-            }
+            placeholder={parent ? '继续问这件事…' : '向知识库提问…'}
             value={draft}
             onChange={(e) => {
               chat.clearError()
@@ -119,88 +371,19 @@ export function LibraryChat({
             }}
           />
           <button
+            type="submit"
             className="button primary"
+            aria-label="发送"
+            title={chat.busy ? '提交中…' : '发送'}
             disabled={disabled || !draft.trim()}
           >
-            {chat.busy ? '提交中…' : '提问'}
-            <CornerDownLeft size={13} />
+            <ArrowUp size={18} />
           </button>
         </div>
-        <div className="knowledge-actions knowledge-suggestions">
-          {['有哪些兼容性风险？', '哪些结论需要进一步验证？'].map((q) => (
-            <button
-              key={q}
-              type="button"
-              className="text-button"
-              disabled={chat.busy}
-              onClick={() => {
-                chat.clearError()
-                setDraft(q)
-                setParent('')
-                input.current?.focus()
-              }}
-            >
-              {q}
-            </button>
-          ))}
-        </div>
         <p className="knowledge-privacy">
-          仅发送问题和命中片段给模型 · Enter 提问，Shift + Enter 换行
+          仅将问题和命中片段发送给模型 · Enter 发送，Shift + Enter 换行
         </p>
       </form>
-      <ErrorBanner message={chat.error} />
-      {turns.length > 0 && (
-        <div className="knowledge-bar">
-          <span className="muted">本页最近 {turns.length} 轮 · 最新在前</span>
-        </div>
-      )}
-      {turns.map((turn) => (
-        <article key={turn.id}>
-          {turn.sources.length ? (
-            <KnowledgeAnswer compact {...turn} />
-          ) : (
-            <div role="status">
-              <strong>{turn.title}</strong>
-              <p>
-                现有知识库资料未涵盖。
-                {filtered
-                  ? '可放宽资料筛选或更换关键词。'
-                  : '请补充相关笔记或收录项目资料。'}
-              </p>
-            </div>
-          )}
-          <div className="knowledge-actions">
-            <button
-              type="button"
-              className="text-button"
-              disabled={chat.busy}
-              onClick={() => {
-                setParent('')
-                chat.clearError()
-                setDraft(turn.question)
-                input.current?.focus()
-              }}
-            >
-              修改问题
-            </button>
-            {!!turn.sources.length && (
-              <button
-                type="button"
-                className="text-button"
-                disabled={chat.busy}
-                onClick={() => {
-                  chat.clearError()
-                  setParent(turn.question)
-                  setDraft('')
-                  input.current?.focus()
-                }}
-              >
-                追问
-              </button>
-            )}
-          </div>
-        </article>
-      ))}
-    </section>
+    </>
   )
 }

@@ -190,40 +190,6 @@
   }
 }
 
-.library-chat h2 {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 14px;
-}
-.library-chat > .knowledge-bar > span,
-.library-chat article > .knowledge-actions {
-  font-size: 12px;
-}
-.library-chat form {
-  margin-bottom: 10px;
-}
-.library-chat article {
-  border-top: 1px solid var(--border);
-  padding: 10px 0 4px;
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.library-chat .knowledge-answer {
-  padding: 0;
-  border: 0;
-}
-.library-chat article > .knowledge-actions {
-  margin-top: 6px;
-}
-.library-chat .knowledge-answer h2 {
-  flex-wrap: wrap;
-  line-height: 1.5;
-}
-.library-chat .knowledge-privacy {
-  margin-top: 5px;
-}
 .knowledge-card > summary {
   cursor: pointer;
   color: var(--muted);
@@ -231,4 +197,207 @@
 }
 .knowledge-card[open] > summary {
   margin-bottom: 10px;
+}
+.app-shell:has(.knowledge-workbench) {
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.main:has(.knowledge-workbench) {
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  max-width: none;
+}
+.knowledge-workbench {
+  width: 100%;
+  height: 100%;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 0;
+}
+.chat-toolbar {
+  border-bottom: 1px solid var(--border);
+  padding: 10px clamp(12px, 2.2vw, 36px);
+  font-size: 12px;
+}
+.chat-toolbar h1 {
+  font-size: 18px;
+  letter-spacing: -0.4px;
+  margin-right: 8px;
+}
+.chat-toolbar select {
+  width: auto;
+  max-width: min(240px, 52vw);
+  min-width: 0;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+.chat-toolbar .text-button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+.chat-flow {
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable both-edges;
+}
+.chat-column {
+  width: min(800px, 100% - 28px);
+  margin-inline: auto;
+  min-width: 0;
+}
+.chat-flow > .chat-column {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.chat-start {
+  margin: auto;
+  text-align: center;
+  padding-block: 22px;
+}
+.chat-start svg {
+  color: var(--accent);
+}
+.chat-start h2 {
+  font-size: clamp(19px, 3vw, 26px);
+  margin: 12px 0 6px;
+  letter-spacing: -0.5px;
+}
+.chat-start p {
+  font-size: 13px;
+}
+.chat-start .knowledge-actions {
+  justify-content: center;
+  margin-top: 18px;
+}
+.chat-start button {
+  border-radius: 18px;
+}
+.chat-flow article {
+  flex: none;
+  overflow-wrap: anywhere;
+  padding: 20px 0;
+}
+.chat-question {
+  white-space: pre-wrap;
+  width: fit-content;
+  max-width: 85%;
+  margin-left: auto;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 15px 15px 4px 15px;
+  padding: 10px 16px;
+  line-height: 1.6;
+}
+.chat-response {
+  margin-top: 15px;
+  line-height: 1.65;
+  font-size: 14px;
+}
+.chat-response > small {
+  display: block;
+  margin-bottom: 4px;
+}
+.chat-response .knowledge-answer {
+  border: 0;
+  background: none;
+  padding: 0;
+}
+.chat-response .knowledge-actions {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.chat-compose {
+  padding: 8px 0 max(10px, env(safe-area-inset-bottom));
+  font-size: 12px;
+}
+.chat-compose .knowledge-bar span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+.chat-input {
+  display: flex;
+  align-items: flex-end;
+  border-radius: 18px;
+  padding: 10px 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--background) 65%, transparent);
+}
+.chat-input:focus-within {
+  border-color: var(--accent);
+}
+.chat-input textarea,
+.chat-input textarea:focus {
+  flex: 1;
+  resize: none;
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  outline: 0;
+  min-height: 0;
+  padding: 4px 6px;
+  font-size: 14px;
+  line-height: 1.6;
+  field-sizing: content;
+  max-height: 18dvh;
+}
+.chat-input .button {
+  border-radius: 50%;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  flex: none;
+}
+.chat-compose p {
+  text-align: center;
+  margin-top: 6px;
+}
+.library-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(590px, 100%);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: var(--background);
+  color: var(--foreground);
+}
+.library-drawer::backdrop {
+  background: color-mix(in srgb, var(--background) 72%, transparent);
+}
+.library-drawer-body {
+  padding: 16px;
+  min-height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  align-content: start;
+}
+@media (max-width: 600px) {
+  .chat-toolbar {
+    padding: 7px 12px;
+  }
+  .chat-toolbar h1 {
+    font-size: 16px;
+  }
+  .chat-compose p {
+    font-size: 10px;
+  }
+  .chat-toolbar > .knowledge-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
 }
