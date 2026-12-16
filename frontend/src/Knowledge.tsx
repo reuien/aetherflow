@@ -376,7 +376,20 @@ export function Knowledge({ repository }: { repository?: RepositoryContext }) {
               </select>
             </div>
             {!visible.length && (
-              <p className="knowledge-notice">没有符合筛选条件的资料。</p>
+              <p className="knowledge-notice">
+                没有符合筛选条件的资料。
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => {
+                    setKeyword('')
+                    setRepoFilter('')
+                    setKindFilter('')
+                  }}
+                >
+                  清空筛选
+                </button>
+              </p>
             )}
             <ul className="knowledge-list">
               {visible.map((document) => (

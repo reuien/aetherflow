@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useState, useEffect, useRef } from 'react'
 import {
   Activity,
   ArrowRight,
@@ -35,22 +35,39 @@ function RepositorySwitch({
   const inputId = useId()
   const [visible, setVisible] = useState(false)
   const [input, setInput] = useState('')
-  const [error, setError] = useState('')
+  const root = useRef<HTMLDivElement>(null)
+  const selected = normalizeRepository(input)
+  const invalid = !!input.trim() && !selected
+  useEffect(() => {
+    if (!visible) return
+    function outside(event: PointerEvent) {
+      if (root.current && !event.composedPath().includes(root.current))
+        setVisible(false)
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || document.querySelector('dialog[open]'))
+        return
+      event.preventDefault()
+      root.current?.querySelector('button')?.focus()
+      setVisible(false)
+    }
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [visible])
   return (
     <div
       className="workspace-switch"
+      ref={root}
       onBlur={(event) => {
         if (
           event.relatedTarget &&
           !event.currentTarget.contains(event.relatedTarget)
         )
           setVisible(false)
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.currentTarget.querySelector('button')?.focus()
-          setVisible(false)
-        }
       }}
     >
       <button
@@ -59,7 +76,7 @@ function RepositorySwitch({
         aria-expanded={visible}
         onClick={() => {
           setInput(repo || '')
-          setError('')
+
           setVisible(!visible)
         }}
       >
@@ -71,11 +88,7 @@ function RepositorySwitch({
           className="workspace-picker"
           onSubmit={(event) => {
             event.preventDefault()
-            const selected = normalizeRepository(input)
-            if (!selected) {
-              setError('输入 owner/repo 或公开 GitHub 仓库链接。')
-              return
-            }
+            if (!selected) return
             onSelect(selected)
             event.currentTarget.parentElement?.querySelector('button')?.focus()
             setVisible(false)
@@ -85,18 +98,33 @@ function RepositorySwitch({
           <div>
             <input
               id={inputId}
+              aria-describedby={inputId + '-hint'}
+              aria-invalid={invalid}
+              spellCheck={false}
+              autoComplete="off"
               autoFocus
               value={input}
               onChange={(event) => {
                 setInput(event.target.value)
-                setError('')
               }}
               placeholder="owner/repo"
               required
             />
-            <button className="button primary">打开</button>
+            <button className="button primary" disabled={!selected}>
+              打开
+            </button>
           </div>
-          {error && <p role="alert">{error}</p>}
+          <p
+            id={inputId + '-hint'}
+            aria-live="polite"
+            className={invalid ? 'invalid' : 'hint'}
+          >
+            {invalid
+              ? '请检查仓库格式，例如 owner/repo。'
+              : selected
+                ? '按 Enter 打开 ' + selected
+                : '输入 owner/repo 或粘贴 GitHub 仓库链接。'}
+          </p>
         </form>
       )}
     </div>

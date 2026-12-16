@@ -7,7 +7,7 @@ import { OriginalSource } from './OriginalSource'
 import { KnowledgeAnswer, useKnowledgeAnalysis } from '../../KnowledgeAnswer'
 import { knowledgeRequest } from '../../knowledgeLibrary'
 import { saveKnowledge } from '../../knowledgeStorage'
-import { ErrorBanner, Loading } from '../../components'
+import { ErrorBanner, Loading, useDialogBackdrop } from '../../components'
 import { errorMessage } from '../../api'
 import './citationReader.css'
 
@@ -165,15 +165,16 @@ export function CitationDrawer({
       repo,
     )
   }
+  const locked = archive === 'saving' || analysis.busy
+  const backdrop = useDialogBackdrop(() => {
+    if (!locked) onClose()
+  })
   return (
     <dialog
       className="compare-drawer"
       aria-label="原文证据"
       ref={dialog}
-      onCancel={(event) => {
-        event.preventDefault()
-        onClose()
-      }}
+      {...backdrop}
     >
       <header className="compare-panel-header">
         <h2>原文证据</h2>
@@ -181,6 +182,7 @@ export function CitationDrawer({
           type="button"
           className="compare-button"
           aria-label="关闭原文"
+          disabled={locked}
           onClick={onClose}
         >
           <X size={16} />
@@ -336,7 +338,12 @@ export function CitationDrawer({
             <KnowledgeAnswer key={analysis.answer.id} {...analysis.answer} />
           ) : null
         ) : (
-          <div className="compare-empty">当前来源未返回可查看的原文。</div>
+          <div className="compare-empty">
+            当前来源未返回可查看的原文。
+            <button type="button" className="text-button" onClick={onClose}>
+              返回重选
+            </button>
+          </div>
         )}
       </div>
     </dialog>

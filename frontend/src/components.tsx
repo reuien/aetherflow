@@ -105,6 +105,35 @@ export function Loading({ label = '正在加载' }: { label?: string }) {
   )
 }
 
+export function useDialogBackdrop(close: () => void) {
+  const startedOutside = useRef(false)
+  function outside(event: React.MouseEvent<HTMLDialogElement>) {
+    const rect = event.currentTarget.getBoundingClientRect()
+    return (
+      event.target === event.currentTarget &&
+      (event.clientX < rect.left ||
+        event.clientX >= rect.right ||
+        event.clientY < rect.top ||
+        event.clientY >= rect.bottom)
+    )
+  }
+  return {
+    onPointerDown(event: React.PointerEvent<HTMLDialogElement>) {
+      startedOutside.current = outside(event)
+    },
+    onClick(event: React.MouseEvent<HTMLDialogElement>) {
+      event.stopPropagation()
+      if (startedOutside.current && outside(event)) close()
+      startedOutside.current = false
+    },
+    onCancel(event: React.SyntheticEvent<HTMLDialogElement>) {
+      event.preventDefault()
+      event.stopPropagation()
+      close()
+    },
+  }
+}
+
 export function Modal({
   title,
   children,
@@ -117,6 +146,7 @@ export function Modal({
   wide?: boolean
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const backdrop = useDialogBackdrop(onClose)
   const titleId = useId()
   useEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal()
@@ -127,13 +157,7 @@ export function Modal({
       ref={dialog}
       className={`modal ${wide ? 'modal-wide' : ''}`}
       aria-labelledby={titleId}
-      onCancel={(event) => {
-        event.preventDefault()
-        onClose()
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose()
-      }}
+      {...backdrop}
     >
       <div className="modal-header">
         <h2 id={titleId}>{title}</h2>

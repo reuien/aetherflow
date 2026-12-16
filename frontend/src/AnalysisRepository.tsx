@@ -80,7 +80,9 @@ export function AnalysisRepository({
           setResult({
             query,
             items,
-            message: items.length ? undefined : '未找到匹配的公开仓库。',
+            message: items.length
+              ? undefined
+              : '未找到公开仓库，试试输入 owner/repo 或粘贴完整链接。',
           })
       } catch (error) {
         if (!controller.signal.aborted)

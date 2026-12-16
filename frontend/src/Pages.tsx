@@ -348,7 +348,27 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
         {page.loading && !page.items.length ? (
           <Loading />
         ) : !page.items.length && !page.error ? (
-          <EmptyState title={filter ? '没有匹配的执行记录' : '还没有执行记录'}>
+          <EmptyState
+            action={
+              filter ? (
+                <button
+                  className="text-button"
+                  onClick={() => {
+                    setStatus('')
+                    setKind('')
+                    setWorkflow('')
+                    setFilter('')
+                    setKeyword('')
+                  }}
+                >
+                  清空筛选
+                </button>
+              ) : (
+                <a href="#/analysis">开始分析</a>
+              )
+            }
+            title={filter ? '没有匹配的执行记录' : '还没有执行记录'}
+          >
             在工作流编辑器中校验并执行，结果会显示在这里。
           </EmptyState>
         ) : (
@@ -371,7 +391,15 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
               <tbody>
                 {!visible.length && (
                   <tr>
-                    <td colSpan={5}>已加载记录中没有匹配项。</td>
+                    <td colSpan={5}>
+                      已加载记录中没有匹配项。
+                      <button
+                        className="text-button"
+                        onClick={() => setKeyword('')}
+                      >
+                        清空搜索
+                      </button>
+                    </td>
                   </tr>
                 )}
                 {visible.map(({ run: r, context }) => (
@@ -380,7 +408,7 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
                       <button
                         className="row-link"
                         onClick={() => navigate(`/runs/${r.id}`)}
-                        title={workflowLabel(r.workflow)}
+                        title={context || workflowLabel(r.workflow)}
                       >
                         <span>{context || workflowLabel(r.workflow)}</span>
                         <ArrowUpRight size={14} aria-hidden />
@@ -454,7 +482,9 @@ export function RunDetail({ id }: { id: string }) {
           <h1>
             {workflowLabel(run.workflow)} <StatusBadge status={run.status} />
           </h1>
-          <p className="mono">{run.id}</p>
+          <p className="mono" title={run.id}>
+            {run.id}
+          </p>
         </div>
         <div className="actions">
           <button className="button secondary" onClick={live.reload}>
