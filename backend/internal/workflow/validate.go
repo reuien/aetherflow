@@ -156,6 +156,9 @@ func Validate(definition Definition) error {
 			}
 		}
 
+		if node.OptionalSource && (node.Type != NodeTypeHTTP || (node.Method != "" && !strings.EqualFold(node.Method, "GET"))) {
+			validationErrors = append(validationErrors, ValidationError{Code: CodeInvalid, NodeID: node.ID, Field: "optional_source", Value: "requires HTTP GET"})
+		}
 		if IsDataNode(node.Type) {
 			validationErrors = append(validationErrors, ValidateDataNode(node)...)
 		}

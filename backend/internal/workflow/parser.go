@@ -81,6 +81,7 @@ type nodeDocument struct {
 	Timeout           string                          `json:"timeout,omitempty" yaml:"timeout,omitempty"`
 	Retry             retryDocument                   `json:"retry,omitempty" yaml:"retry,omitempty"`
 	ExecutionPolicy   ExecutionPolicy                 `json:"execution_policy,omitempty" yaml:"execution_policy,omitempty"`
+	OptionalSource    bool                            `json:"optional_source,omitempty" yaml:"optional_source,omitempty"`
 	IdempotencyHeader string                          `json:"idempotency_header,omitempty" yaml:"idempotency_header,omitempty"`
 }
 
@@ -135,6 +136,7 @@ func (document definitionDocument) definition() (Definition, error) {
 			},
 			ExecutionPolicy:   rawNode.ExecutionPolicy,
 			IdempotencyHeader: rawNode.IdempotencyHeader,
+			OptionalSource:    rawNode.OptionalSource,
 		})
 	}
 	return definition, nil

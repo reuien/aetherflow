@@ -27,9 +27,10 @@ type HTTPExecutor struct {
 }
 
 type HTTPResponse struct {
-	StatusCode int         `json:"status_code"`
-	Header     http.Header `json:"header"`
-	Body       string      `json:"body"`
+	Unavailable string      `json:"unavailable,omitempty"`
+	StatusCode  int         `json:"status_code"`
+	Header      http.Header `json:"header"`
+	Body        string      `json:"body"`
 }
 
 type HTTPStatusError struct {
@@ -92,7 +93,7 @@ func (httpExecutor *HTTPExecutor) Execute(ctx context.Context, request Request) 
 	defer response.Body.Close()
 	responseBody, err := readLimited(response.Body, httpExecutor.maxResponseBytes)
 	if err != nil {
-		return Result{}, err
+		return Result{}, readFailure{err}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		statusError := HTTPStatusError{StatusCode: response.StatusCode, Body: string(responseBody)}
@@ -102,6 +103,9 @@ func (httpExecutor *HTTPExecutor) Execute(ctx context.Context, request Request) 
 		return Result{}, statusError
 	}
 
+	if request.Node.OptionalSource && len(bytes.TrimSpace(responseBody)) == 0 {
+		return Result{Output: HTTPResponse{StatusCode: response.StatusCode, Unavailable: "empty"}}, nil
+	}
 	return Result{Output: HTTPResponse{
 		StatusCode: response.StatusCode,
 		Header:     response.Header.Clone(),
@@ -140,4 +144,42 @@ func readLimited(reader io.Reader, maximum int64) ([]byte, error) {
 		return nil, ErrResponseTooLarge
 	}
 	return content, nil
+}
+
+type readFailure struct{ error }
+
+func (e readFailure) Unwrap() error { return e.error }
+
+// SourceFallback handles only fetch errors after the retry budget is exhausted.
+// Never expose an upstream error body, request URL or credentials to the model.
+func SourceFallback(node workflow.Node, err error) (Result, bool) {
+	if !node.OptionalSource || node.Type != workflow.NodeTypeHTTP || errors.Is(err, context.Canceled) {
+		return Result{}, false
+	}
+	var status HTTPStatusError
+	var transport *url.Error
+	var read readFailure
+	out := HTTPResponse{}
+	switch {
+	case errors.As(err, &status):
+		out.StatusCode = status.StatusCode
+		out.Unavailable = fmt.Sprintf("HTTP %d", status.StatusCode)
+	case errors.Is(err, context.DeadlineExceeded):
+		out.Unavailable = "timeout"
+	case errors.Is(err, ErrResponseTooLarge):
+		out.Unavailable = "too_large"
+	case errors.As(err, &transport):
+		out.Unavailable = "network"
+		for _, code := range []string{"fake_ip_disabled", "fake_ip_domain_denied", "fake_ip_invalid_host", "trusted_dns_timeout", "trusted_dns_failed", "trusted_dns_empty", "trusted_dns_blocked"} {
+			if strings.Contains(transport.Err.Error(), code+":") {
+				out.Unavailable = code
+				break
+			}
+		}
+	case errors.As(err, &read):
+		out.Unavailable = "read_error"
+	default:
+		return Result{}, false
+	}
+	return Result{Output: out}, true
 }

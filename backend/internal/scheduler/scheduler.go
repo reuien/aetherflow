@@ -385,7 +385,11 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 					scheduleRetry(runCtx, event.nodeID, node.Retry.Backoff, events)
 					continue
 				}
-				return failNode(ctx, runID, state, results, event.nodeID, event.completion.Err, event.completion.Result, sink, checkpointVersions, checkpointAttempts, startedAt[event.nodeID])
+				fallback, ok := executor.SourceFallback(node, event.completion.Err)
+				if !ok {
+					return failNode(ctx, runID, state, results, event.nodeID, event.completion.Err, event.completion.Result, sink, checkpointVersions, checkpointAttempts, startedAt[event.nodeID])
+				}
+				event.completion.Result = fallback
 			}
 
 			if sink != nil {
