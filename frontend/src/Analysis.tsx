@@ -353,6 +353,7 @@ export function Analysis({
             <div className="research-context-fields">
               <Field label="项目与组件的关系">
                 <select
+                  className="relationship-select"
                   value={relationship}
                   onChange={(e) => setRelationship(e.target.value)}
                 >

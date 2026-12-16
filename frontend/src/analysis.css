@@ -216,13 +216,83 @@
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   color: var(--muted);
   font-size: 12px;
+  cursor: pointer;
 }
-.research-checkbox input[type='checkbox'] {
-  width: auto;
-  min-height: auto;
+.research-context .research-checkbox input[type='checkbox'] {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  min-height: 14px;
+  margin: 0;
+  padding: 0;
+  accent-color: #58a6ff;
+}
+.relationship-select,
+.relationship-select option {
+  color-scheme: dark;
+  background-color: #161b22;
+  color: #e6edf3;
+}
+@supports (appearance: base-select) {
+  .research-context .relationship-select,
+  .relationship-select::picker(select) {
+    appearance: base-select;
+  }
+  .research-context .relationship-select {
+    align-items: center;
+    cursor: pointer;
+  }
+  @position-try --relationship-above {
+    position-area: block-start span-inline-end;
+    margin-bottom: 26px;
+  }
+  .relationship-select::picker(select) {
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: --relationship-above;
+    margin-block: 5px;
+    padding: 4px;
+    background: #161b22;
+    border: 1px solid #484f58;
+    border-radius: 6px;
+    box-shadow: 0 8px 24px #01040999;
+    max-height: min(240px, 45dvh);
+    overflow-y: auto;
+  }
+  .relationship-select option {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .relationship-select option::checkmark {
+    display: none;
+  }
+  .relationship-select option::before {
+    content: '';
+    text-align: center;
+    color: #79c0ff;
+    font-weight: 600;
+  }
+  .relationship-select option:checked {
+    background: #183453;
+    color: #f0f6fc;
+  }
+  .relationship-select option:checked::before {
+    content: '✓';
+  }
+  .relationship-select option:hover:not(:checked) {
+    background: #292f38;
+  }
+  .relationship-select option:focus-visible {
+    outline: 1px solid #58a6ff;
+    outline-offset: -1px;
+  }
 }
 @media (max-width: 520px) {
   .research-actions {
