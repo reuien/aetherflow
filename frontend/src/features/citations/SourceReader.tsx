@@ -64,7 +64,15 @@ const previewComponents: Components = {
         href={href}
         onClick={(e) => {
           e.preventDefault()
-          document.getElementById(href.slice(1))?.focus()
+          const owner =
+            e.currentTarget.closest<HTMLElement>('[data-answer-id]')?.dataset
+              .answerId
+          const item = document.getElementById(
+            (owner ? owner + '-' : '') + href.slice(1),
+          )
+          const panel = item?.closest('details')
+          if (panel) panel.open = true
+          item?.focus()
         }}
       >
         {children}

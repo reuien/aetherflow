@@ -1,4 +1,5 @@
 import { ReaderDetails, TextReader } from './features/citations/TextReader'
+import { LibraryChat } from './LibraryChat'
 import { useState } from 'react'
 import { BookOpen, Download, Plus, Search } from 'lucide-react'
 import { errorMessage, formatDate } from './api'
@@ -21,7 +22,7 @@ import { KnowledgeAnswer, useKnowledgeAnalysis } from './KnowledgeAnswer'
 import type { RepositoryContext } from './repositoryContext'
 import './knowledge.css'
 
-type Scope = 'library' | 'combined' | 'repository'
+type Scope = 'combined' | 'repository'
 const kindLabels = { note: '笔记', source: '原始资料', answer: '分析结果' }
 const documentKind = (document: KnowledgeDocument) =>
   document.kind ?? (document.id.startsWith('note:') ? 'note' : 'source')
@@ -29,7 +30,7 @@ const documentKind = (document: KnowledgeDocument) =>
 export function Knowledge({ repository }: { repository?: RepositoryContext }) {
   const library = useResource('personal-knowledge', listKnowledge)
   const analysis = useKnowledgeAnalysis()
-  const [scope, setScope] = useState<Scope>(repository ? 'combined' : 'library')
+  const [scope, setScope] = useState<Scope>('combined')
   const [question, setQuestion] = useState('')
   const [title, setTitle] = useState('')
   const [note, setNote] = useState('')
@@ -42,7 +43,6 @@ export function Knowledge({ repository }: { repository?: RepositoryContext }) {
   const [busy, setBusy] = useState(false)
   const documents = library.data ?? []
   const repo = repository?.repo
-  const intendedRepo = scope === 'library' ? undefined : repository
   const readsLibrary = scope !== 'repository'
   const repositories = new Map<string, string>()
   for (const document of documents) {
@@ -66,7 +66,7 @@ export function Knowledge({ repository }: { repository?: RepositoryContext }) {
   const canAsk =
     !!question.trim() &&
     !analysis.busy &&
-    (!!intendedRepo || (readsLibrary && scopedDocuments.length > 0)) &&
+    !!repository &&
     (!readsLibrary || (!library.loading && !library.error))
 
   async function changeLibrary(
@@ -94,16 +94,12 @@ export function Knowledge({ repository }: { repository?: RepositoryContext }) {
     const matches = readsLibrary
       ? retrieveKnowledge(scopedDocuments, question)
       : []
-    if (!matches.length && !intendedRepo) {
-      setNotice('未检索到相关资料。试试更具体的关键词，或先补充资料。')
-      return
-    }
     if (readsLibrary && !matches.length)
       setNotice('知识库无相关资料，本次使用当前仓库资料。')
     void analysis.start(
-      () => knowledgeRequest(question, matches, { repository: intendedRepo }),
+      () => knowledgeRequest(question, matches, { repository }),
       question.trim().slice(0, 180),
-      intendedRepo?.repo ?? knowledgeRepository(matches[0]?.document ?? {}),
+      repo,
     )
   }
 
@@ -178,66 +174,77 @@ export function Knowledge({ repository }: { repository?: RepositoryContext }) {
           {notice}
         </p>
       )}
-      <section className="knowledge-card">
-        <form
-          className="knowledge-ask"
-          onSubmit={(event) => {
-            event.preventDefault()
-            ask()
-          }}
-        >
-          <div className="knowledge-bar">
-            <h2>检索与提问</h2>
-            <select
-              aria-label="分析资料范围"
-              value={scope}
-              onChange={(event) => setScope(event.target.value as Scope)}
-            >
-              <option value="library">仅知识库</option>
-              {repo && <option value="combined">知识库 + 当前仓库</option>}
-              {repo && <option value="repository">仅当前仓库</option>}
-            </select>
-          </div>
-          <div className="knowledge-query">
-            <textarea
-              rows={2}
-              maxLength={4000}
-              aria-label="问题"
-              value={question}
-              onChange={(event) => setQuestion(event.target.value)}
-              placeholder="询问升级影响、迁移步骤或项目背景"
-            />
-            <button type="submit" className="button primary" disabled={!canAsk}>
-              {analysis.busy ? '提交中…' : '开始分析'}
-            </button>
-          </div>
-          <div className="knowledge-actions knowledge-suggestions">
-            {(repo
-              ? ['这次升级有哪些风险？', '需要哪些迁移与验证步骤？']
-              : ['有哪些兼容性风险？', '哪些结论需要进一步验证？']
-            ).map((example) => (
-              <button
-                type="button"
-                key={example}
-                className="text-button"
-                onClick={() => setQuestion(example)}
+      <LibraryChat
+        documents={visible}
+        loading={library.loading}
+        failed={!!library.error}
+        filtered={!!(keyword.trim() || kindFilter || repoFilter)}
+      />
+      {repo && (
+        <details className="knowledge-card">
+          <summary>联网分析 · {repo}</summary>
+          <form
+            className="knowledge-ask"
+            onSubmit={(event) => {
+              event.preventDefault()
+              ask()
+            }}
+          >
+            <div className="knowledge-bar">
+              <h2>仓库分析</h2>
+              <select
+                aria-label="分析资料范围"
+                value={scope}
+                onChange={(event) => setScope(event.target.value as Scope)}
               >
-                {example}
+                <option value="combined">知识库 + 当前仓库</option>
+                <option value="repository">仅当前仓库</option>
+              </select>
+            </div>
+            <div className="knowledge-query">
+              <textarea
+                rows={2}
+                maxLength={4000}
+                aria-label="仓库分析问题"
+                value={question}
+                onChange={(event) => setQuestion(event.target.value)}
+                placeholder="询问升级影响、迁移步骤或项目背景"
+              />
+              <button
+                type="submit"
+                className="button primary"
+                disabled={!canAsk}
+              >
+                {analysis.busy ? '提交中…' : '开始分析'}
               </button>
-            ))}
-          </div>
-          <p className="muted knowledge-privacy">
-            问题和选中的资料会发送给后端及所配置的模型。
-          </p>
-        </form>
-        <ErrorBanner message={analysis.error} />
-      </section>
-      {analysis.answer && (
-        <KnowledgeAnswer
-          key={analysis.answer.id}
-          {...analysis.answer}
-          onArchive={library.reload}
-        />
+            </div>
+            <div className="knowledge-actions knowledge-suggestions">
+              {['这次升级有哪些风险？', '需要哪些迁移与验证步骤？'].map(
+                (example) => (
+                  <button
+                    type="button"
+                    key={example}
+                    className="text-button"
+                    onClick={() => setQuestion(example)}
+                  >
+                    {example}
+                  </button>
+                ),
+              )}
+            </div>
+            <p className="muted knowledge-privacy">
+              问题和选中的资料会发送给后端及所配置的模型。
+            </p>
+          </form>
+          <ErrorBanner message={analysis.error} />
+          {analysis.answer && (
+            <KnowledgeAnswer
+              key={analysis.answer.id}
+              {...analysis.answer}
+              onArchive={library.reload}
+            />
+          )}
+        </details>
       )}
       <section
         className="knowledge-card"

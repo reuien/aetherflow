@@ -11,11 +11,21 @@ export function CitedReport({
   return <TextReader text={text} fallback="md" sources={sources} />
 }
 
-export function EvidenceList({ sources }: { sources: Evidence[] }) {
+export function EvidenceList({
+  sources,
+  prefix,
+}: {
+  sources: Evidence[]
+  prefix?: string
+}) {
   return (
     <ul className="evidence-list">
       {sources.map((source) => (
-        <li id={source.id} key={source.id} tabIndex={-1}>
+        <li
+          id={prefix ? prefix + '-' + source.id : source.id}
+          key={source.id}
+          tabIndex={-1}
+        >
           <strong>[{source.id}] </strong>
           {source.url ? (
             <a href={source.url} target="_blank" rel="noreferrer">

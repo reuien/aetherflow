@@ -48,7 +48,9 @@ export function useKnowledgeAnalysis() {
       clearAnalysisSubmission(pending.current.digest)
       pending.current = undefined
       const sources = JSON.parse(input.evidence) as Evidence[]
-      setAnswer({ id: result.run.id, sources, title, repo })
+      const accepted = { id: result.run.id, sources, title, repo }
+      setAnswer(accepted)
+      return accepted
     } catch (error) {
       setError(errorMessage(error))
     } finally {
@@ -57,7 +59,7 @@ export function useKnowledgeAnalysis() {
     }
   }
 
-  return { busy, error, answer, start }
+  return { busy, error, answer, start, clearError: () => setError('') }
 }
 
 export function KnowledgeAnswer({
@@ -65,12 +67,14 @@ export function KnowledgeAnswer({
   sources,
   title,
   repo,
+  compact = false,
   onArchive,
 }: {
   id: string
   sources: Evidence[]
   title: string
   repo?: string
+  compact?: boolean
   onArchive?: () => void
 }) {
   const live = useLiveRun(id)
@@ -88,53 +92,61 @@ export function KnowledgeAnswer({
   const evidence = [...(run ? collectedEvidence(run) : []), ...sources]
 
   return (
-    <section className="knowledge-answer">
+    <section className="knowledge-answer" data-answer-id={id}>
       <div className="knowledge-bar">
-        <h2>分析结果 {run && <StatusBadge status={run.status} />}</h2>
-        <div className="knowledge-actions">
-          <a className="text-button" href={`#/runs/${encodeURIComponent(id)}`}>
-            执行记录
-          </a>
-          {typeof report === 'string' &&
-            !!report.trim() &&
-            run &&
-            (terminal(run.status) ||
-              live.error ||
-              live.connection.includes('中断')) && (
-              <button
-                className="button secondary small"
-                type="button"
-                disabled={saving || saved}
-                onClick={async () => {
-                  setSaving(true)
-                  setSaveError('')
-                  try {
-                    await saveKnowledge([
-                      {
-                        id: `${id}:answer`,
-                        title: partial ? title + ' · 部分回答' : title,
-                        text: report,
-                        date: run?.completed_at || new Date().toISOString(),
-                        runId: id,
-                        repo,
-                        kind: 'answer',
-                        url: sources[0]?.url ?? evidence[0]?.url,
-                        sources: evidence,
-                      },
-                    ])
-                    setSavedText(report)
-                    onArchive?.()
-                  } catch (error) {
-                    setSaveError(errorMessage(error))
-                  } finally {
-                    setSaving(false)
-                  }
-                }}
-              >
-                {saved ? '已收录' : saving ? '收录中…' : '收录分析结果'}
-              </button>
-            )}
-        </div>
+        <h2>
+          {compact ? title : '分析结果'}{' '}
+          {run && <StatusBadge status={run.status} />}
+        </h2>
+        {!compact && (
+          <div className="knowledge-actions">
+            <a
+              className="text-button"
+              href={`#/runs/${encodeURIComponent(id)}`}
+            >
+              执行记录
+            </a>
+            {typeof report === 'string' &&
+              !!report.trim() &&
+              run &&
+              (terminal(run.status) ||
+                live.error ||
+                live.connection.includes('中断')) && (
+                <button
+                  className="button secondary small"
+                  type="button"
+                  disabled={saving || saved}
+                  onClick={async () => {
+                    setSaving(true)
+                    setSaveError('')
+                    try {
+                      await saveKnowledge([
+                        {
+                          id: `${id}:answer`,
+                          title: partial ? title + ' · 部分回答' : title,
+                          text: report,
+                          date: run?.completed_at || new Date().toISOString(),
+                          runId: id,
+                          repo,
+                          kind: 'answer',
+                          url: sources[0]?.url ?? evidence[0]?.url,
+                          sources: evidence,
+                        },
+                      ])
+                      setSavedText(report)
+                      onArchive?.()
+                    } catch (error) {
+                      setSaveError(errorMessage(error))
+                    } finally {
+                      setSaving(false)
+                    }
+                  }}
+                >
+                  {saved ? '已收录' : saving ? '收录中…' : '收录分析结果'}
+                </button>
+              )}
+          </div>
+        )}
       </div>
       <ErrorBanner
         message={live.error || saveError || (run ? analysisFailure(run) : '')}
@@ -147,13 +159,13 @@ export function KnowledgeAnswer({
             : live.connection + ' · 显示已收到的正文'}
         </p>
       )}
-      {report && !/\[S\d+\]/.test(report) && (
+      {!compact && report && !/\[S\d+\]/.test(report) && (
         <p className="muted">正文未标明引用，随附本次输入资料供核对。</p>
       )}
       {typeof report === 'string' && report.trim() ? (
         <CitedReport text={report} sources={evidence} />
       ) : (!run || !terminal(run.status)) && !live.error ? (
-        <Loading label="正在生成分析结果" />
+        <Loading label={compact ? '正在回答…' : '正在生成分析结果'} />
       ) : run?.status === 'SUCCESS' ? (
         <p className="muted">本次运行没有返回分析内容。</p>
       ) : run?.status === 'CANCELLED' ? (
@@ -162,10 +174,10 @@ export function KnowledgeAnswer({
       {evidence.length > 0 && (
         <details
           className="knowledge-answer-sources"
-          open={typeof report === 'string'}
+          open={compact ? undefined : typeof report === 'string'}
         >
-          <summary>本次引用 · {evidence.length} 项</summary>
-          <EvidenceList sources={evidence} />
+          <summary>参考资料 · {evidence.length} 项</summary>
+          <EvidenceList sources={evidence} prefix={id} />
         </details>
       )}
     </section>
