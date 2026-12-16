@@ -43,6 +43,7 @@ export function buildAnalysis(
     id,
     type: 'http',
     method: 'GET',
+    ...(id === 'readme' ? { optional_source: true } : {}),
     url,
     headers: requestHeaders,
     timeout: '30s',
@@ -135,7 +136,7 @@ export function buildAnalysis(
       '事实后用对应的证据编号引用，编号必须出现在本次输入说明中，不要编造链接。',
       '[S1] 对应 project（仓库元数据）。',
       includeReadme
-        ? '[S2] 对应 readme（README）。'
+        ? '若 readme 为空，第一行写“局部报告”，第二行仅写“README 未获取。”，全文省略该来源及其编号，包括缺口说明和来源列表，仅使用其余已获取资料，保留原编号。仅当 readme 有内容时，才为 README 使用方括号包围的编号 S2。'
         : '未读取 README，请在报告中明确这一点。',
       mode === 'release'
         ? `[S3] 对应 release（目标版本${values.releaseCommit ? '标签所指提交' : '发布说明'}）。`

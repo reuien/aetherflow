@@ -68,6 +68,22 @@ export function collectedEvidence(run: Run): Evidence[] {
   })
 }
 
+export function readmeGap(run: Run): string {
+  const output = run.outputs?.readme
+  if (!output || typeof output !== 'object' || !('unavailable' in output))
+    return ''
+  const reason = output.unavailable
+  if (typeof reason !== 'string' || !reason) return ''
+  if (reason === 'HTTP 404') return '未找到或不可访问（404）'
+  if (/^HTTP [0-9]{3}$/.test(reason)) return '获取失败（' + reason + '）'
+  if (reason === 'timeout') return '获取超时'
+  if (reason === 'empty') return '内容为空'
+  if (reason === 'too_large') return '超出大小限制'
+  if (/^(fake_ip_|trusted_dns_)/.test(reason))
+    return '请检查代理分流和可信 DNS（' + reason + '）'
+  return '网络或读取失败'
+}
+
 export function analysisCoverage(run: Run, evidence = collectedEvidence(run)) {
   const nodes = run.state?.nodes || {}
   return sourceDefinitions
@@ -83,6 +99,8 @@ export function analysisCoverage(run: Run, evidence = collectedEvidence(run)) {
       const state = nodes[source.node]
       let status = state?.status || '未运行'
       if (evidence.some((item) => item.id === source.id)) status = '已获取'
+      else if (source.node === 'readme' && readmeGap(run))
+        status = readmeGap(run)
       else if (status === 'SUCCESS') status = '已完成，来源内容不可用'
       else if (status === 'CANCELLED') status = '已取消'
       else if (status === 'FAILED') {

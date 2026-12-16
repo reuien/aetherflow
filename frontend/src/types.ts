@@ -6,6 +6,7 @@ export interface WorkflowNode {
   prompt?: string
   system_prompt?: string
   url?: string
+  optional_source?: boolean
   method?: string
   headers?: Record<string, string>
   body?: Record<string, unknown>

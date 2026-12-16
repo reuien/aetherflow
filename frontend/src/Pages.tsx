@@ -8,7 +8,7 @@ import { knowledgeRequest } from './knowledgeLibrary'
 import { useState, useRef } from 'react'
 import { githubSource } from './analysisSources'
 import { useQuery, useQueries } from '@tanstack/react-query'
-import { analysisCoverage, collectedEvidence } from './analysisEvidence'
+import { analysisCoverage, collectedEvidence, readmeGap } from './analysisEvidence'
 import { CitedReport, EvidenceList } from './EvidenceView'
 import { saveKnowledge } from './knowledgeStorage'
 import { knowledgeRepository, KNOWLEDGE_WORKFLOW } from './knowledgeLibrary'
@@ -472,6 +472,7 @@ export function RunDetail({ id }: { id: string }) {
   const evidence = isAnalysisWorkflow(run.workflow)
     ? collectedEvidence(run)
     : []
+  const gap = fromAnalysis ? readmeGap(run) : ''
   const coverage = isAnalysisWorkflow(run.workflow)
     ? analysisCoverage(run, evidence)
     : []
@@ -534,10 +535,18 @@ export function RunDetail({ id }: { id: string }) {
         <section className="panel">
           <div className="section-header">
             <h2>
-              {run.workflow === 'repository_question' ? '资料回答' : '分析报告'}
+              {gap
+                ? '局部报告'
+                : run.workflow === 'repository_question'
+                  ? '资料回答'
+                  : '分析报告'}
             </h2>
             <div className="report-actions">
-              <span className="muted">模型生成 · 请核对原始资料</span>
+              <span className="muted">
+                {gap
+                  ? 'README ' + gap + ' · 仅依据已获取资料'
+                  : '模型生成 · 请核对原始资料'}
+              </span>
               {run.status === 'SUCCESS' && (
                 <button
                   className="button secondary small"
