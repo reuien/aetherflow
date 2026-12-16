@@ -17,7 +17,20 @@ export function analysisFailure(run: Run): string {
   const stage = (id && stages[id]) || '执行分析'
   const error = `${run.error || ''} ${failed?.[1].attempts?.at(-1)?.error || ''}`
   let advice = '请检查输入和服务状态后重新尝试。'
-  if (/outside the allowed public network range/i.test(error))
+  if (/fake_ip_|trusted_dns_/.test(error)) {
+    const reason = /trusted_dns_timeout/.test(error)
+      ? '可信 DNS 查询超时'
+      : /trusted_dns_blocked/.test(error)
+        ? '可信 DNS 返回受限地址，已拒绝连接'
+        : /trusted_dns_empty/.test(error)
+          ? '可信 DNS 未返回地址'
+          : /trusted_dns_failed/.test(error)
+            ? '可信 DNS 解析失败'
+            : /fake_ip_domain_denied|fake_ip_invalid_host/.test(error)
+              ? '目标不符合重解析策略'
+              : '可信 DNS 兜底未启用'
+    advice = `检测到 Fake-IP（198.18.0.0/15）。${reason}，请检查代理分流和可信 DNS 配置。`
+  } else if (/outside the allowed public network range/i.test(error))
     advice = '目标地址被网络安全检查拦截。请检查本机代理或 DNS 设置后重试。'
   else if (/status (403|429)\b/i.test(error))
     advice =

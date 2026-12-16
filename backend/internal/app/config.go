@@ -6,7 +6,10 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
+	"time"
 
+	"github.com/reuien/aetherflow/internal/executor"
 	"gopkg.in/yaml.v3"
 )
 
@@ -23,6 +26,9 @@ type LookupEnv func(string) (string, bool)
 
 // Config contains process-level settings for the single-process runtime.
 type Config struct {
+	TrustedDNSServer       string            `yaml:"trusted_dns_server"`
+	TrustedDNSDomains      []string          `yaml:"trusted_dns_domains"`
+	TrustedDNSTimeoutMS    int               `yaml:"trusted_dns_timeout_ms"`
 	ModelQuota             *ModelQuotaConfig `yaml:"model_quota"`
 	Address                string            `yaml:"address"`
 	DeepSeekAPIKey         string            `yaml:"deepseek_api_key"`
@@ -59,6 +65,7 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 		return Config{}, errors.New("app: environment lookup is required")
 	}
 	config := Config{
+		TrustedDNSTimeoutMS: 3000,
 		Address:             defaultAddress,
 		DeepSeekModel:       defaultDeepSeekModel,
 		MaxRuns:             1_000,
@@ -104,6 +111,22 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 	}
 
 	var err error
+	if server, ok := lookup("AETHERFLOW_TRUSTED_DNS_SERVER"); ok {
+		config.TrustedDNSServer = strings.TrimSpace(server)
+	}
+	if domains, ok := lookup("AETHERFLOW_TRUSTED_DNS_DOMAINS"); ok {
+		config.TrustedDNSDomains = strings.Split(domains, ",")
+	}
+	config.TrustedDNSTimeoutMS, err = intSetting(lookup, "AETHERFLOW_TRUSTED_DNS_TIMEOUT_MS", config.TrustedDNSTimeoutMS, 1)
+	if err != nil {
+		return Config{}, err
+	}
+	if config.TrustedDNSTimeoutMS < 1 {
+		return Config{}, errors.New("trusted_dns_timeout_ms must be positive")
+	}
+	if _, err = config.trustedDNS(); err != nil {
+		return Config{}, err
+	}
 	if config.MaxResumePreparations, err = intSetting(lookup, "AETHERFLOW_MAX_RESUME_PREPARATIONS", config.MaxResumePreparations, 0); err != nil {
 		return Config{}, err
 	}
@@ -247,4 +270,11 @@ func int64Setting(lookup LookupEnv, name string, fallback, minimum int64) (int64
 		return 0, fmt.Errorf("app: %s must be an integer greater than or equal to %d", name, minimum)
 	}
 	return parsed, nil
+}
+
+func (c Config) trustedDNS() (*executor.TrustedDNS, error) {
+	if c.TrustedDNSTimeoutMS < 0 || c.TrustedDNSTimeoutMS > 30000 || c.TrustedDNSTimeoutMS == 0 && c.TrustedDNSServer != "" {
+		return nil, errors.New("trusted_dns_timeout_ms must be 1..30000")
+	}
+	return executor.NewTrustedDNS(c.TrustedDNSServer, time.Duration(c.TrustedDNSTimeoutMS)*time.Millisecond, c.TrustedDNSDomains)
 }

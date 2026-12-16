@@ -11,9 +11,13 @@ import (
 
 // NewHTTPClient builds the production client used by workflow-controlled HTTP nodes.
 func NewHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
+	return NewHTTPClientWithDNS(timeout, allowPrivate, nil)
+}
+
+func NewHTTPClientWithDNS(timeout time.Duration, allowPrivate bool, dns *TrustedDNS) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	transport.DialContext = restrictedDialer(dialer, net.DefaultResolver, allowPrivate)
+	transport.DialContext = dnsDialer(dialer.DialContext, net.DefaultResolver, allowPrivate, dns)
 	return &http.Client{Transport: transport, Timeout: timeout}
 }
 
@@ -22,6 +26,12 @@ type hostResolver interface {
 }
 
 func restrictedDialer(dialer *net.Dialer, resolver hostResolver, allowPrivate bool) func(context.Context, string, string) (net.Conn, error) {
+	return dnsDialer(dialer.DialContext, resolver, allowPrivate, nil)
+}
+
+type dialFunc func(context.Context, string, string) (net.Conn, error)
+
+func dnsDialer(dial dialFunc, resolver hostResolver, allowPrivate bool, dns *TrustedDNS) dialFunc {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
@@ -31,14 +41,30 @@ func restrictedDialer(dialer *net.Dialer, resolver hostResolver, allowPrivate bo
 		if err != nil {
 			return nil, fmt.Errorf("executor: resolve HTTP destination %q: %w", host, err)
 		}
+		for _, ip := range addresses {
+			if dns != nil && benchmarkRange.Contains(ip.Unmap()) {
+				addresses, err = dns.lookup(ctx, host)
+				if err != nil {
+					return nil, fmt.Errorf("executor: resolve %q: %w", host, err)
+				}
+				break
+			}
+		}
 		var lastError error
 		for _, resolved := range addresses {
 			resolved = resolved.Unmap()
+			if benchmarkRange.Contains(resolved) {
+				lastError = fmt.Errorf("executor: fake_ip_disabled: HTTP destination %s is outside the allowed public network range", resolved)
+				continue
+			}
 			if !allowPrivate && restrictedAddress(resolved) {
 				lastError = fmt.Errorf("executor: HTTP destination %s is outside the allowed public network range", resolved)
 				continue
 			}
-			connection, err := dialer.DialContext(ctx, network, net.JoinHostPort(resolved.String(), port))
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			connection, err := dial(ctx, network, net.JoinHostPort(resolved.String(), port))
 			if err == nil {
 				return connection, nil
 			}
@@ -66,6 +92,6 @@ func restrictedAddress(address netip.Addr) bool {
 
 var additionalRestrictedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT
-	netip.MustParsePrefix("198.18.0.0/15"), // network benchmark range
+	benchmarkRange,                         // network benchmark range
 	netip.MustParsePrefix("fec0::/10"),     // deprecated IPv6 site-local range
 }

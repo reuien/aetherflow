@@ -70,7 +70,11 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		quotaWait = time.Duration(settings.MaxWaitMS) * time.Millisecond
 		providerClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
-	httpNodeClient := executor.NewHTTPClient(2*time.Minute, config.AllowPrivateHTTP)
+	dns, err := config.trustedDNS()
+	if err != nil {
+		return err
+	}
+	httpNodeClient := executor.NewHTTPClientWithDNS(2*time.Minute, config.AllowPrivateHTTP, dns)
 	registry := executor.NewRegistry()
 	if err := executor.RegisterDataNodes(registry); err != nil {
 		return err
