@@ -15,9 +15,7 @@ import {
   Save,
   Play,
   CheckCheck,
-  Code2,
-  Globe,
-  Sparkles,
+  Braces,
   Trash2,
   ArrowLeft,
   ChevronDown,
@@ -37,7 +35,6 @@ import {
   serialize,
   starter,
   emptyWorkflow,
-  designNodes,
   designNode,
   singleStep,
   dataPipeline,
@@ -45,6 +42,7 @@ import {
   wouldCycle,
   type CanvasNode,
 } from './graph'
+import { nodePalette, nodePresentation } from './nodePresentation'
 import { FlowNode } from './FlowNode'
 import { RequestHeaders } from './RequestHeaders'
 import {
@@ -56,9 +54,31 @@ import { setPendingChanges } from './navigation'
 import type { Draft, Validation, WorkflowNode } from './types'
 import './editor.css'
 
+const dragFormat = 'application/aetherflow'
+// Match the default workflow card footprint in flow coordinates.
+const card = { width: 222, height: 110 }
+function dropPoint(rect: DOMRect, x: number, y: number, zoom: number) {
+  const insetX = Math.min(rect.width, card.width * zoom) / 2
+  const insetY = Math.min(rect.height, card.height * zoom) / 2
+  return {
+    left: Math.max(insetX, Math.min(x - rect.left, rect.width - insetX)),
+    top: Math.max(insetY, Math.min(y - rect.top, rect.height - insetY)),
+    zoom,
+  }
+}
 const nodeTypes = { workflow: FlowNode }
 const narrowEditor = '(max-width: 760px)'
 type Panel = 'palette' | 'inspector'
+
+function ConnectionLabel({ node }: { node: CanvasNode }) {
+  const { Icon, label } = nodePresentation(node.data.definition.type)
+  return (
+    <span className="connection-label">
+      <Icon size={14} aria-hidden />
+      {label} · {node.id}
+    </span>
+  )
+}
 
 function ExitMenu({
   dirty,
@@ -175,6 +195,14 @@ export function Editor({
   const [raw, setRaw] = useState('')
   const [input, setInput] = useState('{}')
   const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode>>()
+  const [dragType, setDragType] = useState('')
+  const [preview, setPreview] = useState<{
+    left: number
+    top: number
+    zoom: number
+  }>()
+  const [connecting, setConnecting] = useState<string>()
+  const origin = nodes.find((n) => n.id === connecting)
   const [narrow, setNarrow] = useState(() => matchMedia(narrowEditor).matches)
   const [desktopPanels, setDesktopPanels] = useState({
     palette: true,
@@ -251,6 +279,7 @@ export function Editor({
     }
   }, [inspectorOpen, busy])
   const node = nodes.find((n) => n.id === selected)
+  const inspectorType = node && nodePresentation(node.data.definition.type)
   const design = node && designNode(node.data.definition.type)
   const touch = () => {
     setDirty(true)
@@ -287,13 +316,18 @@ export function Editor({
       { id, type: 'workflow', position: nodePosition, data: { definition } },
     ])
     setSelected(id)
-    showPanel('inspector', true)
+    if (!position) showPanel('inspector', true)
+    else if (narrow) setMobilePanel(undefined)
     touch()
     if (!position && flow) {
-      void flow.setCenter(nodePosition.x + 111, nodePosition.y + 55, {
-        zoom: flow.getZoom(),
-        duration: 200,
-      })
+      void flow.setCenter(
+        nodePosition.x + card.width / 2,
+        nodePosition.y + card.height / 2,
+        {
+          zoom: flow.getZoom(),
+          duration: 200,
+        },
+      )
     }
   }
   function patch(change: Partial<WorkflowNode>) {
@@ -555,38 +589,33 @@ export function Editor({
               <X size={14} aria-hidden />
             </button>
           </div>
-          {[
-            {
-              type: 'llm',
-              label: '模型生成',
-              Icon: Sparkles,
-            },
-            {
-              type: 'http',
-              label: 'HTTP 请求',
-              Icon: Globe,
-            },
-            ...designNodes.map(({ type, label }) => ({
-              type,
-              label,
-              Icon: Code2,
-            })),
-          ].map(({ type, label, Icon }) => (
+          {nodePalette.map(({ type, label, Icon, description }) => (
             <button
               key={type}
-              className="palette-node"
+              className={`palette-node node-kind-${type}`}
+              aria-label={`添加${label}`}
               title={`点击或拖入画布添加${label}`}
               draggable={!busy}
-              onDragStart={(e) =>
-                e.dataTransfer.setData('application/aetherflow', type)
-              }
+              onDragStart={(e) => {
+                e.dataTransfer.effectAllowed = 'copy'
+                e.dataTransfer.setData(dragFormat, type)
+                setDragType(type)
+              }}
+              onDragEnd={() => {
+                setDragType('')
+                setPreview(undefined)
+              }}
               onClick={() => add(type)}
             >
-              <Icon size={15} aria-hidden />
-              <strong>{label}</strong>
+              <Icon size={17} aria-hidden />
+              <span>
+                <strong>{label}</strong>
+                <small>{description}</small>
+              </span>
               <Plus size={13} aria-hidden />
             </button>
           ))}
+          <div className="palette-section">工作流定义</div>
           <button
             className="palette-node editor-definition"
             onClick={() => {
@@ -594,28 +623,82 @@ export function Editor({
               setModal('json')
             }}
           >
-            <Code2 size={15} aria-hidden />
+            <Braces size={17} aria-hidden />
             <span>定义 JSON</span>
           </button>
         </aside>
         <div
           className="canvas"
-          onDragOver={(e) => e.preventDefault()}
+          onDragOver={(e) => {
+            if (
+              busy ||
+              !flow ||
+              !dragType ||
+              !e.dataTransfer.types.includes(dragFormat)
+            )
+              return
+            e.preventDefault()
+            e.dataTransfer.dropEffect = 'copy'
+            const rect = e.currentTarget.getBoundingClientRect()
+            setPreview(dropPoint(rect, e.clientX, e.clientY, flow.getZoom()))
+          }}
+          onDragLeave={(e) => {
+            if (!(
+              e.relatedTarget instanceof Node &&
+              e.currentTarget.contains(e.relatedTarget)
+            ))
+              setPreview(undefined)
+          }}
           onDrop={(e) => {
             e.preventDefault()
-            if (busy) return
-            const type = e.dataTransfer.getData('application/aetherflow')
-            if (['llm', 'http'].includes(type) || designNode(type))
-              add(
-                type,
-                flow?.screenToFlowPosition({ x: e.clientX, y: e.clientY }),
-              )
+            setPreview(undefined)
+            setDragType('')
+            const type = e.dataTransfer.getData(dragFormat)
+            if (
+              busy ||
+              !flow ||
+              type !== dragType ||
+              !nodePalette.some((item) => item.type === type)
+            )
+              return
+            const rect = e.currentTarget.getBoundingClientRect()
+            const point = dropPoint(rect, e.clientX, e.clientY, flow.getZoom())
+            const position = flow.screenToFlowPosition({
+              x: point.left + rect.left,
+              y: point.top + rect.top,
+            })
+            add(type, {
+              x: position.x - card.width / 2,
+              y: position.y - card.height / 2,
+            })
           }}
         >
-          {!nodes.length && (
+          {preview && dragType && (
+            <div
+              className="node-drop-preview"
+              style={{
+                ...card,
+                left: preview.left,
+                top: preview.top,
+                transform: `translate(-50%, -50%) scale(${preview.zoom})`,
+              }}
+            >
+              松开添加 · {nodePresentation(dragType).label}
+            </div>
+          )}
+          {!nodes.length && !preview && (
             <div className="canvas-start">
-              <strong>空白工作流</strong>
-              <span>从节点库添加节点，或选择模板后应用。</span>
+              <strong>添加第一个节点</strong>
+              {!paletteOpen && (
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => showPanel('palette', true)}
+                >
+                  打开节点库
+                </button>
+              )}
+              <span>点击节点旁的 +，或拖到画布指定位置。</span>
               <button
                 type="button"
                 className="button secondary small"
@@ -629,7 +712,13 @@ export function Editor({
             </div>
           )}
           <div className="canvas-label">
-            {nodes.length} 个节点 <span>·</span> {edges.length} 条依赖
+            {origin ? (
+              <ConnectionLabel node={origin} />
+            ) : (
+              <>
+                {nodes.length} 个节点 <span>·</span> {edges.length} 条依赖
+              </>
+            )}
           </div>
           <ReactFlow
             colorMode="dark"
@@ -652,6 +741,10 @@ export function Editor({
               onEdgesChange(changes)
               if (changes.some((c) => c.type === 'remove')) touch()
             }}
+            onConnectStart={(_, params) =>
+              setConnecting(params.nodeId ?? undefined)
+            }
+            onConnectEnd={() => setConnecting(undefined)}
             onConnect={connect}
             onNodeClick={(_, n) => {
               setSelected(n.id)
@@ -689,7 +782,16 @@ export function Editor({
         >
           <div className="editor-panel-heading">
             <div>
-              <h2>{node ? '节点属性' : '工作流配置'}</h2>
+              <h2 className="inspector-type">
+                {inspectorType ? (
+                  <>
+                    <inspectorType.Icon size={15} aria-hidden />
+                    {inspectorType.label}
+                  </>
+                ) : (
+                  '工作流配置'
+                )}
+              </h2>
               {node && (
                 <p className="inspector-subtitle" title={node.id}>
                   {node.id}

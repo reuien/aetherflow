@@ -1,34 +1,28 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react'
-import { Globe, Sparkles, GripVertical, Box } from 'lucide-react'
+import { GripVertical } from 'lucide-react'
 import { StatusBadge } from './components'
-import { designNode, type CanvasNode } from './graph'
+import { nodePresentation } from './nodePresentation'
+import { type CanvasNode } from './graph'
 
 export function FlowNode({ data, selected }: NodeProps<CanvasNode>) {
   const config = data.definition
-  const design = designNode(config.type)
-  const isHTTP = config.type === 'http'
-  const Icon = isHTTP ? Globe : config.type === 'llm' ? Sparkles : Box
-  const subtitle = design
-    ? '处理上游数据'
-    : isHTTP
+  const { Icon, label, description, type } = nodePresentation(config.type)
+  const subtitle =
+    type === 'http'
       ? config.url || '配置请求地址'
-      : config.model || '使用后端默认模型'
+      : type === 'llm'
+        ? config.model || '使用后端默认模型'
+        : description
   return (
     <div
-      className={`flow-node ${selected ? 'selected' : ''} ${isHTTP ? 'http-node' : 'llm-node'}`}
+      className={`flow-node ${selected ? 'selected' : ''} node-kind-${type}`}
     >
       <Handle type="target" position={Position.Left} aria-label="输入连接点" />
       <div className="flow-node-top">
         <span className="node-icon">
-          <Icon size={17} />
+          <Icon size={17} aria-hidden />
         </span>
-        <strong>
-          {isHTTP
-            ? 'HTTP 请求'
-            : config.type === 'llm'
-              ? '模型生成'
-              : design?.label || config.type}
-        </strong>
+        <strong>{label}</strong>
         <GripVertical className="node-grip" size={16} />
       </div>
       <div className="node-id" title={config.id}>

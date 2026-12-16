@@ -203,7 +203,7 @@
 }
 .palette {
   grid-area: 1 / 1;
-  width: 126px;
+  width: 164px;
   padding: 8px 6px;
   border-right: 1px solid var(--border);
 }
@@ -228,11 +228,11 @@
 }
 .palette-node {
   display: grid;
-  grid-template-columns: 15px minmax(0, 1fr) auto;
+  grid-template-columns: 18px minmax(0, 1fr) 13px;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
   width: 100%;
-  min-height: 34px;
+  min-height: 48px;
   text-align: left;
   padding: 3px 5px;
   border: 1px solid transparent;
@@ -251,11 +251,38 @@
   color: var(--muted);
 }
 .palette-node strong {
+  display: block;
+  font-size: 12px;
   font-weight: 550;
 }
+.palette-node small {
+  display: block;
+  line-height: 1.45;
+  color: var(--muted);
+  font-size: 11px;
+}
+.palette-node svg:first-child {
+  color: var(--accent);
+}
+.palette-node.node-kind-llm svg:first-child {
+  color: var(--success-text);
+}
+.palette-node.node-kind-filter svg:first-child {
+  color: var(--warning-text);
+}
+.palette-node:hover svg:last-child {
+  color: var(--foreground);
+}
+.palette-section {
+  margin: 8px 4px 3px;
+  padding: 10px 0 2px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted);
+}
 .editor-definition {
-  margin-top: 6px;
-  border-top-color: var(--border);
+  min-height: 34px;
+  font-size: 12px;
   color: var(--muted);
 }
 .inspector {
@@ -413,6 +440,7 @@
 }
 
 .canvas-start {
+  width: min(320px, 94%);
   position: absolute;
   z-index: 3;
   top: 50%;
@@ -423,4 +451,38 @@
   gap: 8px;
   text-align: center;
   color: var(--muted);
+}
+.inspector-type,
+.connection-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.inspector-type svg,
+.connection-label svg {
+  color: var(--accent);
+  flex: none;
+}
+.canvas-label {
+  max-width: calc(100% - 130px);
+}
+.node-drop-preview {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--accent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent-solid) 35%, var(--background));
+  color: var(--accent);
+  pointer-events: none;
+  font-size: 13px;
+}
+.canvas-start strong {
+  color: var(--foreground);
+  font-size: 15px;
+}
+.canvas-start span {
+  font-size: 12px;
 }

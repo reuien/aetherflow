@@ -559,10 +559,11 @@ td small {
   background: var(--success-fill);
   color: var(--success-text);
 }
-.http-node .node-icon {
+.flow-node:not(.node-kind-llm) .node-icon {
   background: var(--secondary);
   color: var(--accent);
 }
+.flow-node.node-kind-filter .node-icon {background:var(--warning-fill);color:var(--warning-text)}
 .node-grip {
   margin-left: auto;
   color: var(--muted);

@@ -153,7 +153,11 @@ export const emptyWorkflow: Definition = {
   nodes: [],
 }
 
-export const designNodes = [
+export const designNodes: ReadonlyArray<{
+  type: 'extract' | 'filter' | 'merge'
+  label: string
+  hint: string
+}> = [
   {
     type: 'extract',
     label: '数据提取',
