@@ -16,11 +16,18 @@ import (
 )
 
 type Manager struct {
-	db     *redis.Client
-	prefix string
+	db                    *redis.Client
+	prefix                string
+	runPrefix, owner, dir string
+	policy                Policy
+	stop                  context.CancelFunc
+	done                  chan struct{}
 }
 
 func Open(ctx context.Context, address, workspace string) (*Manager, error) {
+	return OpenWithPolicy(ctx, address, workspace, Policy{ChatDays: 90, RunDays: 30, IdempotencyDays: 7})
+}
+func OpenWithPolicy(ctx context.Context, address, workspace string, p Policy) (*Manager, error) {
 	opt, err := redis.ParseURL(address)
 	if err != nil {
 		return nil, errors.New("invalid AETHERFLOW_REDIS_URL")
@@ -37,9 +44,12 @@ func Open(ctx context.Context, address, workspace string) (*Manager, error) {
 		m.Close()
 		return nil, errors.New("session Redis unavailable")
 	}
+	if err = m.start(ctx, p); err != nil {
+		m.Close()
+		return nil, err
+	}
 	return m, nil
 }
-func (m *Manager) Close() error                    { return m.db.Close() }
 func (m *Manager) Ready(ctx context.Context) error { return m.db.Ping(ctx).Err() }
 
 var ErrConflict = errors.New("session version conflict")
@@ -74,7 +84,7 @@ if old then
  local state=cjson.decode(old)
  if state.version~=tonumber(ARGV[1]) or state.generation~=tonumber(ARGV[2]) then return 0 end
 elseif ARGV[1]~='0' or ARGV[2]~='0' then return 0 end
-redis.call('SET',KEYS[1],ARGV[3])
+redis.call('SET',KEYS[1],ARGV[3],'EX',ARGV[4])
 return 1`)
 
 func (m *Manager) Save(ctx context.Context, owner, id string, s Snapshot, clear bool) (Snapshot, error) {
@@ -88,7 +98,7 @@ func (m *Manager) Save(ctx context.Context, owner, id string, s Snapshot, clear 
 	if err != nil {
 		return s, err
 	}
-	ok, err := swap.Run(ctx, m.db, []string{m.chatKey(owner, id)}, s.Version, s.Generation, data).Int()
+	ok, err := swap.Run(ctx, m.db, []string{m.chatKey(owner, id)}, s.Version, s.Generation, data, m.policy.ChatDays*86400).Int()
 	if err != nil {
 		return s, err
 	}
@@ -98,16 +108,17 @@ func (m *Manager) Save(ctx context.Context, owner, id string, s Snapshot, clear 
 	return next, nil
 }
 
-func (m *Manager) runKey(id string) string { return m.prefix + "run:" + id }
+func (m *Manager) runKey(id string) string { return m.runPrefix + "run:" + id }
 func (m *Manager) idemKey(key string) string {
 	return fmt.Sprintf("%sidem:%x", m.prefix, sha256.Sum256([]byte(key)))
 }
 
 var reserve = redis.NewScript(`
+if ARGV[5]=='' or redis.call('GET',KEYS[4])~=ARGV[5] then return redis.error_reply('writer lease lost') end
 local existing=redis.call('GET',KEYS[2])
 if existing then return existing end
 if redis.call('EXISTS',KEYS[1])==1 then return redis.error_reply('duplicate run') end
-redis.call('HSET',KEYS[1],'record',ARGV[2],'fingerprint',ARGV[3],'version',0,'terminal',0)
+redis.call('HSET',KEYS[1],'record',ARGV[2],'fingerprint',ARGV[3],'version',0,'terminal',0,'idem',KEYS[2])
 redis.call('SET',KEYS[2],ARGV[1])
 redis.call('ZADD',KEYS[3],ARGV[4],ARGV[1])
 return ''`)
@@ -117,7 +128,7 @@ func (m *Manager) Reserve(ctx context.Context, r runservice.Record, key string, 
 	if err != nil {
 		return r, false, err
 	}
-	id, err := reserve.Run(ctx, m.db, []string{m.runKey(r.ID), m.idemKey(key), m.prefix + "recent"}, r.ID, b, fp[:], r.CreatedAt.UnixMicro()).Text()
+	id, err := reserve.Run(ctx, m.db, []string{m.runKey(r.ID), m.idemKey(key), m.prefix + "recent", m.prefix + "writer"}, r.ID, b, fp[:], r.CreatedAt.UnixMicro(), m.owner).Text()
 	if err != nil {
 		return r, false, err
 	}
@@ -136,12 +147,24 @@ func (m *Manager) Reserve(ctx context.Context, r runservice.Record, key string, 
 }
 
 var update = redis.NewScript(`
+if ARGV[4]~='' and redis.call('GET',KEYS[3])~=ARGV[4] then return redis.error_reply('writer lease lost') end
 local previous=redis.call('HGET',KEYS[1],'version')
+if ARGV[4]~='' and not previous then return 0 end
 if previous and tonumber(previous)>=tonumber(ARGV[1]) then
  return redis.call('HGET',KEYS[1],'record')==ARGV[2] and 1 or 0
 end
 redis.call('HSET',KEYS[1],'version',ARGV[1],'record',ARGV[2],'terminal',ARGV[3])
-if ARGV[3]=='1' then redis.call('DEL',KEYS[2]) end
+if ARGV[3]=='1' then
+ redis.call('DEL',KEYS[2])
+ redis.call('EXPIRE',KEYS[1],ARGV[5])
+ if ARGV[4]~='' then
+  local idem=redis.call('HGET',KEYS[1],'idem')
+  if idem and redis.call('GET',idem)==ARGV[7] then redis.call('EXPIRE',idem,ARGV[6]) end
+  redis.call('ZADD',KEYS[4],redis.call('TIME')[1]+tonumber(ARGV[5]),ARGV[7])
+ end
+else
+ redis.call('PERSIST',KEYS[1])
+end
 return 1`)
 
 func (m *Manager) SaveRun(ctx context.Context, r runservice.Record, version int64) error {
@@ -149,7 +172,22 @@ func (m *Manager) SaveRun(ctx context.Context, r runservice.Record, version int6
 	if err != nil {
 		return err
 	}
-	ok, err := update.Run(ctx, m.db, []string{m.runKey(r.ID), m.runKey(r.ID) + ":nodes"}, version, b, r.CompletedAt != nil).Int()
+	journal := m.owner != "" && r.CompletedAt != nil
+	if journal {
+		if err = m.stage(r.ID, version, b); err != nil {
+			return err
+		}
+	}
+	if err = m.write(ctx, r, version, b); err != nil {
+		return err
+	}
+	if journal {
+		return m.ack(r.ID)
+	}
+	return nil
+}
+func (m *Manager) write(ctx context.Context, r runservice.Record, version int64, b []byte) error {
+	ok, err := update.Run(ctx, m.db, []string{m.runKey(r.ID), m.runKey(r.ID) + ":nodes", m.prefix + "writer", m.prefix + "expiry"}, version, b, r.CompletedAt != nil, m.owner, m.policy.RunDays*86400, m.policy.IdempotencyDays*86400, r.ID).Int()
 	if err != nil {
 		return err
 	}
@@ -199,6 +237,7 @@ func (m *Manager) Recent(ctx context.Context, limit int) ([]string, error) {
 
 // The legacy record has no terminal flag. Inspect it only on that path.
 var saveNode = redis.NewScript(`
+if ARGV[4]~='' and redis.call('GET',KEYS[3])~=ARGV[4] then return redis.error_reply('writer lease lost') end
 local terminal=redis.call('HGET',KEYS[1],'terminal')
 if not terminal then
  local parent=redis.call('HGET',KEYS[1],'record')
@@ -212,6 +251,7 @@ if old then
  if prior.ExpectedVersion+1~=tonumber(ARGV[3]) then return 0 end
 elseif ARGV[3]~='0' then return 0 end
 redis.call('HSET',KEYS[2],ARGV[1],ARGV[2])
+if ARGV[4]=='' then redis.call('EXPIRE',KEYS[2],ARGV[5]) end
 return 1`)
 
 func (m *Manager) SaveNode(ctx context.Context, event rt.RuntimeEvent) error {
@@ -221,7 +261,7 @@ func (m *Manager) SaveNode(ctx context.Context, event rt.RuntimeEvent) error {
 		return err
 	}
 	key := m.runKey(event.RunID)
-	ok, err := saveNode.Run(ctx, m.db, []string{key, key + ":nodes"}, event.NodeID, b, event.ExpectedVersion).Int()
+	ok, err := saveNode.Run(ctx, m.db, []string{key, key + ":nodes", m.prefix + "writer"}, event.NodeID, b, event.ExpectedVersion, m.owner, m.policy.RunDays*86400).Int()
 	if err == nil && ok != 1 {
 		return runservice.ErrVersionConflict
 	}

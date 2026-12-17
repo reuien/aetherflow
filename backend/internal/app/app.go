@@ -49,12 +49,14 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	if err := validateModelQuota(config); err != nil {
 		return err
 	}
+	ctx, stopRuntime := context.WithCancel(ctx)
+	defer stopRuntime()
 	var sessions *sessionstore.Manager
 	var chatStore api.ConversationStore
 	var runStore runservice.Sessions
 	if config.RedisURL != "" {
 		probe, stop := context.WithTimeout(ctx, 4*time.Second)
-		manager, err := sessionstore.Open(probe, config.RedisURL, config.SessionWorkspace)
+		manager, err := sessionstore.OpenWithPolicy(probe, config.RedisURL, config.SessionWorkspace, sessionstore.Policy{Mirror: config.DatabaseURL != "", RepairDir: config.RepairDir, ChatDays: config.ChatDays, RunDays: config.RunDays, IdempotencyDays: config.IdempotencyDays, OnLeaseLost: func() { logger.Error("Redis writer lease lost"); stopRuntime() }})
 		stop()
 		if err != nil {
 			return err

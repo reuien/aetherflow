@@ -4,7 +4,7 @@ services:
     image: redis:7-alpine
     ports:
       - "127.0.0.1:16379:6379"
-    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always", "--maxmemory-policy", "noeviction"]
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always", "--maxmemory", "512mb", "--auto-aof-rewrite-percentage", "75", "--auto-aof-rewrite-min-size", "64mb", "--maxmemory-policy", "noeviction"]
     volumes:
       - sessions:/data
     healthcheck:
