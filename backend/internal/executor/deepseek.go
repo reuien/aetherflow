@@ -144,27 +144,27 @@ func (deepSeekExecutor *DeepSeekExecutor) Generate(ctx context.Context, request 
 
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, deepSeekExecutor.config.Endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return aigateway.GenerateResponse{}, fmt.Errorf("executor: create DeepSeek request: %w", err)
+		return aigateway.GenerateResponse{}, transportFailure{err}
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Authorization", "Bearer "+deepSeekExecutor.config.APIKey)
 	response, err := deepSeekExecutor.config.Client.Do(httpRequest)
 	if err != nil {
-		return aigateway.GenerateResponse{}, fmt.Errorf("executor: perform DeepSeek request: %w", err)
+		return aigateway.GenerateResponse{}, transportFailure{err}
 	}
 	defer response.Body.Close()
-	responseBody, err := readLimited(response.Body, deepSeekExecutor.config.MaxResponseBytes)
-	if err != nil {
-		return aigateway.GenerateResponse{}, err
-	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		statusError := HTTPStatusError{StatusCode: response.StatusCode, Body: string(responseBody)}
+		statusError := HTTPStatusError{StatusCode: response.StatusCode}
 		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500 {
 			return aigateway.GenerateResponse{}, Retryable(statusError)
 		}
 		return aigateway.GenerateResponse{}, statusError
 	}
 
+	responseBody, err := readLimited(response.Body, deepSeekExecutor.config.MaxResponseBytes)
+	if err != nil {
+		return aigateway.GenerateResponse{}, err
+	}
 	var completion deepSeekChatResponse
 	if err := json.Unmarshal(responseBody, &completion); err != nil {
 		return aigateway.GenerateResponse{}, fmt.Errorf("%w: %v", ErrInvalidDeepSeekResponse, err)
@@ -223,21 +223,17 @@ func (deepSeekExecutor *DeepSeekExecutor) Stream(ctx context.Context, request ai
 	}
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, deepSeekExecutor.config.Endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return nil, fmt.Errorf("executor: create DeepSeek stream request: %w", err)
+		return nil, transportFailure{err}
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Authorization", "Bearer "+deepSeekExecutor.config.APIKey)
 	response, err := deepSeekExecutor.config.Client.Do(httpRequest)
 	if err != nil {
-		return nil, fmt.Errorf("executor: perform DeepSeek stream request: %w", err)
+		return nil, transportFailure{err}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		body, readErr := readLimited(response.Body, deepSeekExecutor.config.MaxResponseBytes)
 		response.Body.Close()
-		if readErr != nil {
-			return nil, readErr
-		}
-		statusError := HTTPStatusError{StatusCode: response.StatusCode, Body: string(body)}
+		statusError := HTTPStatusError{StatusCode: response.StatusCode}
 		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500 {
 			return nil, Retryable(statusError)
 		}

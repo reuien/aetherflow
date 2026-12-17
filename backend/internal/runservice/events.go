@@ -23,6 +23,7 @@ type eventHub struct {
 	mu            sync.Mutex
 	limit, buffer int
 	dropped       uint64
+	unsubscribed  uint64
 	subscribers   map[chan Event]string
 }
 
@@ -74,7 +75,7 @@ func (service *Service) Subscribe(runID string) (<-chan Event, func(), error) {
 			hub.mu.Lock()
 			defer hub.mu.Unlock()
 			if _, ok := hub.subscribers[ch]; ok {
-				hub.dropped++
+				hub.unsubscribed++
 				delete(hub.subscribers, ch)
 				close(ch)
 			}

@@ -32,6 +32,7 @@ type OperationalStats struct {
 	Subscribers                 int    `json:"subscribers"`
 	MaxSubscribers              int    `json:"max_subscribers"`
 	EventBuffer                 int    `json:"event_buffer"`
+	NormalUnsubscribes          uint64 `json:"normal_unsubscribes"`
 	SlowConsumerDisconnects     uint64 `json:"slow_consumer_disconnects"`
 	PersistenceFault            bool   `json:"persistence_fault"`
 }
@@ -49,6 +50,7 @@ func (service *Service) Stats() OperationalStats {
 	stats.Subscribers = len(hub.subscribers)
 	stats.MaxSubscribers = hub.limit
 	stats.EventBuffer = hub.buffer
+	stats.NormalUnsubscribes = hub.unsubscribed
 	stats.SlowConsumerDisconnects = hub.dropped
 	hub.mu.Unlock()
 	return stats

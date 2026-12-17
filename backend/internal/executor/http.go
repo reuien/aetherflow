@@ -39,7 +39,7 @@ type HTTPStatusError struct {
 }
 
 func (statusError HTTPStatusError) Error() string {
-	return fmt.Sprintf("HTTP request failed with status %d: %s", statusError.StatusCode, statusError.Body)
+	return fmt.Sprintf("HTTP request failed with status %d", statusError.StatusCode)
 }
 
 func NewHTTPExecutor(config HTTPConfig) (*HTTPExecutor, error) {
@@ -58,7 +58,7 @@ func (httpExecutor *HTTPExecutor) Execute(ctx context.Context, request Request) 
 	}
 	parsedURL, err := url.ParseRequestURI(request.Node.URL)
 	if err != nil || parsedURL.Scheme == "" || parsedURL.Host == "" {
-		return Result{}, fmt.Errorf("executor: invalid HTTP URL %q", request.Node.URL)
+		return Result{}, errors.New("executor: invalid HTTP URL")
 	}
 	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
 		return Result{}, fmt.Errorf("executor: unsupported HTTP URL scheme %q", parsedURL.Scheme)
@@ -74,7 +74,7 @@ func (httpExecutor *HTTPExecutor) Execute(ctx context.Context, request Request) 
 	}
 	httpRequest, err := http.NewRequestWithContext(ctx, method, request.Node.URL, body)
 	if err != nil {
-		return Result{}, fmt.Errorf("executor: create HTTP request: %w", err)
+		return Result{}, transportFailure{err}
 	}
 	for key, value := range request.Node.Headers {
 		httpRequest.Header.Set(key, value)
@@ -88,28 +88,32 @@ func (httpExecutor *HTTPExecutor) Execute(ctx context.Context, request Request) 
 
 	response, err := httpExecutor.client.Do(httpRequest)
 	if err != nil {
-		return Result{}, fmt.Errorf("executor: perform HTTP request: %w", err)
+		return Result{}, transportFailure{err}
 	}
 	defer response.Body.Close()
-	responseBody, err := readLimited(response.Body, httpExecutor.maxResponseBytes)
-	if err != nil {
-		return Result{}, readFailure{err}
-	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		statusError := HTTPStatusError{StatusCode: response.StatusCode, Body: string(responseBody)}
+		statusError := HTTPStatusError{StatusCode: response.StatusCode}
 		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500 {
 			return Result{}, Retryable(statusError)
 		}
 		return Result{}, statusError
 	}
 
+	responseBody, err := readLimited(response.Body, httpExecutor.maxResponseBytes)
+	if err != nil {
+		return Result{}, readFailure{err}
+	}
 	if request.Node.OptionalSource && len(bytes.TrimSpace(responseBody)) == 0 {
 		return Result{Output: HTTPResponse{StatusCode: response.StatusCode, Unavailable: "empty"}}, nil
 	}
+	safe, err := cleanBody(responseBody, httpExecutor.maxResponseBytes)
+	if err != nil {
+		return Result{}, readFailure{err}
+	}
 	return Result{Output: HTTPResponse{
 		StatusCode: response.StatusCode,
-		Header:     response.Header.Clone(),
-		Body:       string(responseBody),
+		Header:     safeHeaders(response.Header),
+		Body:       safe,
 	}}, nil
 }
 
@@ -170,7 +174,7 @@ func SourceFallback(node workflow.Node, err error) (Result, bool) {
 		out.Unavailable = "too_large"
 	case errors.As(err, &transport):
 		out.Unavailable = "network"
-		for _, code := range []string{"fake_ip_disabled", "fake_ip_domain_denied", "fake_ip_invalid_host", "trusted_dns_timeout", "trusted_dns_failed", "trusted_dns_empty", "trusted_dns_blocked"} {
+		for _, code := range networkDiagnostics {
 			if strings.Contains(transport.Err.Error(), code+":") {
 				out.Unavailable = code
 				break
