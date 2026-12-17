@@ -15,7 +15,7 @@ import (
 
 func TestDeepSeekExecutorSendsDeepSeekChatRequest(t *testing.T) {
 	t.Parallel()
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("Authorization") != "Bearer secret" {
 			t.Errorf("Authorization = %q", request.Header.Get("Authorization"))
 		}
@@ -44,7 +44,7 @@ func TestDeepSeekExecutorSendsDeepSeekChatRequest(t *testing.T) {
 }
 
 func TestDeepSeekProviderGeneratesGatewayResponse(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		_, _ = writer.Write([]byte(`{"model":"deepseek-chat","choices":[{"message":{"role":"assistant","content":"gateway answer"}}],"usage":{"prompt_tokens":4,"completion_tokens":3}}`))
 	}))
@@ -57,7 +57,7 @@ func TestDeepSeekProviderGeneratesGatewayResponse(t *testing.T) {
 }
 
 func TestDeepSeekProviderStreamsSSEChunks(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(writer, "data: {\"model\":\"deepseek-chat\",\"choices\":[{\"delta\":{\"content\":\"hello \"}}]}\n\n")
 		_, _ = io.WriteString(writer, "data: {\"choices\":[{\"delta\":{\"content\":\"world\"}}]}\n\n")
@@ -88,7 +88,7 @@ func TestDeepSeekProviderStreamsSSEChunks(t *testing.T) {
 
 func TestDeepSeekExecutorUsesWorkflowPromptAndDefaultModel(t *testing.T) {
 	t.Parallel()
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		var payload deepSeekChatRequest
 		_ = json.NewDecoder(request.Body).Decode(&payload)
 		if payload.Model != "deepseek-flash" || payload.Messages[0].Content != "hello" {
@@ -106,7 +106,7 @@ func TestDeepSeekExecutorUsesWorkflowPromptAndDefaultModel(t *testing.T) {
 
 func TestDeepSeekExecutorRejectsEmptyChoices(t *testing.T) {
 	t.Parallel()
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		_, _ = writer.Write([]byte(`{"choices":[]}`))
 	}))
 	defer server.Close()

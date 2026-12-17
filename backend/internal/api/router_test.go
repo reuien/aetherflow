@@ -90,8 +90,8 @@ func TestRunAPI_HidesInternalServiceErrorAndLogsIt(t *testing.T) {
 	if response.Code != http.StatusServiceUnavailable || strings.Contains(response.Body.String(), "password") {
 		t.Fatalf("response leaked internal error: status=%d body=%s", response.Code, response.Body.String())
 	}
-	if !strings.Contains(logs.String(), "database password=secret") {
-		t.Fatalf("logs do not contain diagnostic error: %s", logs.String())
+	if strings.Contains(logs.String(), "password=secret") || !strings.Contains(logs.String(), "error_type") {
+		t.Fatalf("unsafe or missing diagnostic classification: %s", logs.String())
 	}
 }
 
