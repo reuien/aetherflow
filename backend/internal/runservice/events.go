@@ -103,7 +103,7 @@ func (sink notificationSink) Handle(ctx context.Context, event runtime.RuntimeEv
 		defer cancel()
 		if err := sink.service.checkpoint.Handle(checkpointCtx, event); err != nil {
 			if ctx.Err() == nil {
-				sink.service.persistenceFault.Store(true)
+				sink.service.databaseFault(event.RunID, nil, 0)
 			}
 			return err
 		}

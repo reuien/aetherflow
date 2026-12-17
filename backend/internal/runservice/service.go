@@ -404,7 +404,7 @@ func (service *Service) updateRecord(stored *storedRecord, change func(*Record))
 		persisted, err := service.repository.Update(persistenceCtx, next, expectedVersion)
 		cancelPersistence()
 		if err != nil {
-			service.persistenceFault.Store(true)
+			service.databaseFault(next.ID, &next, expectedVersion)
 			return err
 		}
 		next = persisted.Record

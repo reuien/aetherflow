@@ -169,10 +169,14 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 	}
 	finishCtx, finishCancel := service.persistenceContext()
 	defer finishCancel()
-	if _, err := service.repository.Update(finishCtx, record, persisted.Version); err != nil {
+	finished, err := service.repository.Update(finishCtx, record, persisted.Version)
+	if err != nil {
 		_ = service.releaseResumeClaim(runID, ownerID)
-		service.persistenceFault.Store(true)
+		service.databaseFault(runID, nil, 0)
 		return ResumePreparation{}, persistenceError(err)
+	}
+	if service.config.Sessions != nil {
+		_ = service.snapshot(finished.Record, finished.Version)
 	}
 	service.mu.Lock()
 	if stored, ok := service.records[runID]; ok {
