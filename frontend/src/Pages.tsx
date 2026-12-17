@@ -8,7 +8,11 @@ import { knowledgeRequest } from './knowledgeLibrary'
 import { useState, useRef } from 'react'
 import { githubSource } from './analysisSources'
 import { useQuery, useQueries } from '@tanstack/react-query'
-import { analysisCoverage, collectedEvidence, readmeGap } from './analysisEvidence'
+import {
+  analysisCoverage,
+  collectedEvidence,
+  readmeGap,
+} from './analysisEvidence'
 import { CitedReport, EvidenceList } from './EvidenceView'
 import { saveKnowledge } from './knowledgeStorage'
 import { knowledgeRepository, KNOWLEDGE_WORKFLOW } from './knowledgeLibrary'
