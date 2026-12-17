@@ -486,3 +486,32 @@
 .canvas-start span {
   font-size: 12px;
 }
+.data-config,
+.data-source {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.data-source {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.data-config .data-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.data-config .data-toggle input[type='checkbox'] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+.data-config select,
+.data-config input {
+  min-width: 0;
+  max-width: 100%;
+}

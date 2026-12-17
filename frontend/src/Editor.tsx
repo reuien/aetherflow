@@ -1,3 +1,4 @@
+import { DataNodeConfig } from './DataNodeConfig'
 import '@xyflow/react/dist/style.css'
 import { useEffect, useId, useRef, useState } from 'react'
 import {
@@ -346,7 +347,64 @@ export function Editor({
     )
     touch()
   }
+  const [bodyRevision, bumpBodyRevision] = useState(0)
+  function unlink(removed: typeof edges) {
+    const affected = new Set<string>()
+    const next = nodes.map((n) => {
+      const def = n.data.definition
+      const paths = def.body?.paths
+      if (
+        def.type !== 'merge' ||
+        !paths ||
+        typeof paths !== 'object' ||
+        Array.isArray(paths)
+      )
+        return n
+      const rest = { ...paths } as Record<string, unknown>
+      for (const edge of removed)
+        if (
+          edge.target === n.id &&
+          Object.prototype.hasOwnProperty.call(rest, edge.source)
+        ) {
+          delete rest[edge.source]
+          affected.add(n.id)
+        }
+      return affected.has(n.id)
+        ? {
+            ...n,
+            data: {
+              ...n.data,
+              definition: { ...def, body: { ...def.body, paths: rest } },
+            },
+          }
+        : n
+    })
+    if (!affected.size) return
+    setNodes((all) =>
+      all.map((n) =>
+        affected.has(n.id) ? (next.find((x) => x.id === n.id) ?? n) : n,
+      ),
+    )
+    setJsonDrafts((all) => {
+      const copy = { ...all }
+      for (const id of affected)
+        if (!invalidFields[id + ':data']) delete copy[id + ':data:节点参数']
+      return copy
+    })
+    bumpBodyRevision((x) => x + 1)
+  }
   function connect(connection: Connection) {
+    const targetType = designNode(
+      nodes.find((n) => n.id === connection.target)?.data.definition.type ?? '',
+    )?.type
+    if (
+      targetType &&
+      targetType !== 'merge' &&
+      edges.some((e) => e.target === connection.target)
+    ) {
+      setError('提取与过滤仅支持一路输入，请在属性面板切换上游。')
+      return
+    }
     if (wouldCycle(connection.source, connection.target, edges)) {
       setError('这条连线会形成环，请调整依赖方向。')
       return
@@ -739,7 +797,14 @@ export function Editor({
             }}
             onEdgesChange={(changes) => {
               onEdgesChange(changes)
-              if (changes.some((c) => c.type === 'remove')) touch()
+              if (changes.some((c) => c.type === 'remove')) {
+                unlink(
+                  edges.filter((e) =>
+                    changes.some((c) => c.type === 'remove' && c.id === e.id),
+                  ),
+                )
+                touch()
+              }
             }}
             onConnectStart={(_, params) =>
               setConnecting(params.nodeId ?? undefined)
@@ -805,6 +870,7 @@ export function Editor({
                   className="editor-tool danger"
                   aria-label="删除选中节点"
                   onClick={() => {
+                    unlink(edges.filter((e) => e.source === selected))
                     setNodes((all) => all.filter((n) => n.id !== selected))
                     setEdges((all) =>
                       all.filter(
@@ -874,24 +940,67 @@ export function Editor({
                       ))}
                     </select>
                   </Field>
-                  <JsonField
-                    label="节点参数"
-                    draftKey={`${node.id}:data`}
-                    drafts={jsonDrafts}
-                    onText={(key, text) =>
-                      setJsonDrafts((all) => ({ ...all, [key]: text }))
-                    }
-                    value={node.data.definition.body}
-                    help={design.hint}
-                    onChange={(body) => patch({ body })}
-                    onValidity={(valid) => {
-                      setInvalidFields((all) => ({
-                        ...all,
-                        [`${node.id}:data`]: !valid,
-                      }))
-                      touch()
-                    }}
-                  />
+                  <fieldset
+                    className="data-config"
+                    disabled={invalidFields[node.id + ':data']}
+                  >
+                    <DataNodeConfig
+                      node={node}
+                      nodes={nodes}
+                      edges={edges}
+                      type={design.type}
+                      update={(body) => {
+                        bumpBodyRevision((x) => x + 1)
+                        patch({ body })
+                        setJsonDrafts((prev) => {
+                          const next = { ...prev }
+                          delete next[node.id + ':data:节点参数']
+                          return next
+                        })
+                      }}
+                      connect={(ids) => {
+                        setEdges((all) =>
+                          ids.reduce(
+                            (list, source) =>
+                              addEdge(
+                                {
+                                  source,
+                                  target: node.id,
+                                  sourceHandle: null,
+                                  targetHandle: null,
+                                  type: 'smoothstep',
+                                },
+                                list,
+                              ),
+                            all.filter((e) => e.target !== node.id),
+                          ),
+                        )
+                        touch()
+                      }}
+                    />
+                  </fieldset>
+                  <details>
+                    <summary>高级 JSON</summary>
+                    <JsonField
+                      key={bodyRevision}
+                      label="节点参数"
+                      draftKey={`${node.id}:data`}
+                      drafts={jsonDrafts}
+                      onText={(key, text) =>
+                        setJsonDrafts((all) => ({ ...all, [key]: text }))
+                      }
+                      value={node.data.definition.body}
+                      help={design.hint}
+                      onChange={(body) => patch({ body })}
+                      onValidity={(valid) => {
+                        setInvalidFields((all) => ({
+                          ...all,
+                          [`${node.id}:data`]: !valid,
+                        }))
+                        touch()
+                      }}
+                    />
+                  </details>
                 </>
               ) : node.data.definition.type === 'http' ? (
                 <>
@@ -1000,24 +1109,28 @@ export function Editor({
                   }
                 />
               </Field>
-              <JsonField
-                drafts={jsonDrafts}
-                draftKey={selected || ''}
-                onText={(key, text) =>
-                  setJsonDrafts((all) => ({ ...all, [key]: text }))
-                }
-                onValidity={(valid, label) => {
-                  setInvalidFields((all) => ({
-                    ...all,
-                    [`${selected}:${label}`]: !valid,
-                  }))
-                  touch()
-                }}
-                label="输入绑定"
-                value={node.data.definition.inputs}
-                onChange={(v) => patch({ inputs: v as WorkflowNode['inputs'] })}
-                help="使用定义 JSON 配置高级执行策略。"
-              />
+              {!design && (
+                <JsonField
+                  drafts={jsonDrafts}
+                  draftKey={selected || ''}
+                  onText={(key, text) =>
+                    setJsonDrafts((all) => ({ ...all, [key]: text }))
+                  }
+                  onValidity={(valid, label) => {
+                    setInvalidFields((all) => ({
+                      ...all,
+                      [`${selected}:${label}`]: !valid,
+                    }))
+                    touch()
+                  }}
+                  label="输入绑定"
+                  value={node.data.definition.inputs}
+                  onChange={(v) =>
+                    patch({ inputs: v as WorkflowNode['inputs'] })
+                  }
+                  help="使用定义 JSON 配置高级执行策略。"
+                />
+              )}
             </>
           ) : null}
         </form>
