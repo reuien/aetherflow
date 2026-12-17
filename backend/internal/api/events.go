@@ -42,7 +42,7 @@ func (handler *Handler) events(writer http.ResponseWriter, request *http.Request
 	}
 	controller := http.NewResponseController(writer)
 	writer.Header().Set("Content-Type", "text/event-stream")
-	writer.Header().Set("Cache-Control", "no-cache")
+	writer.Header().Set("Cache-Control", "no-cache, no-store")
 	writer.Header().Set("X-Accel-Buffering", "no")
 	send := func(kind string, value any) error {
 		data, err := json.Marshal(value)

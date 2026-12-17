@@ -27,6 +27,15 @@ type LookupEnv func(string) (string, bool)
 
 // Config contains process-level settings for the single-process runtime.
 type Config struct {
+	APIToken               string            `yaml:"api_token"`
+	LocalAccess            bool              `yaml:"local_access"`
+	LocalModelHTTP         bool              `yaml:"local_model_http"`
+	RequestsPerMinute      int               `yaml:"requests_per_minute"`
+	ShutdownSeconds        int               `yaml:"shutdown_seconds"`
+	RepairDir              string            `yaml:"repair_dir"`
+	ChatDays               int               `yaml:"chat_days"`
+	RunDays                int               `yaml:"run_days"`
+	IdempotencyDays        int               `yaml:"idempotency_days"`
 	RedisURL               string            `yaml:"redis_url"`
 	SessionWorkspace       string            `yaml:"session_workspace"`
 	LocalGitHubTUN         bool              `yaml:"-"`
@@ -68,7 +77,7 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 	if lookup == nil {
 		return Config{}, errors.New("app: environment lookup is required")
 	}
-	config := Config{
+	config := Config{RequestsPerMinute: 600, ShutdownSeconds: 20, ChatDays: 90, RunDays: 30, IdempotencyDays: 7,
 		TrustedDNSTimeoutMS: 3000,
 		Address:             defaultAddress,
 		DeepSeekModel:       defaultDeepSeekModel,
@@ -187,6 +196,32 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 	}
 	if config.DatabaseQueryMS, err = int64Setting(lookup, "AETHERFLOW_DATABASE_QUERY_TIMEOUT_MS", config.DatabaseQueryMS, 1); err != nil {
 		return Config{}, err
+	}
+	config.APIToken = valueOrDefault(lookup, "AETHERFLOW_API_TOKEN", config.APIToken)
+	config.RepairDir = valueOrDefault(lookup, "AETHERFLOW_REPAIR_DIR", config.RepairDir)
+	for _, v := range []struct {
+		name string
+		out  *bool
+	}{{"LOCAL_ACCESS", &config.LocalAccess}, {"LOCAL_MODEL_HTTP", &config.LocalModelHTTP}} {
+		if raw, ok := lookup("AETHERFLOW_" + v.name); ok {
+			*v.out, err = strconv.ParseBool(raw)
+			if err != nil {
+				return Config{}, fmt.Errorf("invalid AETHERFLOW_%s", v.name)
+			}
+		}
+	}
+	for _, v := range []struct {
+		name   string
+		out    *int
+		lo, hi int
+	}{{"REQUESTS_PER_MINUTE", &config.RequestsPerMinute, 0, 1000000}, {"SHUTDOWN_SECONDS", &config.ShutdownSeconds, 1, 300}, {"CHAT_DAYS", &config.ChatDays, 1, 3650}, {"RUN_DAYS", &config.RunDays, 1, 3650}, {"IDEMPOTENCY_DAYS", &config.IdempotencyDays, 1, 3650}} {
+		*v.out, err = intSetting(lookup, "AETHERFLOW_"+v.name, *v.out, v.lo)
+		if err != nil || *v.out < v.lo || *v.out > v.hi {
+			return Config{}, fmt.Errorf("invalid AETHERFLOW_%s", v.name)
+		}
+	}
+	if config.IdempotencyDays > config.RunDays {
+		return Config{}, errors.New("idempotency retention exceeds run retention")
 	}
 	if err := validateConfig(config); err != nil {
 		return Config{}, err

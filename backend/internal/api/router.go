@@ -166,6 +166,7 @@ func New(service RunService, config Config) (*Handler, error) {
 }
 
 func (handler *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	secureHeaders(writer)
 	handler.handler.ServeHTTP(writer, request)
 }
 

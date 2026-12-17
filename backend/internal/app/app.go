@@ -36,6 +36,13 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 			logger.Warn("workflow HTTP private LAN access enabled for local development")
 		}
 	}
+	access, err := api.NewAccess(config.SessionWorkspace, config.APIToken, config.Address, config.LocalAccess, config.RequestsPerMinute)
+	if err != nil {
+		return err
+	}
+	if config.APIToken == "" {
+		logger.Warn("local loopback access enabled")
+	}
 	if err := validateResumePreparationLimit(config); err != nil {
 		return err
 	}
@@ -71,6 +78,12 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		defer databasePool.Close()
 		databaseReady = databasePool.Ping
 		if err := postgresstore.Migrate(ctx, databasePool); err != nil {
+			return err
+		}
+		bindCtx, stop := context.WithTimeout(ctx, time.Duration(config.DatabaseQueryMS)*time.Millisecond)
+		err = postgresstore.BindWorkspace(bindCtx, databasePool, config.SessionWorkspace)
+		stop()
+		if err != nil {
 			return err
 		}
 		runRepository, err = postgresstore.NewRunRepository(databasePool)
@@ -191,7 +204,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	}
 	server := &http.Server{
 		Addr:              config.Address,
-		Handler:           handler,
+		Handler:           access.Wrap(handler),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
