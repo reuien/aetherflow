@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/reuien/aetherflow/internal/aigateway"
@@ -22,6 +23,18 @@ import (
 func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	if ctx == nil || logger == nil {
 		return errors.New("app: context and logger are required")
+	}
+	if config.AllowPrivateHTTP || config.LocalGitHubTUN {
+		addr, err := netip.ParseAddrPort(config.Address)
+		if err != nil || !addr.Addr().IsLoopback() {
+			return errors.New("local HTTP exceptions require a numeric loopback listen address")
+		}
+		if config.AllowPrivateHTTP && config.LocalGitHubTUN {
+			return errors.New("private HTTP and local GitHub TUN cannot be enabled together")
+		}
+		if config.AllowPrivateHTTP {
+			logger.Warn("workflow HTTP private LAN access enabled for local development")
+		}
 	}
 	if err := validateResumePreparationLimit(config); err != nil {
 		return err

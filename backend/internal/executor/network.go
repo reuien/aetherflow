@@ -16,7 +16,12 @@ func NewHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
 }
 
 func NewHTTPClientWithDNS(timeout time.Duration, allowPrivate bool, dns *TrustedDNS) *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// A proxy would make DialContext validate the proxy instead of the target.
+	// Use a dedicated direct transport, including for every redirect hop.
+	transport := &http.Transport{
+		ForceAttemptHTTP2: true, MaxIdleConns: 100, IdleConnTimeout: 90 * time.Second,
+		TLSHandshakeTimeout: 10 * time.Second, ExpectContinueTimeout: time.Second,
+	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	transport.DialContext = dnsDialer(dialer.DialContext, net.DefaultResolver, allowPrivate, dns)
 	return &http.Client{Transport: transport, Timeout: timeout}
@@ -71,7 +76,10 @@ func networkDialer(dial dialFunc, resolver hostResolver, allowPrivate bool, dns 
 				lastError = fmt.Errorf("executor: fake_ip_disabled: HTTP destination %s is outside the allowed public network range", resolved)
 				continue
 			}
-			if !allowPrivate && restrictedAddress(resolved) && !(tun && benchmarkRange.Contains(resolved)) {
+			// The local opt-in permits private LAN addresses only. Never grant
+			// loopback, metadata, link-local, multicast or benchmark ranges.
+			lan := allowPrivate && resolved.IsPrivate() && resolved != ec2Metadata
+			if !lan && restrictedAddress(resolved) && !(tun && benchmarkRange.Contains(resolved)) {
 				lastError = fmt.Errorf("executor: HTTP destination %s is outside the allowed public network range", resolved)
 				continue
 			}
@@ -104,6 +112,8 @@ func restrictedAddress(address netip.Addr) bool {
 	return false
 }
 
+var ec2Metadata = netip.MustParseAddr("fd00:ec2::254")
+
 var additionalRestrictedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT
 	benchmarkRange,                         // network benchmark range
@@ -126,7 +136,6 @@ func (t localTransport) CloseIdleConnections() {
 func NewLocalGitHubClient(timeout time.Duration, dns *TrustedDNS) *http.Client {
 	client := NewHTTPClientWithDNS(timeout, false, dns)
 	plain := client.Transport.(*http.Transport)
-	plain.Proxy = nil
 	secure := plain.Clone()
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	secure.DialContext = networkDialer(dialer.DialContext, net.DefaultResolver, false, dns, true)
