@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"log/slog"
+	"github.com/reuien/aetherflow/internal/safelog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -11,8 +11,8 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	slog.SetDefault(logger)
+	logger := safelog.New(os.Stdout)
+	safelog.Install(logger)
 
 	config, err := app.LoadConfig(os.LookupEnv)
 	if err != nil {

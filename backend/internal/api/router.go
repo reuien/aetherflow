@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/reuien/aetherflow/internal/runservice"
@@ -265,7 +266,7 @@ func (handler *Handler) cancel(writer http.ResponseWriter, request *http.Request
 }
 
 func (handler *Handler) writeServiceError(request *http.Request, writer http.ResponseWriter, err error) {
-	handler.logger.Error("http request failed", "method", request.Method, "path", request.URL.Path, "error", err)
+	handler.logger.Error("http request failed", "method", request.Method, "path", routeName(request), "error_type", fmt.Sprintf("%T", err))
 	switch {
 	case errors.Is(err, runservice.ErrRunNotFound):
 		handler.writeError(request, writer, http.StatusNotFound, errorCodeRunNotFound, errors.New("run not found"))
@@ -303,7 +304,7 @@ func (handler *Handler) writeError(request *http.Request, writer http.ResponseWr
 }
 
 func (handler *Handler) writeDiagnosticError(request *http.Request, writer http.ResponseWriter, status int, code string, publicMessage, diagnostic error) {
-	handler.logger.Error("http request failed", "method", request.Method, "path", request.URL.Path, "status", status, "code", code, "error", diagnostic)
+	handler.logger.Error("http request failed", "method", request.Method, "path", routeName(request), "status", status, "code", code, "error_type", fmt.Sprintf("%T", diagnostic))
 	writeError(writer, status, code, publicMessage)
 }
 
@@ -314,7 +315,7 @@ func (handler *Handler) accessLog(next http.Handler) http.Handler {
 		next.ServeHTTP(statusWriter, request)
 		handler.logger.Info("http request",
 			"method", request.Method,
-			"path", request.URL.Path,
+			"path", routeName(request),
 			"status", statusWriter.status,
 			"duration_ms", time.Since(started).Milliseconds(),
 		)
@@ -367,4 +368,12 @@ func writeJSON(writer http.ResponseWriter, status int, value any) {
 	writer.Header().Set("Content-Type", "application/json")
 	writer.WriteHeader(status)
 	_ = json.NewEncoder(writer).Encode(value)
+}
+
+func routeName(r *http.Request) string {
+	if r.Pattern == "" {
+		return "unmatched"
+	}
+	_, path, _ := strings.Cut(r.Pattern, " ")
+	return path
 }

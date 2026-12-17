@@ -20,11 +20,11 @@ import (
 )
 
 // Run assembles the single-process runtime and blocks until shutdown or server failure.
-func Run(ctx context.Context, config Config, logger *slog.Logger) error {
+func Run(ctx context.Context, config Config, logger *slog.Logger) (result error) {
 	if ctx == nil || logger == nil {
 		return errors.New("app: context and logger are required")
 	}
-	if config.AllowPrivateHTTP || config.LocalGitHubTUN {
+	if config.AllowPrivateHTTP || config.LocalGitHubTUN || config.LocalModelHTTP {
 		addr, err := netip.ParseAddrPort(config.Address)
 		if err != nil || !addr.Addr().IsLoopback() {
 			return errors.New("local HTTP exceptions require a numeric loopback listen address")
@@ -35,6 +35,9 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		if config.AllowPrivateHTTP {
 			logger.Warn("workflow HTTP private LAN access enabled for local development")
 		}
+	}
+	if err := executor.ValidateModelEndpoint(config.DeepSeekEndpoint, config.LocalModelHTTP); err != nil {
+		return err
 	}
 	access, err := api.NewAccess(config.SessionWorkspace, config.APIToken, config.Address, config.LocalAccess, config.RequestsPerMinute)
 	if err != nil {
@@ -50,7 +53,11 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		return err
 	}
 	ctx, stopRuntime := context.WithCancel(ctx)
-	defer stopRuntime()
+	var stages []closeStage
+	defer func() {
+		stopRuntime()
+		result = errors.Join(result, shutdown(logger, time.Duration(config.ShutdownSeconds)*time.Second, stages))
+	}()
 	var sessions *sessionstore.Manager
 	var chatStore api.ConversationStore
 	var runStore runservice.Sessions
@@ -61,7 +68,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		defer manager.Close()
+		stages = append(stages, closeStage{"redis", func(context.Context) error { return manager.Close() }})
 		sessions, chatStore, runStore = manager, manager, manager
 		logger.Info("Redis session storage enabled")
 	}
@@ -77,7 +84,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		defer databasePool.Close()
+		stages = append(stages, closeStage{"postgres", func(context.Context) error { databasePool.Close(); return nil }})
 		databaseReady = databasePool.Ping
 		if err := postgresstore.Migrate(ctx, databasePool); err != nil {
 			return err
@@ -135,7 +142,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	}
 	if config.DeepSeekAPIKey != "" {
 		deepSeekExecutor, err := executor.NewDeepSeekExecutor(executor.DeepSeekConfig{
-			Client: providerClient, Endpoint: config.DeepSeekEndpoint, APIKey: config.DeepSeekAPIKey,
+			AllowLocalHTTP: config.LocalModelHTTP, Client: providerClient, Endpoint: config.DeepSeekEndpoint, APIKey: config.DeepSeekAPIKey,
 			DefaultModel: config.DeepSeekModel, MaxResponseBytes: config.MaxResponseBytes,
 		})
 		if err != nil {
@@ -179,7 +186,12 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer runService.Close()
+	stages = append(stages, closeStage{"runs", func(context.Context) error {
+		runService.Close()
+		httpNodeClient.CloseIdleConnections()
+		providerClient.CloseIdleConnections()
+		return nil
+	}})
 
 	catalog, err := workflowcatalog.New(draftRepository, workflowcatalog.Config{
 		PersistenceTimeout: time.Duration(config.DatabaseQueryMS) * time.Millisecond,
@@ -213,7 +225,13 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		IdleTimeout:       60 * time.Second,
 	}
 
-	defer server.Close()
+	stages = append(stages, closeStage{"http", func(closeCtx context.Context) error {
+		if err := server.Shutdown(closeCtx); err != nil {
+			_ = server.Close()
+			return err
+		}
+		return nil
+	}})
 	serverErrors := make(chan error, 1)
 	go func() {
 		logger.Info("AetherFlow API listening", "address", config.Address)
@@ -227,12 +245,6 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		}
 		return err
 	case <-ctx.Done():
-		shutdownContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := server.Shutdown(shutdownContext); err != nil {
-			return err
-		}
-		logger.Info("AetherFlow API stopped")
 		return nil
 	}
 }

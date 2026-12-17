@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ const DefaultDeepSeekEndpoint = "https://api.deepseek.com/chat/completions"
 var ErrInvalidDeepSeekResponse = errors.New("invalid DeepSeek response")
 
 type DeepSeekConfig struct {
+	AllowLocalHTTP   bool
 	Client           *http.Client
 	Endpoint         string
 	APIKey           string
@@ -79,13 +81,12 @@ func NewDeepSeekExecutor(config DeepSeekConfig) (*DeepSeekExecutor, error) {
 	if config.Endpoint == "" {
 		config.Endpoint = DefaultDeepSeekEndpoint
 	}
-	endpoint, err := url.ParseRequestURI(config.Endpoint)
-	if err != nil || endpoint.Scheme == "" || endpoint.Host == "" {
-		return nil, errors.New("executor: valid DeepSeek endpoint is required")
+	if err := ValidateModelEndpoint(config.Endpoint, config.AllowLocalHTTP); err != nil {
+		return nil, err
 	}
-	if endpoint.Scheme != "http" && endpoint.Scheme != "https" {
-		return nil, fmt.Errorf("executor: unsupported DeepSeek endpoint scheme %q", endpoint.Scheme)
-	}
+	client := *config.Client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	config.Client = &client
 	if config.APIKey == "" {
 		return nil, errors.New("executor: DeepSeek API key is required")
 	}
@@ -335,4 +336,21 @@ func buildPrompt(request Request) (string, error) {
 		return "", fmt.Errorf("executor: encode LLM context: %w", err)
 	}
 	return strings.TrimSpace(prompt) + "\n\n" + contextLabel + ":\n" + string(contextJSON), nil
+}
+
+func ValidateModelEndpoint(raw string, allowLocal bool) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.ParseRequestURI(raw)
+	if err == nil && u.Hostname() != "" && u.User == nil && u.Fragment == "" {
+		if u.Scheme == "https" {
+			return nil
+		}
+		ip, e := netip.ParseAddr(u.Hostname())
+		if allowLocal && u.Scheme == "http" && e == nil && ip.IsLoopback() {
+			return nil
+		}
+	}
+	return errors.New("model endpoint requires HTTPS or explicitly permitted loopback HTTP")
 }
