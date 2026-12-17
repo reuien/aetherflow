@@ -56,6 +56,7 @@ func (runner RunnerFunc) Run(ctx context.Context, graph *dag.Graph, input map[st
 }
 
 type Config struct {
+	Sessions               Sessions
 	MaxEventSubscribers    int
 	EventBuffer            int
 	MaxRecords             int
@@ -265,6 +266,17 @@ func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
 		Outputs: map[string]any{}, NodeUsage: map[string]executor.Usage{},
 	}
 	version := int64(0)
+	if service.repository == nil && service.config.Sessions != nil {
+		c, done := service.persistenceContext()
+		previous, created, e := service.config.Sessions.Reserve(c, record, request.IdempotencyKey, fingerprint)
+		done()
+		if e != nil {
+			return Record{}, false, persistenceError(e)
+		}
+		if !created {
+			return previous, false, nil
+		}
+	}
 	if service.repository != nil {
 		persistenceCtx, cancelPersistence := service.persistenceContext()
 		persisted, created, err := service.repository.Create(persistenceCtx, PersistedRun{
@@ -280,6 +292,9 @@ func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
 		}
 		record = persisted.Record
 		version = persisted.Version
+		if service.config.Sessions != nil {
+			_ = service.snapshot(record, version)
+		}
 	}
 
 	runCtx, cancel := context.WithCancel(service.ctx)
@@ -307,8 +322,18 @@ func (service *Service) Get(runID string) (Record, error) {
 		return cloneRecord(run.Record), nil
 	}
 	service.mu.RLock()
-	defer service.mu.RUnlock()
 	stored, exists := service.records[runID]
+	if !exists && service.config.Sessions != nil {
+		service.mu.RUnlock()
+		c, done := service.persistenceContext()
+		defer done()
+		record, e := service.config.Sessions.ReadRun(c, runID)
+		if e != nil {
+			return Record{}, persistenceError(e)
+		}
+		return record, nil
+	}
+	defer service.mu.RUnlock()
 	if !exists {
 		return Record{}, ErrRunNotFound
 	}
@@ -385,6 +410,17 @@ func (service *Service) updateRecord(stored *storedRecord, change func(*Record))
 		expectedVersion = persisted.Version
 	}
 
+	if service.config.Sessions != nil {
+		if service.repository == nil {
+			expectedVersion++
+		}
+		if err := service.snapshot(next, expectedVersion); err != nil && service.repository == nil {
+			service.persistenceFault.Store(true)
+			if !isTerminal(next.Status) {
+				return err
+			}
+		}
+	}
 	service.mu.Lock()
 	stored.record = next
 	stored.version = expectedVersion
@@ -397,6 +433,9 @@ func (service *Service) persistenceContext() (context.Context, context.CancelFun
 }
 
 func (service *Service) recover() error {
+	if service.repository == nil && service.config.Sessions != nil {
+		return service.restoreSessions()
+	}
 	if service.repository == nil {
 		return nil
 	}

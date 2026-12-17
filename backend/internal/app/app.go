@@ -13,6 +13,7 @@ import (
 	postgresstore "github.com/reuien/aetherflow/internal/persistence/postgres"
 	"github.com/reuien/aetherflow/internal/runservice"
 	"github.com/reuien/aetherflow/internal/scheduler"
+	"github.com/reuien/aetherflow/internal/sessionstore"
 	"github.com/reuien/aetherflow/internal/workflow"
 	"github.com/reuien/aetherflow/internal/workflowcatalog"
 )
@@ -27,6 +28,20 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	}
 	if err := validateModelQuota(config); err != nil {
 		return err
+	}
+	var sessions *sessionstore.Manager
+	var chatStore api.ConversationStore
+	var runStore runservice.Sessions
+	if config.RedisURL != "" {
+		probe, stop := context.WithTimeout(ctx, 4*time.Second)
+		manager, err := sessionstore.Open(probe, config.RedisURL, config.SessionWorkspace)
+		stop()
+		if err != nil {
+			return err
+		}
+		defer manager.Close()
+		sessions, chatStore, runStore = manager, manager, manager
+		logger.Info("Redis session storage enabled")
 	}
 	var runRepository runservice.Repository
 	var draftRepository workflowcatalog.Repository
@@ -126,7 +141,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 		return err
 	}
 	runService, err := runservice.New(ctx, runScheduler, runservice.Config{
-		MaxRecords: config.MaxRuns, MaxConcurrent: config.MaxConcurrentRuns,
+		Sessions: runStore, MaxRecords: config.MaxRuns, MaxConcurrent: config.MaxConcurrentRuns,
 		MaxEventSubscribers: config.MaxEventSubscribers, EventBuffer: config.EventBuffer,
 		PersistenceTimeout: time.Duration(config.DatabaseQueryMS) * time.Millisecond,
 		Logger:             logger, Repository: runRepository,
@@ -144,9 +159,14 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	handler, err := api.New(runService, api.Config{Catalog: catalog, Readiness: func(probe context.Context) error {
+	handler, err := api.New(runService, api.Config{Sessions: chatStore, Catalog: catalog, Readiness: func(probe context.Context) error {
 		if err := runService.Ready(probe); err != nil {
 			return err
+		}
+		if sessions != nil {
+			if err := sessions.Ready(probe); err != nil {
+				return err
+			}
 		}
 		if databaseReady != nil {
 			return databaseReady(probe)

@@ -1,0 +1,207 @@
+// Package sessionstore owns Redis keys, atomic transitions and connection limits.
+package sessionstore
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+	"github.com/reuien/aetherflow/internal/executor"
+	"github.com/reuien/aetherflow/internal/runservice"
+	rt "github.com/reuien/aetherflow/internal/runtime"
+)
+
+type Manager struct {
+	db     *redis.Client
+	prefix string
+}
+
+func Open(ctx context.Context, address, workspace string) (*Manager, error) {
+	opt, err := redis.ParseURL(address)
+	if err != nil {
+		return nil, errors.New("invalid AETHERFLOW_REDIS_URL")
+	}
+	opt.DialTimeout = 2 * time.Second
+	opt.ReadTimeout = 3 * time.Second
+	opt.WriteTimeout = 3 * time.Second
+	opt.ContextTimeoutEnabled = true
+	opt.MaxRetries = 1
+	opt.PoolSize = 16
+	opt.MaxActiveConns = 32
+	m := &Manager{db: redis.NewClient(opt), prefix: fmt.Sprintf("af:v1:%x:", sha256.Sum256([]byte(workspace)))}
+	if err = m.Ready(ctx); err != nil {
+		m.Close()
+		return nil, errors.New("session Redis unavailable")
+	}
+	return m, nil
+}
+func (m *Manager) Close() error                    { return m.db.Close() }
+func (m *Manager) Ready(ctx context.Context) error { return m.db.Ping(ctx).Err() }
+
+var ErrConflict = errors.New("session version conflict")
+
+func (m *Manager) chatKey(owner, id string) string {
+	return fmt.Sprintf("%schat:{%x}:%s", m.prefix, sha256.Sum256([]byte(owner)), id)
+}
+
+type Snapshot struct {
+	Version    int64           `json:"version"`
+	Generation int64           `json:"generation"`
+	Turns      json.RawMessage `json:"turns"`
+}
+
+func (m *Manager) Load(ctx context.Context, owner, id string) (Snapshot, error) {
+	var s Snapshot
+	b, e := m.db.Get(ctx, m.chatKey(owner, id)).Bytes()
+	if errors.Is(e, redis.Nil) {
+		return Snapshot{Turns: json.RawMessage("[]")}, nil
+	}
+	if e != nil {
+		return s, e
+	}
+	e = json.Unmarshal(b, &s)
+	return s, e
+}
+
+var swap = redis.NewScript(`
+local old=redis.call('GET',KEYS[1])
+if old==ARGV[3] then return 1 end
+if old then
+ local state=cjson.decode(old)
+ if state.version~=tonumber(ARGV[1]) or state.generation~=tonumber(ARGV[2]) then return 0 end
+elseif ARGV[1]~='0' or ARGV[2]~='0' then return 0 end
+redis.call('SET',KEYS[1],ARGV[3])
+return 1`)
+
+func (m *Manager) Save(ctx context.Context, owner, id string, s Snapshot, clear bool) (Snapshot, error) {
+	next := s
+	next.Version++
+	if clear {
+		next.Generation++
+		next.Turns = json.RawMessage("[]")
+	}
+	data, err := json.Marshal(next)
+	if err != nil {
+		return s, err
+	}
+	ok, err := swap.Run(ctx, m.db, []string{m.chatKey(owner, id)}, s.Version, s.Generation, data).Int()
+	if err != nil {
+		return s, err
+	}
+	if ok == 0 {
+		return s, ErrConflict
+	}
+	return next, nil
+}
+
+func (m *Manager) runKey(id string) string { return m.prefix + "run:" + id }
+func (m *Manager) idemKey(key string) string {
+	return fmt.Sprintf("%sidem:%x", m.prefix, sha256.Sum256([]byte(key)))
+}
+
+var reserve = redis.NewScript(`
+local existing=redis.call('GET',KEYS[2])
+if existing then return existing end
+if redis.call('EXISTS',KEYS[1])==1 then return redis.error_reply('duplicate run') end
+redis.call('HSET',KEYS[1],'record',ARGV[2],'fingerprint',ARGV[3],'version',0)
+redis.call('SET',KEYS[2],ARGV[1])
+redis.call('ZADD',KEYS[3],ARGV[4],ARGV[1])
+return ''`)
+
+func (m *Manager) Reserve(ctx context.Context, r runservice.Record, key string, fp [32]byte) (runservice.Record, bool, error) {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return r, false, err
+	}
+	id, err := reserve.Run(ctx, m.db, []string{m.runKey(r.ID), m.idemKey(key), m.prefix + "recent"}, r.ID, b, fp[:], r.CreatedAt.UnixMicro()).Text()
+	if err != nil {
+		return r, false, err
+	}
+	if id == "" || id == r.ID {
+		return r, true, nil
+	}
+	hash, err := m.db.HGet(ctx, m.runKey(id), "fingerprint").Result()
+	if err != nil {
+		return r, false, err
+	}
+	if hash != string(fp[:]) {
+		return r, false, runservice.ErrIdempotencyConflict
+	}
+	existing, err := m.ReadRun(ctx, id)
+	return existing, false, err
+}
+
+var update = redis.NewScript(`
+local previous=redis.call('HGET',KEYS[1],'version')
+if previous and tonumber(previous)>=tonumber(ARGV[1]) then
+ return redis.call('HGET',KEYS[1],'record')==ARGV[2] and 1 or 0
+end
+redis.call('HSET',KEYS[1],'version',ARGV[1],'record',ARGV[2])
+if ARGV[3]=='1' then redis.call('DEL',KEYS[2]) end
+return 1`)
+
+func (m *Manager) SaveRun(ctx context.Context, r runservice.Record, version int64) error {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	ok, err := update.Run(ctx, m.db, []string{m.runKey(r.ID), m.runKey(r.ID) + ":nodes"}, version, b, r.CompletedAt != nil).Int()
+	if err != nil {
+		return err
+	}
+	if ok == 0 {
+		return runservice.ErrVersionConflict
+	}
+	return nil
+}
+func (m *Manager) ReadRun(ctx context.Context, id string) (runservice.Record, error) {
+	var r runservice.Record
+	b, err := m.db.HGet(ctx, m.runKey(id), "record").Bytes()
+	if errors.Is(err, redis.Nil) {
+		return r, runservice.ErrRunNotFound
+	}
+	if err != nil {
+		return r, err
+	}
+	if err = json.Unmarshal(b, &r); err != nil || r.CompletedAt != nil {
+		return r, err
+	}
+	fields, err := m.db.HGetAll(ctx, m.runKey(id)+":nodes").Result()
+	if err != nil {
+		return r, err
+	}
+	if r.Outputs == nil {
+		r.Outputs = make(map[string]any)
+	}
+	if r.NodeUsage == nil {
+		r.NodeUsage = make(map[string]executor.Usage)
+	}
+	for key, raw := range fields {
+		var event rt.RuntimeEvent
+		if err = json.Unmarshal([]byte(raw), &event); err != nil {
+			return r, err
+		}
+		r.State.Nodes[key] = rt.NodeSnapshot{Status: event.Status, Attempts: event.Attempts}
+		if event.Output != nil {
+			r.Outputs[key] = event.Output
+		}
+		r.NodeUsage[key] = event.Usage
+	}
+	return r, nil
+}
+func (m *Manager) Recent(ctx context.Context, limit int) ([]string, error) {
+	return m.db.ZRevRange(ctx, m.prefix+"recent", 0, int64(limit-1)).Result()
+}
+
+func (m *Manager) SaveNode(ctx context.Context, event rt.RuntimeEvent) error {
+	event.ResumeOwner = ""
+	b, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	return m.db.HSet(ctx, m.runKey(event.RunID)+":nodes", event.NodeID, b).Err()
+}

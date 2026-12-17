@@ -27,6 +27,7 @@ type RunService interface {
 }
 
 type Config struct {
+	Sessions        ConversationStore
 	Catalog         *workflowcatalog.Service
 	Readiness       func(context.Context) error
 	MaxRequestBytes int64
@@ -34,6 +35,7 @@ type Config struct {
 }
 
 type Handler struct {
+	sessions        ConversationStore
 	catalog         *workflowcatalog.Service
 	readiness       func(context.Context) error
 	service         RunService
@@ -136,12 +138,15 @@ func New(service RunService, config Config) (*Handler, error) {
 	if config.Logger == nil {
 		config.Logger = slog.Default()
 	}
-	handler := &Handler{catalog: config.Catalog, readiness: config.Readiness, service: service, maxRequestBytes: config.MaxRequestBytes, logger: config.Logger}
+	handler := &Handler{sessions: config.Sessions, catalog: config.Catalog, readiness: config.Readiness, service: service, maxRequestBytes: config.MaxRequestBytes, logger: config.Logger}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", handler.overview)
 	mux.HandleFunc("GET /healthz", handler.health)
 	mux.HandleFunc("GET /readyz", handler.ready)
 	mux.HandleFunc("GET /v1/status", handler.status)
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		mux.HandleFunc(method+" /v1/sessions/chat/{id}", handler.conversation)
+	}
 	mux.HandleFunc("POST /v1/runs", handler.submit)
 	mux.HandleFunc("GET /v1/runs", handler.listRuns)
 	mux.HandleFunc("POST /v1/workflows", handler.createWorkflow)

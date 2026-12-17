@@ -108,6 +108,17 @@ func (sink notificationSink) Handle(ctx context.Context, event runtime.RuntimeEv
 			return err
 		}
 	}
+	if sessions := sink.service.config.Sessions; sessions != nil {
+		c, stop := sink.service.persistenceContext()
+		err := sessions.SaveNode(c, event)
+		stop()
+		if err != nil {
+			sink.service.config.Logger.Error("Redis node snapshot failed", "run_id", event.RunID, "node_id", event.NodeID)
+			if sink.service.repository == nil {
+				return ErrPersistence
+			}
+		}
+	}
 	attempt := 0
 	if len(event.Attempts) > 0 {
 		attempt = event.Attempts[len(event.Attempts)-1].Number

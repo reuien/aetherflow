@@ -27,6 +27,8 @@ type LookupEnv func(string) (string, bool)
 
 // Config contains process-level settings for the single-process runtime.
 type Config struct {
+	RedisURL               string            `yaml:"redis_url"`
+	SessionWorkspace       string            `yaml:"session_workspace"`
 	LocalGitHubTUN         bool              `yaml:"-"`
 	TrustedDNSServer       string            `yaml:"trusted_dns_server"`
 	TrustedDNSDomains      []string          `yaml:"trusted_dns_domains"`
@@ -110,6 +112,11 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 	config.DeepSeekAPIKey = valueOrDefault(lookup, "DEEPSEEK_API_KEY", config.DeepSeekAPIKey)
 	config.DeepSeekEndpoint = valueOrDefault(lookup, "DEEPSEEK_ENDPOINT", config.DeepSeekEndpoint)
 	config.DeepSeekModel = valueOrDefault(lookup, "DEEPSEEK_MODEL", config.DeepSeekModel)
+	config.RedisURL = valueOrDefault(lookup, "AETHERFLOW_REDIS_URL", config.RedisURL)
+	config.SessionWorkspace = valueOrDefault(lookup, "AETHERFLOW_SESSION_WORKSPACE", config.SessionWorkspace)
+	if config.SessionWorkspace == "" {
+		config.SessionWorkspace = "default"
+	}
 	config.DatabaseURL = valueOrDefault(lookup, "AETHERFLOW_DATABASE_URL", config.DatabaseURL)
 	if value, exists := lookup("AETHERFLOW_RESUME_EXECUTION_ENABLED"); exists && value != "" {
 		parsed, err := strconv.ParseBool(value)

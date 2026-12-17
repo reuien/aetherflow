@@ -13,3 +13,8 @@ hot:
 build:
 	@mkdir -p bin
 	go build -o $(BINARY) ./cmd/aetherflow
+
+.PHONY: sessions
+sessions:
+	docker compose -f compose.sessions.yaml up -d --wait
+	AETHERFLOW_REDIS_URL=redis://127.0.0.1:16379/0 $(MAKE) hot
