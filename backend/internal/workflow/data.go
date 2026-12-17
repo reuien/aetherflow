@@ -3,6 +3,8 @@ package workflow
 import (
 	"fmt"
 	"regexp"
+	"slices"
+	"sort"
 	"strings"
 )
 
@@ -48,10 +50,27 @@ func ValidateDataNode(n Node) []ValidationError {
 			invalid("body.strategy", "expected object, concat or summary")
 		}
 		optional("skip_missing")
+		if raw, configured := n.Body["paths"]; configured {
+			paths, ok := raw.(map[string]any)
+			if !ok {
+				invalid("body.paths", "expected a map of dependency IDs to JSON Pointers")
+			}
+			keys := make([]string, 0, len(paths))
+			for id := range paths {
+				keys = append(keys, id)
+			}
+			sort.Strings(keys)
+			for _, id := range keys {
+				if !slices.Contains(n.DependsOn, id) {
+					invalid("body.paths."+id, "expected a direct dependency")
+				} else if !validPointer(paths[id]) {
+					invalid("body.paths."+id, "expected a JSON Pointer")
+				}
+			}
+		}
 		return issues
 	}
-	path, ok := n.Body["path"].(string)
-	if !ok || len(path) > 1024 || (path != "" && !strings.HasPrefix(path, "/")) || badPointerEscape.MatchString(path) {
+	if !validPointer(n.Body["path"]) {
 		invalid("body.path", "expected a JSON Pointer (empty string selects the root)")
 	}
 	if n.Type != NodeTypeFilter {
@@ -83,3 +102,8 @@ func ValidateDataNode(n Node) []ValidationError {
 }
 
 var badPointerEscape = regexp.MustCompile(`~(?:[^01]|$)`)
+
+func validPointer(raw any) bool {
+	path, ok := raw.(string)
+	return ok && len(path) <= 1024 && (path == "" || strings.HasPrefix(path, "/")) && !badPointerEscape.MatchString(path)
+}

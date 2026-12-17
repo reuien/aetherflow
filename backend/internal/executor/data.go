@@ -139,6 +139,7 @@ func selectData(ctx context.Context, value any, path string) (any, bool, error) 
 func mergeData(ctx context.Context, req Request) (Result, error) {
 	strategy := req.Node.Body["strategy"].(string)
 	skip, _ := req.Node.Body["skip_missing"].(bool)
+	paths, _ := req.Node.Body["paths"].(map[string]any)
 	result := map[string]any{}
 	items := []any{}
 	for _, id := range req.Node.DependsOn {
@@ -146,9 +147,20 @@ func mergeData(ctx context.Context, req Request) (Result, error) {
 			return Result{}, err
 		}
 		value, ok := req.DependencyOutputs[id]
+		path, _ := paths[id].(string)
+		if ok && path != "" {
+			var err error
+			value, ok, err = selectData(ctx, value, path)
+			if err != nil {
+				return Result{}, fmt.Errorf("node %q: dependency %q path %q: %w", req.Node.ID, id, path, err)
+			}
+		}
 		if !ok || value == nil {
 			if skip {
 				continue
+			}
+			if path != "" {
+				return Result{}, fmt.Errorf("node %q: dependency %q path %q is missing or null", req.Node.ID, id, path)
 			}
 			return Result{}, fmt.Errorf("node %q: dependency %q has no output", req.Node.ID, id)
 		}
@@ -160,12 +172,16 @@ func mergeData(ctx context.Context, req Request) (Result, error) {
 			if err != nil {
 				return Result{}, err
 			}
+			// HTTP body is a string even when the selected content is JSON.
+			if raw, isText := value.(string); path != "" && isText && json.Valid([]byte(raw)) {
+				encoded = []byte(raw)
+			}
 			decoder := json.NewDecoder(bytes.NewReader(encoded))
 			decoder.UseNumber()
 			if strategy == "object" {
 				var fields map[string]any
 				if err := decoder.Decode(&fields); err != nil || fields == nil {
-					return Result{}, fmt.Errorf("dependency %q must output an object", id)
+					return Result{}, fmt.Errorf("node %q: dependency %q must output an object at %q", req.Node.ID, id, path)
 				}
 				for key, v := range fields {
 					result[key] = v
@@ -173,7 +189,7 @@ func mergeData(ctx context.Context, req Request) (Result, error) {
 			} else {
 				var list []any
 				if err := decoder.Decode(&list); err != nil || list == nil {
-					return Result{}, fmt.Errorf("dependency %q must output a list", id)
+					return Result{}, fmt.Errorf("node %q: dependency %q must output a list at %q", req.Node.ID, id, path)
 				}
 				items = append(items, list...)
 			}
