@@ -107,7 +107,7 @@ var reserve = redis.NewScript(`
 local existing=redis.call('GET',KEYS[2])
 if existing then return existing end
 if redis.call('EXISTS',KEYS[1])==1 then return redis.error_reply('duplicate run') end
-redis.call('HSET',KEYS[1],'record',ARGV[2],'fingerprint',ARGV[3],'version',0)
+redis.call('HSET',KEYS[1],'record',ARGV[2],'fingerprint',ARGV[3],'version',0,'terminal',0)
 redis.call('SET',KEYS[2],ARGV[1])
 redis.call('ZADD',KEYS[3],ARGV[4],ARGV[1])
 return ''`)
@@ -140,7 +140,7 @@ local previous=redis.call('HGET',KEYS[1],'version')
 if previous and tonumber(previous)>=tonumber(ARGV[1]) then
  return redis.call('HGET',KEYS[1],'record')==ARGV[2] and 1 or 0
 end
-redis.call('HSET',KEYS[1],'version',ARGV[1],'record',ARGV[2])
+redis.call('HSET',KEYS[1],'version',ARGV[1],'record',ARGV[2],'terminal',ARGV[3])
 if ARGV[3]=='1' then redis.call('DEL',KEYS[2]) end
 return 1`)
 
@@ -197,11 +197,33 @@ func (m *Manager) Recent(ctx context.Context, limit int) ([]string, error) {
 	return m.db.ZRevRange(ctx, m.prefix+"recent", 0, int64(limit-1)).Result()
 }
 
+// The legacy record has no terminal flag. Inspect it only on that path.
+var saveNode = redis.NewScript(`
+local terminal=redis.call('HGET',KEYS[1],'terminal')
+if not terminal then
+ local parent=redis.call('HGET',KEYS[1],'record')
+ if not parent or cjson.decode(parent).completed_at then return 0 end
+elseif terminal~='0' then return 0 end
+local old=redis.call('HGET',KEYS[2],ARGV[1])
+if old then
+ if old==ARGV[2] then return 1 end
+ local prior=cjson.decode(old)
+ if prior.Status=='SUCCESS' or prior.Status=='FAILED' or prior.Status=='CANCELLED' or prior.Status=='SKIPPED' then return 0 end
+ if prior.ExpectedVersion+1~=tonumber(ARGV[3]) then return 0 end
+elseif ARGV[3]~='0' then return 0 end
+redis.call('HSET',KEYS[2],ARGV[1],ARGV[2])
+return 1`)
+
 func (m *Manager) SaveNode(ctx context.Context, event rt.RuntimeEvent) error {
 	event.ResumeOwner = ""
 	b, err := json.Marshal(event)
 	if err != nil {
 		return err
 	}
-	return m.db.HSet(ctx, m.runKey(event.RunID)+":nodes", event.NodeID, b).Err()
+	key := m.runKey(event.RunID)
+	ok, err := saveNode.Run(ctx, m.db, []string{key, key + ":nodes"}, event.NodeID, b, event.ExpectedVersion).Int()
+	if err == nil && ok != 1 {
+		return runservice.ErrVersionConflict
+	}
+	return err
 }

@@ -101,6 +101,7 @@ type storedRecord struct {
 }
 
 type Service struct {
+	repairs                     repairs
 	persistenceFault            atomic.Bool
 	resumePreparationRejections atomic.Uint64
 	resumePreparations          chan struct{}
@@ -216,7 +217,7 @@ func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
 		return Record{}, false, ErrServiceClosed
 	}
 
-	if service.persistenceFault.Load() {
+	if service.persistenceFault.Load() && service.reconcile(service.ctx) != nil {
 		return Record{}, false, ErrPersistence
 	}
 	if request.IdempotencyKey == "" {
@@ -415,10 +416,8 @@ func (service *Service) updateRecord(stored *storedRecord, change func(*Record))
 			expectedVersion++
 		}
 		if err := service.snapshot(next, expectedVersion); err != nil && service.repository == nil {
-			service.persistenceFault.Store(true)
-			if !isTerminal(next.Status) {
-				return err
-			}
+			service.deferWrite(stored, next, expectedVersion)
+			return ErrPersistence
 		}
 	}
 	service.mu.Lock()

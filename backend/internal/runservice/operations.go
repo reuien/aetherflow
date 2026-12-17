@@ -2,11 +2,9 @@ package runservice
 
 import (
 	"context"
-	"errors"
 )
 
-// Ready reports whether the process can safely accept work. Persistence transition
-// failures latch until restart so an interrupted durable run is never silently hidden.
+// Ready reports whether the process can safely accept work. Only acknowledged repairs reopen admission.
 func (service *Service) Ready(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -15,7 +13,7 @@ func (service *Service) Ready(ctx context.Context) error {
 		return ErrServiceClosed
 	}
 	if service.persistenceFault.Load() {
-		return errors.New("durable state requires reconciliation")
+		return service.reconcile(ctx)
 	}
 	return nil
 }

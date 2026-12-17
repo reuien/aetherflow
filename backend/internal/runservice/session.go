@@ -48,7 +48,12 @@ func (s *Service) restoreSessions() error {
 func (s *Service) snapshot(r Record, version int64) error {
 	ctx, cancel := s.persistenceContext()
 	defer cancel()
-	err := s.config.Sessions.SaveRun(ctx, r, version)
+	var err error
+	if s.repository == nil {
+		err = s.confirmSnapshot(ctx, r, version)
+	} else {
+		err = s.config.Sessions.SaveRun(ctx, r, version)
+	}
 	if err != nil {
 		s.config.Logger.Error("Redis run snapshot failed", "run_id", r.ID)
 	}
