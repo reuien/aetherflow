@@ -2,6 +2,7 @@ package runservice
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	rt "github.com/reuien/aetherflow/internal/runtime"
@@ -27,6 +28,10 @@ func (s *Service) restoreSessions() error {
 	}
 	for i := len(ids) - 1; i >= 0; i-- {
 		r, err := s.config.Sessions.ReadRun(ctx, ids[i])
+		// The TTL can elapse between reading the index and fetching its record.
+		if errors.Is(err, ErrRunNotFound) {
+			continue
+		}
 		if err != nil {
 			return err
 		}

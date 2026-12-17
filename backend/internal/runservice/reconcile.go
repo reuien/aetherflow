@@ -33,6 +33,11 @@ func (s *Service) deferWrite(stored *storedRecord, target Record, version int64)
 		target.Error = "run start could not be confirmed; execution not started"
 		target.CompletedAt = &now
 		version++
+		if journal, ok := s.config.Sessions.(interface{ StageFailure(Record, int64) error }); ok {
+			if err := journal.StageFailure(target, version); err != nil {
+				s.config.Logger.Error("unable to persist failed start", "run_id", target.ID)
+			}
+		}
 	}
 	s.repairs.mu.Lock()
 	defer s.repairs.mu.Unlock()

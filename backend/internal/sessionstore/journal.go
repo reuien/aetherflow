@@ -94,3 +94,16 @@ func (m *Manager) replay(ctx context.Context) error {
 	}
 	return nil
 }
+
+// StageFailure journals a failed start converted to a terminal record by
+// the service after the non-terminal write budget was exhausted.
+func (m *Manager) StageFailure(r runservice.Record, version int64) error {
+	if m.owner == "" || r.CompletedAt == nil {
+		return errors.New("invalid repair intent")
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return m.stage(r.ID, version, b)
+}

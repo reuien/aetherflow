@@ -50,7 +50,16 @@ func OpenWithPolicy(ctx context.Context, address, workspace string, p Policy) (*
 	}
 	return m, nil
 }
-func (m *Manager) Ready(ctx context.Context) error { return m.db.Ping(ctx).Err() }
+func (m *Manager) Ready(ctx context.Context) error {
+	if m.owner != "" {
+		owner, err := m.db.Get(ctx, m.prefix+"writer").Result()
+		if err != nil || owner != m.owner {
+			return ErrOwnership
+		}
+		return nil
+	}
+	return m.db.Ping(ctx).Err()
+}
 
 var ErrConflict = errors.New("session version conflict")
 
@@ -120,7 +129,7 @@ if existing then return existing end
 if redis.call('EXISTS',KEYS[1])==1 then return redis.error_reply('duplicate run') end
 redis.call('HSET',KEYS[1],'record',ARGV[2],'fingerprint',ARGV[3],'version',0,'terminal',0,'idem',KEYS[2])
 redis.call('SET',KEYS[2],ARGV[1])
-redis.call('ZADD',KEYS[3],ARGV[4],ARGV[1])
+redis.call('ZADD',KEYS[3],'+inf',ARGV[1])
 return ''`)
 
 func (m *Manager) Reserve(ctx context.Context, r runservice.Record, key string, fp [32]byte) (runservice.Record, bool, error) {
@@ -161,6 +170,7 @@ if ARGV[3]=='1' then
   local idem=redis.call('HGET',KEYS[1],'idem')
   if idem and redis.call('GET',idem)==ARGV[7] then redis.call('EXPIRE',idem,ARGV[6]) end
   redis.call('ZADD',KEYS[4],redis.call('TIME')[1]+tonumber(ARGV[5]),ARGV[7])
+  redis.call('ZADD',KEYS[5],ARGV[8],ARGV[7])
  end
 else
  redis.call('PERSIST',KEYS[1])
@@ -187,7 +197,7 @@ func (m *Manager) SaveRun(ctx context.Context, r runservice.Record, version int6
 	return nil
 }
 func (m *Manager) write(ctx context.Context, r runservice.Record, version int64, b []byte) error {
-	ok, err := update.Run(ctx, m.db, []string{m.runKey(r.ID), m.runKey(r.ID) + ":nodes", m.prefix + "writer", m.prefix + "expiry"}, version, b, r.CompletedAt != nil, m.owner, m.policy.RunDays*86400, m.policy.IdempotencyDays*86400, r.ID).Int()
+	ok, err := update.Run(ctx, m.db, []string{m.runKey(r.ID), m.runKey(r.ID) + ":nodes", m.prefix + "writer", m.prefix + "expiry", m.prefix + "recent"}, version, b, r.CompletedAt != nil, m.owner, m.policy.RunDays*86400, m.policy.IdempotencyDays*86400, r.ID, r.CreatedAt.UnixMicro()).Int()
 	if err != nil {
 		return err
 	}
@@ -196,10 +206,21 @@ func (m *Manager) write(ctx context.Context, r runservice.Record, version int64,
 	}
 	return nil
 }
+
+var removeExpired = redis.NewScript(`
+if redis.call('EXISTS',KEYS[2])==0 and redis.call('ZSCORE',KEYS[3],ARGV[1]) then
+ redis.call('ZREM',KEYS[1],ARGV[1])
+ redis.call('ZREM',KEYS[3],ARGV[1])
+end
+return 1`)
+
 func (m *Manager) ReadRun(ctx context.Context, id string) (runservice.Record, error) {
 	var r runservice.Record
 	b, err := m.db.HGet(ctx, m.runKey(id), "record").Bytes()
 	if errors.Is(err, redis.Nil) {
+		if m.owner != "" {
+			_ = removeExpired.Run(ctx, m.db, []string{m.prefix + "recent", m.runKey(id), m.prefix + "expiry"}, id).Err()
+		}
 		return r, runservice.ErrRunNotFound
 	}
 	if err != nil {
@@ -232,6 +253,14 @@ func (m *Manager) ReadRun(ctx context.Context, id string) (runservice.Record, er
 	return r, nil
 }
 func (m *Manager) Recent(ctx context.Context, limit int) ([]string, error) {
+	// Active runs sort ahead of completed history even for long-running jobs.
+	active, err := m.db.ZCount(ctx, m.prefix+"recent", "+inf", "+inf").Result()
+	if err != nil {
+		return nil, err
+	}
+	if active > int64(limit) {
+		return nil, errors.New("active Redis runs exceed configured recovery capacity")
+	}
 	return m.db.ZRevRange(ctx, m.prefix+"recent", 0, int64(limit-1)).Result()
 }
 

@@ -3,7 +3,9 @@ package sessionstore
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -52,7 +54,9 @@ func (m *Manager) start(ctx context.Context, p Policy) error {
 		}
 		p.RepairDir = filepath.Join(base, "aetherflow", "repairs")
 	}
-	m.dir = filepath.Join(p.RepairDir, m.prefix[6:70])
+	options := m.db.Options()
+	namespace := fmt.Sprintf("%s/%d/%s", options.Addr, options.DB, m.prefix)
+	m.dir = filepath.Join(p.RepairDir, fmt.Sprintf("%x", sha256.Sum256([]byte(namespace))))
 	if err := os.MkdirAll(m.dir, 0700); err != nil {
 		return err
 	}
