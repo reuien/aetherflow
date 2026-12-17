@@ -7,13 +7,8 @@ import {
   retrieveKnowledge,
   type KnowledgeDocument,
 } from './knowledgeLibrary'
-import {
-  appendTurn,
-  clearTurns,
-  finishTurn,
-  listTurns,
-  type LibraryTurn,
-} from './knowledgeStorage'
+import type { LibraryTurn } from './knowledgeStorage'
+import { conversationSession } from './conversationSession'
 import { ErrorBanner, Loading } from './components'
 import { CitedReport, EvidenceList } from './EvidenceView'
 import { errorMessage } from './api'
@@ -31,6 +26,7 @@ export function LibraryChat({
 }) {
   const chat = useKnowledgeAnalysis()
   const [turns, setTurns] = useState<LibraryTurn[]>([])
+  const [sync, setSync] = useState('同步中…')
   const [ready, setReady] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -57,9 +53,11 @@ export function LibraryChat({
   const disabled = loading || failed || !ready || saving || chat.busy
   useEffect(() => {
     let active = true
-    listTurns()
-      .then((rows) => {
+    conversationSession
+      .load()
+      .then(({ rows, status }) => {
         if (active) {
+          setSync(status)
           setTurns(rows)
           setReady(true)
         }
@@ -89,14 +87,40 @@ export function LibraryChat({
     scroll()
     return () => observer.disconnect()
   }, [ready, turns.length])
+  const refreshSession = useCallback(() => {
+    void conversationSession
+      .load()
+      .then(({ rows, status }) => {
+        setTurns(rows)
+        setSync(status)
+        setReady(true)
+      })
+      .catch((e) => setError(errorMessage(e)))
+  }, [])
+  useEffect(() => {
+    window.addEventListener('online', refreshSession)
+    const timer =
+      sync === conversationSession.pending
+        ? window.setInterval(refreshSession, 15000)
+        : undefined
+    return () => {
+      window.removeEventListener('online', refreshSession)
+      window.clearInterval(timer)
+    }
+  }, [refreshSession, sync])
   const complete = useCallback(
     (id: string, answer: string, failure?: string) => {
       setTurns((old) =>
         old.map((t) => (t.id === id ? { ...t, answer, failure } : t)),
       )
-      void finishTurn(id, answer, failure).catch((e) =>
-        setError(errorMessage(e)),
-      )
+      setSync('同步中…')
+      void conversationSession
+        .finish(id, answer, failure)
+        .then(({ rows, status }) => {
+          setTurns(rows)
+          setSync(status)
+        })
+        .catch((e) => setError(errorMessage(e)))
     },
     [],
   )
@@ -109,8 +133,9 @@ export function LibraryChat({
   async function clear() {
     setSaving(true)
     try {
-      await clearTurns()
-      setTurns([])
+      const { rows, status } = await conversationSession.clear()
+      setSync(status)
+      setTurns(rows)
       setError('')
       edit('')
       follow.current = true
@@ -157,14 +182,19 @@ export function LibraryChat({
     }
     setSaving(true)
     try {
-      await appendTurn(turn)
+      setSync('同步中…')
+      const { rows, status } = await conversationSession.append(turn)
+      setSync(status)
+      setTurns(rows)
     } catch (e) {
+      setTurns((old) => [...old, turn])
+      setSync('本地写入失败')
       setError(errorMessage(e))
     } finally {
       setSaving(false)
     }
     follow.current = true
-    setTurns((old) => [...old, turn])
+
     setDraft((value) => (value === draft ? '' : value))
     setParent('')
     input.current?.focus()
@@ -212,10 +242,19 @@ export function LibraryChat({
               : failed
                 ? '资料读取失败'
                 : selected.length + ' 份'}{' '}
-            · 不联网检索
+            · 不联网检索 · {sync}
           </span>
         </div>
         <div className="knowledge-actions">
+          {(sync === conversationSession.pending || (!ready && error)) && (
+            <button
+              type="button"
+              className="text-button"
+              onClick={refreshSession}
+            >
+              重新同步
+            </button>
+          )}
           <button
             type="button"
             className="text-button"

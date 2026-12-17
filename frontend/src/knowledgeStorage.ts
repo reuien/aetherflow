@@ -169,3 +169,16 @@ export function clearTurns() {
     CHAT,
   )
 }
+
+// Only the session synchronizer writes remote snapshots, under its browser lock.
+export function restoreTurns(rows: LibraryTurn[]) {
+  return transaction<void>(
+    'readwrite',
+    (store, finish) => {
+      store.clear()
+      for (const row of rows) store.put(row)
+      finish(undefined)
+    },
+    CHAT,
+  )
+}
