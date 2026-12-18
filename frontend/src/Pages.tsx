@@ -465,6 +465,12 @@ export function RunDetail({ id }: { id: string }) {
       <Loading />
     )
   const run = live.run
+  const finalResult =
+    run.output_node_id &&
+    run.outputs &&
+    Object.hasOwn(run.outputs, run.output_node_id)
+      ? run.outputs[run.output_node_id]
+      : undefined
   const fromAnalysis = isAnalysisWorkflow(run.workflow)
   const fromKnowledge = run.workflow === KNOWLEDGE_WORKFLOW
   const analysisError =
@@ -535,6 +541,39 @@ export function RunDetail({ id }: { id: string }) {
         </div>
       </header>
       <ErrorBanner message={actionError || live.error || analysisError || ''} />
+      {finalResult !== undefined && (
+        <section className="panel">
+          <div className="section-header">
+            <h2>最终输出</h2>
+            <code>{run.output_node_id}</code>
+          </div>
+          {finalResult &&
+          typeof finalResult === 'object' &&
+          !Array.isArray(finalResult) ? (
+            Object.entries(finalResult).map(([key, value]) => (
+              <div className="section-header" key={key}>
+                <strong>{key}</strong>
+                <pre
+                  style={{
+                    whiteSpace: 'pre-wrap',
+                    overflowWrap: 'anywhere',
+                    minWidth: 0,
+                  }}
+                >
+                  {typeof value === 'string'
+                    ? value
+                    : JSON.stringify(value, null, 2)}
+                </pre>
+              </div>
+            ))
+          ) : (
+            <TextReader
+              name="result.json"
+              text={JSON.stringify(finalResult, null, 2)}
+            />
+          )}
+        </section>
+      )}
       {report && (
         <section className="panel">
           <div className="section-header">
@@ -803,7 +842,10 @@ export function RunDetail({ id }: { id: string }) {
           <h2>执行结果</h2>
         </div>
         {Object.entries(run.outputs ?? {})
-          .filter(([name]) => name !== 'report' || !report)
+          .filter(
+            ([name]) =>
+              name !== run.output_node_id && (name !== 'report' || !report),
+          )
           .map(([name, value]) => {
             const body =
               typeof value === 'object' && value && 'body' in value

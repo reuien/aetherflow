@@ -1,3 +1,14 @@
+import {
+  basicNode,
+  checkInput,
+  defaultInput,
+  helloWorld,
+  extractExample,
+  repositoryExample,
+  repositoryLookup,
+  parameters,
+} from './workflowBasics'
+import { RunFields, StartFields } from './WorkflowFields'
 import { DataNodeConfig } from './DataNodeConfig'
 import '@xyflow/react/dist/style.css'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -34,7 +45,6 @@ import {
   rememberRun,
   savePositions,
   serialize,
-  starter,
   emptyWorkflow,
   designNode,
   singleStep,
@@ -171,28 +181,71 @@ function ExitMenu({
   )
 }
 
+const templates = [
+  {
+    label: 'Hello World',
+    note: '离线 · 输入名字，生成问候语并输出',
+    create: helloWorld,
+  },
+  {
+    label: '提取输入字段',
+    note: '离线 · JSON Pointer 与结构化结果',
+    create: extractExample,
+  },
+  {
+    label: '查询 GitHub 仓库',
+    note: '仅访问 GitHub · 运行时填写组织和仓库名',
+    create: repositoryLookup,
+  },
+  {
+    label: '版本更新分析',
+    note: 'GitHub + 模型 · 最新 Release 与可选 README',
+    create: () => repositoryExample(true),
+  },
+  {
+    label: '开源项目调研',
+    note: 'GitHub + 模型 · etcd 元数据与可选 README',
+    create: repositoryExample,
+  },
+  {
+    label: '发布标签分析',
+    note: 'GitHub + 模型 · 提取、过滤、合并',
+    create: () => structuredClone(dataPipeline),
+  },
+  {
+    label: '单步模型',
+    note: '需要模型密钥',
+    create: () => structuredClone(singleStep),
+  },
+]
 export function Editor({
+  seed,
   draft,
   navigate,
 }: {
+  seed?: Draft['definition']
   draft?: Draft
   navigate: (path: string) => void
 }) {
   const initial = useRef(
-    arrange(draft?.definition || emptyWorkflow, readPositions(draft?.id)),
+    arrange(
+      draft?.definition || seed || emptyWorkflow,
+      readPositions(draft?.id),
+    ),
   )
   const [nodes, setNodes, onNodesChange] = useNodesState(initial.current.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState(initial.current.edges)
-  const [base, setBase] = useState(draft?.definition || emptyWorkflow)
+  const [base, setBase] = useState(draft?.definition || seed || emptyWorkflow)
   const [record, setRecord] = useState(draft)
-  const [name, setName] = useState(draft?.name || '未命名工作流')
+  const [name, setName] = useState(draft?.name || seed?.name || '未命名工作流')
   const [description, setDescription] = useState(draft?.description || '')
   const [selected, setSelected] = useState<string>()
   const [dirty, setDirty] = useState(!draft)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [validation, setValidation] = useState<Validation>()
-  const [modal, setModal] = useState<'json' | 'run' | 'config'>()
+  const [modal, setModal] = useState<'json' | 'run' | 'config' | 'templates'>()
+  const [copied, setCopied] = useState('')
   const [raw, setRaw] = useState('')
   const [input, setInput] = useState('{}')
   const [flow, setFlow] = useState<ReactFlowInstance<CanvasNode>>()
@@ -292,12 +345,22 @@ export function Editor({
     navigate('/workflows')
   }
   function add(type: string, position?: { x: number; y: number }) {
+    if (
+      ['start', 'output'].includes(type) &&
+      nodes.some((n) => n.data.definition.type === type)
+    ) {
+      setError('开始和输出节点分别只能添加一个。')
+      return
+    }
     let index = 1
     while (nodes.some((n) => n.id === `${type}_${index}`)) index++
     const id = `${type}_${index}`
     const nodePosition = position || { x: 64, y: 88 + nodes.length * 156 }
-    const definition: WorkflowNode =
-      type === 'http'
+    const definition: WorkflowNode = ['start', 'template', 'output'].includes(
+      type,
+    )
+      ? basicNode(type, id)
+      : type === 'http'
         ? { id, type, method: 'GET', url: '', timeout: '30s' }
         : type === 'llm'
           ? { id, type, prompt: '', timeout: '60s' }
@@ -409,6 +472,35 @@ export function Editor({
       setError('这条连线会形成环，请调整依赖方向。')
       return
     }
+    const target = nodes.find((n) => n.id === connection.target)?.data
+      .definition
+    if (
+      target?.type === 'output' &&
+      (target.body?.fields as Record<string, unknown>)?.message === '' &&
+      !edges.some((e) => e.target === target.id)
+    ) {
+      setNodes((all) =>
+        all.map((n) =>
+          n.id !== target.id
+            ? n
+            : {
+                ...n,
+                data: {
+                  ...n.data,
+                  definition: {
+                    ...target,
+                    body: {
+                      fields: {
+                        message: '{{dependencies.' + connection.source + '}}',
+                      },
+                    },
+                  },
+                },
+              },
+        ),
+      )
+      bumpBodyRevision((x) => x + 1)
+    }
     setEdges((all) => addEdge({ ...connection, type: 'smoothstep' }, all))
     setError('')
     touch()
@@ -475,6 +567,7 @@ export function Editor({
         setValidation(result)
         if (action === 'run' && result.valid) {
           preparedRun.current = saved.definition
+          setInput(defaultInput(saved.definition))
           setModal('run')
         }
       }
@@ -483,6 +576,21 @@ export function Editor({
     } finally {
       setBusy(false)
     }
+  }
+  function applyDefinition(value: Draft['definition']) {
+    setError('')
+    setCopied('')
+    const graph = arrange(value)
+    setBase(value)
+    setInvalidFields({})
+    setJsonDrafts({})
+    setHeaderDrafts(new Map())
+    setJsonRevision((v) => v + 1)
+    setNodes(graph.nodes)
+    setEdges(graph.edges)
+    setSelected(undefined)
+    touch()
+    setModal(undefined)
   }
   async function execute() {
     setBusy(true)
@@ -493,6 +601,7 @@ export function Editor({
         throw new Error('执行输入必须是 JSON 对象。')
       const definition = preparedRun.current
       if (!definition) throw new Error('工作流已修改，请重新校验后执行。')
+      checkInput(definition, parsed as Record<string, unknown>)
       const body = JSON.stringify({ definition, input: parsed })
       if (!submission.current || submission.current.body !== body)
         submission.current = { body, key: crypto.randomUUID() }
@@ -756,13 +865,22 @@ export function Editor({
                   打开节点库
                 </button>
               )}
-              <span>点击节点旁的 +，或拖到画布指定位置。</span>
+              <span>点击 + 或拖入节点，也可从离线示例开始。</span>
+              <button
+                type="button"
+                className="button primary small"
+                onClick={() => {
+                  setName('Hello World')
+                  applyDefinition(helloWorld())
+                }}
+              >
+                试用 Hello World
+              </button>
               <button
                 type="button"
                 className="button secondary small"
                 onClick={() => {
-                  setRaw(JSON.stringify(serialize(base, nodes, edges), null, 2))
-                  setModal('json')
+                  setModal('templates')
                 }}
               >
                 使用模板
@@ -906,7 +1024,80 @@ export function Editor({
               <Field label="节点类型">
                 <input value={node.data.definition.type} readOnly />
               </Field>
-              {design ? (
+              {node.data.definition.type !== 'start' && (
+                <details className="variable-help">
+                  <summary>可用变量 · 点击复制</summary>
+                  <small>
+                    仅可引用运行输入和直接上游。支持 .字段名 或 .0 访问数组。URL
+                    变量限路径和查询参数。
+                  </small>
+                  {[
+                    ...Object.keys(
+                      parameters({
+                        ...base,
+                        nodes: nodes.map((n) => n.data.definition),
+                      }),
+                    ).map((k) => 'input.' + k),
+                    ...edges
+                      .filter((e) => e.target === node.id)
+                      .map((e) => 'dependencies.' + e.source),
+                  ].map((path) => (
+                    <button
+                      type="button"
+                      className="text-button"
+                      key={path}
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(
+                            '{{' + path + '}}',
+                          )
+                          setCopied(path)
+                        } catch {
+                          setError('无法访问剪贴板，请手动复制变量。')
+                        }
+                      }}
+                    >
+                      {'{{' + path + '}}'}
+                      {copied === path ? ' ✓' : ''}
+                    </button>
+                  ))}
+                </details>
+              )}
+              {node.data.definition.type === 'start' ? (
+                <StartFields
+                  node={node.data.definition}
+                  update={(fields) => patch({ body: { fields } })}
+                />
+              ) : node.data.definition.type === 'template' ? (
+                <Field label="文本模板" help="例如 Hello, {{input.name}}!">
+                  <textarea
+                    rows={5}
+                    required
+                    value={String(node.data.definition.body?.text ?? '')}
+                    onChange={(e) => patch({ body: { text: e.target.value } })}
+                  />
+                </Field>
+              ) : node.data.definition.type === 'output' ? (
+                <JsonField
+                  key={bodyRevision}
+                  label="输出字段"
+                  help="整段引用保留数据类型，例如 {{dependencies.greeting}}。"
+                  draftKey={node.id}
+                  drafts={jsonDrafts}
+                  onText={(k, v) =>
+                    setJsonDrafts((all) => ({ ...all, [k]: v }))
+                  }
+                  value={node.data.definition.body?.fields}
+                  onChange={(fields) => patch({ body: { fields } })}
+                  onValidity={(valid, label) => {
+                    setInvalidFields((all) => ({
+                      ...all,
+                      [node.id + ':' + label]: !valid,
+                    }))
+                    touch()
+                  }}
+                />
+              ) : design ? (
                 <>
                   <Field label="参数预设">
                     <select
@@ -1109,28 +1300,31 @@ export function Editor({
                   }
                 />
               </Field>
-              {!design && (
-                <JsonField
-                  drafts={jsonDrafts}
-                  draftKey={selected || ''}
-                  onText={(key, text) =>
-                    setJsonDrafts((all) => ({ ...all, [key]: text }))
-                  }
-                  onValidity={(valid, label) => {
-                    setInvalidFields((all) => ({
-                      ...all,
-                      [`${selected}:${label}`]: !valid,
-                    }))
-                    touch()
-                  }}
-                  label="输入绑定"
-                  value={node.data.definition.inputs}
-                  onChange={(v) =>
-                    patch({ inputs: v as WorkflowNode['inputs'] })
-                  }
-                  help="使用定义 JSON 配置高级执行策略。"
-                />
-              )}
+              {!design &&
+                !['start', 'output', 'template'].includes(
+                  node.data.definition.type,
+                ) && (
+                  <JsonField
+                    drafts={jsonDrafts}
+                    draftKey={selected || ''}
+                    onText={(key, text) =>
+                      setJsonDrafts((all) => ({ ...all, [key]: text }))
+                    }
+                    onValidity={(valid, label) => {
+                      setInvalidFields((all) => ({
+                        ...all,
+                        [`${selected}:${label}`]: !valid,
+                      }))
+                      touch()
+                    }}
+                    label="输入绑定"
+                    value={node.data.definition.inputs}
+                    onChange={(v) =>
+                      patch({ inputs: v as WorkflowNode['inputs'] })
+                    }
+                    help="使用定义 JSON 配置高级执行策略。"
+                  />
+                )}
             </>
           ) : null}
         </form>
@@ -1178,6 +1372,27 @@ export function Editor({
           </form>
         </Modal>
       )}
+      {modal === 'templates' && (
+        <Modal title="使用模板" onClose={() => setModal(undefined)}>
+          <p className="muted">选择后复制到画布，原模板保持不变。</p>
+          <div className="starter-fields">
+            {templates.map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                className="starter-choice"
+                onClick={() => {
+                  setName(item.label)
+                  applyDefinition(item.create())
+                }}
+              >
+                <strong>{item.label}</strong>
+                <small>{item.note}</small>
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
       {modal === 'json' && (
         <Modal title="工作流定义" wide onClose={() => setModal(undefined)}>
           <ErrorBanner message={error} />
@@ -1189,24 +1404,18 @@ export function Editor({
               value=""
               onChange={(e) => {
                 const definition =
-                  e.target.value === 'pipeline'
-                    ? dataPipeline
-                    : e.target.value === 'release'
-                      ? starter
-                      : e.target.value === 'single'
-                        ? singleStep
-                        : emptyWorkflow
+                  templates[Number(e.target.value)]?.create() ?? emptyWorkflow
                 setRaw(JSON.stringify(definition, null, 2))
               }}
             >
               <option value="" disabled>
                 选择起点（应用后替换画布）
               </option>
-              <option value="pipeline">
-                发布标签提取、过滤与模型报告 · 5 个节点
-              </option>
-              <option value="release">仓库版本分析 · 4 个节点</option>
-              <option value="single">单步模型</option>
+              {templates.map((item, i) => (
+                <option key={item.label} value={i}>
+                  {item.label} · {item.note}
+                </option>
+              ))}
               <option value="empty">空白画布</option>
             </select>
           </Field>
@@ -1228,17 +1437,7 @@ export function Editor({
               onClick={() => {
                 try {
                   const value = readDefinition(JSON.parse(raw))
-                  const graph = arrange(value)
-                  setBase(value)
-                  setInvalidFields({})
-                  setJsonDrafts({})
-                  setHeaderDrafts(new Map())
-                  setJsonRevision((v) => v + 1)
-                  setNodes(graph.nodes)
-                  setEdges(graph.edges)
-                  setSelected(undefined)
-                  touch()
-                  setModal(undefined)
+                  applyDefinition(value)
                 } catch (e) {
                   setError(errorMessage(e))
                 }
@@ -1251,15 +1450,20 @@ export function Editor({
       )}
       {modal === 'run' && (
         <Modal title="执行工作流" onClose={() => !busy && setModal(undefined)}>
-          <p>本次执行将使用已保存的定义。模型调用可能产生费用。</p>
-          <Field label="执行输入 · JSON 对象">
-            <textarea
-              className="code-input"
-              rows={8}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-            />
-          </Field>
+          {preparedRun.current && (
+            <>
+              <p className="muted">
+                {preparedRun.current.nodes?.some((n) => n.type === 'llm')
+                  ? '模型调用可能产生费用。'
+                  : '使用已保存的工作流执行。'}
+              </p>
+              <RunFields
+                definition={preparedRun.current}
+                text={input}
+                onChange={setInput}
+              />
+            </>
+          )}
           <ErrorBanner message={error} />
           <div className="modal-actions">
             <button

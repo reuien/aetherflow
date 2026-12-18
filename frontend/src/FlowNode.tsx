@@ -17,7 +17,13 @@ export function FlowNode({ data, selected }: NodeProps<CanvasNode>) {
     <div
       className={`flow-node ${selected ? 'selected' : ''} node-kind-${type}`}
     >
-      <Handle type="target" position={Position.Left} aria-label="输入连接点" />
+      {type !== 'start' && (
+        <Handle
+          type="target"
+          position={Position.Left}
+          aria-label="输入连接点"
+        />
+      )}
       <div className="flow-node-top">
         <span className="node-icon">
           <Icon size={17} aria-hidden />
@@ -36,7 +42,13 @@ export function FlowNode({ data, selected }: NodeProps<CanvasNode>) {
           <StatusBadge status={data.status} />
         </div>
       )}
-      <Handle type="source" position={Position.Right} aria-label="输出连接点" />
+      {type !== 'output' && (
+        <Handle
+          type="source"
+          position={Position.Right}
+          aria-label="输出连接点"
+        />
+      )}
     </div>
   )
 }

@@ -42,7 +42,10 @@ export function DataNodeConfig({
   const merge = type === 'merge'
   const ids = edges.filter((e) => e.target === node.id).map((e) => e.source)
   const available = nodes.filter(
-    (n) => n.id !== node.id && !wouldCycle(n.id, node.id, edges),
+    (n) =>
+      n.data.definition.type !== 'output' &&
+      n.id !== node.id &&
+      !wouldCycle(n.id, node.id, edges),
   )
   const paths: Body =
     body.paths && typeof body.paths === 'object' && !Array.isArray(body.paths)
@@ -53,13 +56,16 @@ export function DataNodeConfig({
   function pointer(id: string) {
     const src = nodes.find((n) => n.id === id)?.data.definition
     const options =
-      src?.type === 'merge' && src.body?.strategy === 'summary'
-        ? edges
-            .filter((e) => e.target === id)
-            .map(
-              (e) => '/' + e.source.replaceAll('~', '~0').replaceAll('/', '~1'),
-            )
-        : (fields[src?.type ?? ''] ?? [])
+      src?.type === 'start'
+        ? Object.keys(src.body?.fields ?? {}).map((key) => '/' + key)
+        : src?.type === 'merge' && src.body?.strategy === 'summary'
+          ? edges
+              .filter((e) => e.target === id)
+              .map(
+                (e) =>
+                  '/' + e.source.replaceAll('~', '~0').replaceAll('/', '~1'),
+              )
+          : (fields[src?.type ?? ''] ?? [])
     const path = String((merge ? paths[id] : body.path) ?? '')
     function change(value: string) {
       update(
@@ -90,11 +96,13 @@ export function DataNodeConfig({
           placeholder="JSON Pointer · 留空取全部"
           onChange={(e) => change(e.target.value)}
         />
-        {path && (!path.startsWith('/') || /~(?![01])/.test(path)) && (
-          <small className="field-error">
-            路径以 / 开头，转义使用 ~0 或 ~1。
-          </small>
-        )}
+        {path &&
+          !path.startsWith('{{') &&
+          (!path.startsWith('/') || /~(?![01])/.test(path)) && (
+            <small className="field-error">
+              路径以 / 开头，转义使用 ~0 或 ~1。
+            </small>
+          )}
         {merge && (
           <button
             type="button"

@@ -1,4 +1,14 @@
-import { Box, Funnel, GitMerge, Globe, ScanText, Sparkles } from 'lucide-react'
+import {
+  PlayCircle,
+  TextCursorInput,
+  Flag,
+  Box,
+  Funnel,
+  GitMerge,
+  Globe,
+  ScanText,
+  Sparkles,
+} from 'lucide-react'
 import { designNodes } from './graph'
 
 const dataStyles = {
@@ -8,6 +18,19 @@ const dataStyles = {
 }
 
 export const nodePalette = [
+  {
+    type: 'start',
+    label: '开始',
+    Icon: PlayCircle,
+    description: '声明输入参数',
+  },
+  {
+    type: 'template',
+    label: '文本模板',
+    Icon: TextCursorInput,
+    description: '插入变量生成文本',
+  },
+  { type: 'output', label: '输出', Icon: Flag, description: '指定最终结果' },
   {
     type: 'llm',
     label: '模型生成',

@@ -81,6 +81,7 @@ export interface RunSummary {
   completed_at?: string
 }
 export interface Run extends RunSummary {
+  output_node_id?: string
   state: {
     status: RunStatus
     version: number

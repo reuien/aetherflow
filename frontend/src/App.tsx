@@ -1,3 +1,4 @@
+import type { Definition } from './types'
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { ErrorBanner, Loading } from './components'
 import { WorkspaceHeader } from './WorkspaceHeader'
@@ -73,7 +74,11 @@ function DraftEditor({
   return <Editor draft={resource.data} navigate={navigate} />
 }
 export default function App() {
+  const [seed, setSeed] = useState<Definition>()
   const [path, setPath] = useState(currentPath)
+  useEffect(() => {
+    if (path !== '/workflows/new') setSeed(undefined)
+  }, [path])
   const [selected, setSelected] = useState(
     () => readCompare(currentPath()) || storedContext(),
   )
@@ -173,11 +178,15 @@ export default function App() {
               navigate={navigate}
               repository={context}
               onRepository={selectRepository}
+              onEdit={(definition) => {
+                setSeed(definition)
+                navigate('/workflows/new')
+              }}
             />
           ) : path === '/knowledge' ? (
             <Knowledge repository={context} />
           ) : path === '/workflows/new' ? (
-            <Editor navigate={navigate} />
+            <Editor seed={seed} navigate={navigate} />
           ) : path.startsWith('/workflows/') ? (
             <DraftEditor
               id={decodeURIComponent(path.slice(11))}

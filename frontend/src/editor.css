@@ -515,3 +515,57 @@
   min-width: 0;
   max-width: 100%;
 }
+.starter-fields,
+.starter-field,
+.variable-help[open],
+.starter-choice {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.starter-field,
+.starter-choice {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px;
+  background: var(--background);
+  color: inherit;
+  text-align: left;
+}
+.starter-choice:hover,
+.starter-choice:focus-visible {
+  border-color: var(--accent);
+}
+.starter-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.starter-line input,
+.starter-line select,
+.starter-fields select {
+  min-width: 0;
+  max-width: 100%;
+}
+.starter-line input[type='checkbox'] {
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+}
+.starter-line select {
+  width: 80px;
+  flex: none;
+}
+.starter-fields small,
+.variable-help small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.variable-help button {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
+  font-family: monospace;
+  user-select: text;
+}

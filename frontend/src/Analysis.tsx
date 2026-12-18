@@ -1,3 +1,5 @@
+import { editableAnalysis } from './workflowBasics'
+import type { Definition } from './types'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowRight, GitCompare } from 'lucide-react'
 import { usePublishedVersions, useRepositoryTags } from './api/versionsApi'
@@ -40,10 +42,12 @@ export function Analysis({
   navigate,
   repository,
   onRepository,
+  onEdit,
 }: {
   navigate: (path: string) => void
   repository?: RepositoryContext
   onRepository: (repo: string) => void
+  onEdit: (definition: Definition) => void
 }) {
   const [mode, setMode] = useState<AnalysisMode>('release')
   const [question, setQuestion] = useState('')
@@ -157,6 +161,18 @@ export function Analysis({
             ? '请先填写问题。'
             : ''
 
+  function currentAnalysis() {
+    return buildAnalysis(mode, {
+      repo: 'https://github.com/' + repo,
+      release: target?.url ?? '',
+      releaseCommit: target?.commit,
+      baseline,
+      background,
+      relationship,
+      question,
+      omitReadme,
+    })
+  }
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (reason || inFlight.current) return
@@ -164,16 +180,7 @@ export function Analysis({
     setBusy(true)
     setError('')
     try {
-      const { definition, input } = buildAnalysis(mode, {
-        repo: `https://github.com/${repo}`,
-        release: target?.url ?? '',
-        releaseCommit: target?.commit,
-        baseline,
-        background,
-        relationship,
-        question,
-        omitReadme,
-      })
+      const { definition, input } = currentAnalysis()
       const body = JSON.stringify({ definition, input })
       pending.current = await analysisSubmissionKey(body, pending.current)
       const result = await api.submit(definition, input, pending.current.key)
@@ -207,6 +214,21 @@ export function Analysis({
           <span id="analysis-action-status" role="status">
             {busy ? '正在创建分析任务…' : reason || 'Ctrl / ⌘ + Enter'}
           </span>
+          <button
+            type="button"
+            className="button secondary"
+            disabled={busy || !!reason}
+            title={reason || '带入当前资料和分析参数，编辑后另存草稿'}
+            onClick={() => {
+              try {
+                onEdit(editableAnalysis(currentAnalysis()))
+              } catch (e) {
+                setError(errorMessage(e))
+              }
+            }}
+          >
+            在编辑器中打开
+          </button>
           <button
             type="submit"
             className="button primary"

@@ -88,7 +88,16 @@ export function buildAnalysis(
         ? `https://github.com/${path}/tree/${encodedTag}`
         : url.trim()
     }
-    versionSource('release', values.release, values.releaseCommit)
+    const latest = 'https://github.com/' + repoPath + '/releases/latest'
+    if (values.release === latest && !values.releaseCommit) {
+      nodes.push(
+        source(
+          'release',
+          'https://api.github.com/repos/' + repoPath + '/releases/latest',
+        ),
+      )
+      input.release_url = latest
+    } else versionSource('release', values.release, values.releaseCommit)
     if (values.baseline)
       versionSource('baseline', values.baseline.url, values.baseline.commit)
   }
