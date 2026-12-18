@@ -7,14 +7,16 @@ import { type CanvasNode } from './graph'
 export function FlowNode({ data, selected }: NodeProps<CanvasNode>) {
   const config = data.definition
   const { Icon, label, description, type } = nodePresentation(config.type)
-  const subtitle =
-    type === 'http'
+  const subtitle = data.status
+    ? description
+    : type === 'http'
       ? config.url || '配置请求地址'
       : type === 'llm'
         ? config.model || '使用后端默认模型'
         : description
   return (
     <div
+      data-status={data.status}
       className={`flow-node ${selected ? 'selected' : ''} node-kind-${type}`}
     >
       {type !== 'start' && (
@@ -42,13 +44,27 @@ export function FlowNode({ data, selected }: NodeProps<CanvasNode>) {
           <StatusBadge status={data.status} />
         </div>
       )}
-      {type !== 'output' && (
-        <Handle
-          type="source"
-          position={Position.Right}
-          aria-label="输出连接点"
-        />
-      )}
+      {type === 'if'
+        ? (['true', 'false'] as const).map((branch, i) => (
+            <Handle
+              key={branch}
+              id={branch}
+              className={'branch-port ' + branch}
+              style={{ top: i ? '76%' : '24%' }}
+              type="source"
+              position={Position.Right}
+              aria-label={branch + ' 分支'}
+            >
+              <span>{i ? 'False' : 'True'}</span>
+            </Handle>
+          ))
+        : type !== 'output' && (
+            <Handle
+              type="source"
+              position={Position.Right}
+              aria-label="输出连接点"
+            />
+          )}
     </div>
   )
 }

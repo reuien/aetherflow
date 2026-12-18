@@ -183,6 +183,7 @@ export function useLiveRun(id: string) {
         'text_delta',
         'ATTEMPT_STARTED',
         'ATTEMPT_FAILED',
+        'NODE_SKIPPED',
         'NODE_SUCCEEDED',
         'NODE_FAILED',
         'NODE_CANCELLED',

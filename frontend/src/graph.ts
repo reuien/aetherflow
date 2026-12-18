@@ -30,6 +30,18 @@ export function readDefinition(value: unknown): Definition {
       throw new Error('depends_on 必须是字符串数组。')
     ids.add(node.id)
   }
+  for (const n of definition.nodes ?? []) {
+    if (
+      n.when !== undefined &&
+      (!n.when ||
+        !['true', 'false'].includes(n.when.branch) ||
+        !n.depends_on?.includes(n.when.node) ||
+        definition.nodes?.find((x) => x.id === n.when?.node)?.type !== 'if')
+    )
+      throw new Error(
+        n.id + ' 的 when 必须引用直接上游 IF 的 true 或 false 端口。',
+      )
+  }
   return definition
 }
 
@@ -107,12 +119,23 @@ export function arrange(
       id: `${source}-${node.id}-${index}`,
       source,
       target: node.id,
+      ...(node.when?.node === source ? branchEdge(node.when.branch) : {}),
       type: 'smoothstep',
     })),
   )
   return { nodes, edges }
 }
 
+export function branchEdge(branch: string | null | undefined): Partial<Edge> {
+  if (branch !== 'true' && branch !== 'false') return {}
+  return {
+    sourceHandle: branch,
+    label: branch === 'true' ? 'True' : 'False',
+    labelBgStyle: { fill: 'var(--card)' },
+    labelStyle: { fill: 'var(--foreground)' },
+    style: { stroke: branch === 'true' ? '#56bd91' : '#e6a364' },
+  }
+}
 export function serialize(
   base: Definition,
   nodes: CanvasNode[],
@@ -122,6 +145,18 @@ export function serialize(
     ...base,
     nodes: nodes.map((node) => {
       const definition = { ...node.data.definition, id: node.id }
+      const guard = edges.find(
+        (e) =>
+          e.target === node.id &&
+          (e.sourceHandle === 'true' || e.sourceHandle === 'false'),
+      )
+      if (
+        guard &&
+        (guard.sourceHandle === 'true' || guard.sourceHandle === 'false')
+      )
+        definition.when = { node: guard.source, branch: guard.sourceHandle }
+      else delete definition.when
+      if (!edges.some((e) => e.target === node.id)) delete definition.join
       const dependencies = edges
         .filter((edge) => edge.target === node.id)
         .map((edge) => edge.source)
@@ -154,7 +189,7 @@ export const emptyWorkflow: Definition = {
 }
 
 export const designNodes: ReadonlyArray<{
-  type: 'extract' | 'filter' | 'merge'
+  type: 'extract' | 'filter' | 'if' | 'merge'
   label: string
   hint: string
 }> = [
@@ -167,6 +202,11 @@ export const designNodes: ReadonlyArray<{
     type: 'filter',
     label: '条件过滤',
     hint: '设置 path 和 operator（exists、is_null、truthy、eq、contains、regex）；后三种还需 value。',
+  },
+  {
+    type: 'if',
+    label: '条件分支',
+    hint: '从 True 和 False 端口分别连接两条路径。',
   },
   {
     type: 'merge',
@@ -261,6 +301,11 @@ export const dataPresets: Record<string, [string, Record<string, unknown>][]> =
       ['发布版本号', { path: '/body/tag_name' }],
       ['仓库全名', { path: '/body/full_name' }],
       ['完整输出', { path: '' }],
+    ],
+    if: [
+      ['字段存在', { path: '', operator: 'exists' }],
+      ['布尔值为真', { path: '', operator: 'truthy' }],
+      ['数字大于零', { path: '', operator: 'gt', value: 0 }],
     ],
     filter: [
       ['字段存在', { path: '/value', operator: 'exists' }],

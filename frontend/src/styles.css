@@ -1270,3 +1270,70 @@ tbody tr:hover {
       box-shadow 0.13s;
   }
 }
+
+.flow-node.node-kind-if {
+  padding-right: 50px;
+}
+.flow-node .branch-port {
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  color: #56bd91;
+}
+.flow-node .branch-port.false {
+  color: #e6a364;
+}
+.branch-port span {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  font: 600 11px monospace;
+  pointer-events: none;
+}
+.flow-node[data-status='SKIPPED'] {
+  border-style: dashed;
+  opacity: 0.7;
+}
+.flow-node[data-status='SUCCESS'] {
+  border-color: #56bd91;
+}
+.flow-node[data-status='FAILED'] {
+  border-color: #ef7070;
+}
+.node-debug {
+  border-block: 1px solid var(--border);
+  padding: 9px 0;
+  overflow-wrap: anywhere;
+}
+.node-debug summary {
+  font-size: 13px;
+  cursor: pointer;
+}
+.node-debug fieldset {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  margin: 8px 0;
+  border: 0;
+  padding: 0;
+}
+.node-debug small,
+.node-debug code {
+  display: block;
+  color: var(--muted);
+  margin-top: 6px;
+}
+.node-debug textarea,
+.node-debug pre {
+  width: 100%;
+  min-width: 0;
+  max-height: 210px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.node-debug [role='alert'] {
+  color: #ef8585;
+}

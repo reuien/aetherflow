@@ -13,6 +13,7 @@ const fields: Record<string, string[]> = {
   ],
   extract: ['/value', '/found'],
   transform: ['/value', '/found'],
+  if: ['/branch', '/matched', '/value', '/reason'],
   filter: ['/matched', '/value', '/reason'],
 }
 const operators = {
@@ -34,7 +35,7 @@ export function DataNodeConfig({
   node: CanvasNode
   nodes: CanvasNode[]
   edges: Edge[]
-  type: 'extract' | 'filter' | 'merge'
+  type: 'extract' | 'filter' | 'if' | 'merge'
   update: (body: Body) => void
   connect: (ids: string[]) => void
 }) {
@@ -44,6 +45,7 @@ export function DataNodeConfig({
   const available = nodes.filter(
     (n) =>
       n.data.definition.type !== 'output' &&
+      (n.data.definition.type !== 'if' || ids.includes(n.id)) &&
       n.id !== node.id &&
       !wouldCycle(n.id, node.id, edges),
   )
@@ -154,11 +156,15 @@ export function DataNodeConfig({
         </select>
       </Field>
       {merge ? ids.map(pointer) : pointer(ids[0] ?? '')}
-      {type === 'filter' && (
+      {(type === 'filter' || type === 'if') && (
         <>
           <Field
             label="匹配条件"
-            help="未命中仍继续执行，matched 为假，value 为 null。"
+            help={
+              type === 'if'
+                ? '仅执行命中端口的路径，其余跳过。'
+                : '未命中仍继续执行，matched 为假，value 为 null。'
+            }
           >
             <select
               value={op}
@@ -166,19 +172,33 @@ export function DataNodeConfig({
                 const operator = e.target.value
                 const next: Body = { ...body, operator }
                 delete next.value
-                if (['eq', 'contains', 'regex'].includes(operator))
+                if (['gt', 'gte', 'lt', 'lte'].includes(operator))
+                  next.value = 0
+                else if (['eq', 'neq', 'contains', 'regex'].includes(operator))
                   next.value = ''
                 update(next)
               }}
             >
-              {Object.entries(operators).map(([k, v]) => (
+              {Object.entries(
+                type === 'if'
+                  ? {
+                      ...operators,
+                      neq: '不等于',
+                      gt: '大于',
+                      gte: '大于等于',
+                      lt: '小于',
+                      lte: '小于等于',
+                      empty: '为空',
+                    }
+                  : operators,
+              ).map(([k, v]) => (
                 <option key={k} value={k}>
                   {v}
                 </option>
               ))}
             </select>
           </Field>
-          {op === 'eq' && (
+          {(op === 'eq' || op === 'neq') && (
             <Field label="值类型">
               <select
                 value={body.value === null ? 'null' : typeof body.value}
@@ -206,7 +226,16 @@ export function DataNodeConfig({
               </select>
             </Field>
           )}
-          {['contains', 'regex', 'eq'].includes(op) &&
+          {[
+            'contains',
+            'regex',
+            'eq',
+            'neq',
+            'gt',
+            'gte',
+            'lt',
+            'lte',
+          ].includes(op) &&
             typeof body.value !== 'object' && (
               <Field label={op === 'regex' ? '正则表达式' : '比较值'}>
                 {typeof body.value === 'boolean' ? (
@@ -251,7 +280,7 @@ export function DataNodeConfig({
           </select>
         </Field>
       )}
-      {type !== 'filter' && (
+      {type !== 'filter' && type !== 'if' && (
         <label className="data-toggle">
           <input
             type="checkbox"

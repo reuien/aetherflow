@@ -3,12 +3,14 @@ import {
   checkInput,
   defaultInput,
   helloWorld,
+  branchExample,
   extractExample,
   repositoryExample,
   repositoryLookup,
   parameters,
 } from './workflowBasics'
 import { RunFields, StartFields } from './WorkflowFields'
+import { NodeDebug, type DebugResult } from './NodeDebug'
 import { DataNodeConfig } from './DataNodeConfig'
 import '@xyflow/react/dist/style.css'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -45,6 +47,7 @@ import {
   rememberRun,
   savePositions,
   serialize,
+  branchEdge,
   emptyWorkflow,
   designNode,
   singleStep,
@@ -186,6 +189,11 @@ const templates = [
     label: 'Hello World',
     note: '离线 · 输入名字，生成问候语并输出',
     create: helloWorld,
+  },
+  {
+    label: 'IF / ELSE 分支',
+    note: '离线 · 调整年龄，观察分支跳过与汇聚',
+    create: branchExample,
   },
   {
     label: '提取输入字段',
@@ -335,6 +343,7 @@ export function Editor({
   const node = nodes.find((n) => n.id === selected)
   const inspectorType = node && nodePresentation(node.data.definition.type)
   const design = node && designNode(node.data.definition.type)
+  const [samples, setSamples] = useState(new Map<string, DebugResult>())
   const touch = () => {
     setDirty(true)
     setValidation(undefined)
@@ -370,7 +379,7 @@ export function Editor({
               body:
                 type === 'merge'
                   ? { strategy: 'summary' }
-                  : type === 'filter'
+                  : type === 'filter' || type === 'if'
                     ? { path: '', operator: 'exists' }
                     : { path: '' },
               execution_policy: 'replay_safe',
@@ -457,6 +466,19 @@ export function Editor({
     bumpBodyRevision((x) => x + 1)
   }
   function connect(connection: Connection) {
+    if (
+      edges.some(
+        (e) =>
+          e.target === connection.target &&
+          (e.source === connection.source ||
+            (connection.sourceHandle && e.sourceHandle)),
+      )
+    ) {
+      setError(
+        '同一上游只需连接一次，每个目标最多接收一个条件端口。请先断开原连线。',
+      )
+      return
+    }
     const targetType = designNode(
       nodes.find((n) => n.id === connection.target)?.data.definition.type ?? '',
     )?.type
@@ -465,7 +487,7 @@ export function Editor({
       targetType !== 'merge' &&
       edges.some((e) => e.target === connection.target)
     ) {
-      setError('提取与过滤仅支持一路输入，请在属性面板切换上游。')
+      setError('提取、过滤与分支仅支持一路输入，请在属性面板切换上游。')
       return
     }
     if (wouldCycle(connection.source, connection.target, edges)) {
@@ -501,7 +523,16 @@ export function Editor({
       )
       bumpBodyRevision((x) => x + 1)
     }
-    setEdges((all) => addEdge({ ...connection, type: 'smoothstep' }, all))
+    setEdges((all) =>
+      addEdge(
+        {
+          ...connection,
+          ...branchEdge(connection.sourceHandle),
+          type: 'smoothstep',
+        },
+        all,
+      ),
+    )
     setError('')
     touch()
   }
@@ -578,6 +609,7 @@ export function Editor({
     }
   }
   function applyDefinition(value: Draft['definition']) {
+    setSamples(new Map())
     setError('')
     setCopied('')
     const graph = arrange(value)
@@ -1021,6 +1053,72 @@ export function Editor({
           </div>
           {node ? (
             <>
+              {edges
+                .filter((e) => e.target === node.id && e.sourceHandle)
+                .map((e) => (
+                  <Field key={e.id} label={'执行条件 · ' + e.source}>
+                    <select
+                      value={e.sourceHandle ?? ''}
+                      onChange={(event) => {
+                        const branch = event.target.value
+                        setEdges((all) =>
+                          all.map((item) =>
+                            item.id === e.id
+                              ? { ...item, ...branchEdge(branch) }
+                              : item,
+                          ),
+                        )
+                        touch()
+                      }}
+                    >
+                      <option value="true">True · 条件成立</option>
+                      <option value="false">False · 条件不成立</option>
+                    </select>
+                  </Field>
+                ))}
+              {edges.filter((e) => e.target === node.id).length > 1 && (
+                <Field
+                  label="汇聚规则"
+                  help="全部上游结束后判断。所有分支均跳过时，本节点也跳过。"
+                >
+                  <select
+                    value={node.data.definition.join ?? 'all_success'}
+                    onChange={(e) =>
+                      patch({
+                        join:
+                          e.target.value === 'selected_success'
+                            ? 'selected_success'
+                            : 'all_success',
+                      })
+                    }
+                  >
+                    <option value="all_success">严格 · 全部成功</option>
+                    <option value="selected_success">仅要求活跃分支成功</option>
+                  </select>
+                </Field>
+              )}
+              <NodeDebug
+                key={JSON.stringify([
+                  node.id,
+                  edges
+                    .filter((e) => e.target === node.id)
+                    .map((e) => e.source),
+                  jsonRevision,
+                ])}
+                id={node.id}
+                definition={serialize(base, nodes, edges)}
+                samples={samples}
+                invalid={
+                  busy ||
+                  Object.values(invalidFields).some(Boolean) ||
+                  Array.from(headerDrafts.values()).some(
+                    (d) => 'error' in validateHeaderDraft(d),
+                  )
+                }
+                remember={(result) =>
+                  setSamples((prev) => new Map(prev).set(node.id, result))
+                }
+              />
               <Field label="节点类型">
                 <input value={node.data.definition.type} readOnly />
               </Field>
@@ -1158,6 +1256,13 @@ export function Editor({
                                   source,
                                   target: node.id,
                                   sourceHandle: null,
+                                  ...branchEdge(
+                                    all.find(
+                                      (e) =>
+                                        e.target === node.id &&
+                                        e.source === source,
+                                    )?.sourceHandle,
+                                  ),
                                   targetHandle: null,
                                   type: 'smoothstep',
                                 },

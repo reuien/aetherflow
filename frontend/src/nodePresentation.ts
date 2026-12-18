@@ -4,6 +4,7 @@ import {
   Flag,
   Box,
   Funnel,
+  GitBranch,
   GitMerge,
   Globe,
   ScanText,
@@ -13,6 +14,7 @@ import { designNodes } from './graph'
 
 const dataStyles = {
   extract: { Icon: ScanText, description: '按路径取字段' },
+  if: { Icon: GitBranch, description: '按真假选择路径' },
   filter: { Icon: Funnel, description: '判断条件是否匹配' },
   merge: { Icon: GitMerge, description: '汇总多路结果' },
 }

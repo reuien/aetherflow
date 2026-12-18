@@ -1,6 +1,8 @@
 export interface WorkflowNode {
   id: string
   type: string
+  when?: { node: string; branch: 'true' | 'false' }
+  join?: 'all_success' | 'selected_success'
   depends_on?: string[]
   model?: string
   prompt?: string
@@ -82,6 +84,7 @@ export interface RunSummary {
 }
 export interface Run extends RunSummary {
   output_node_id?: string
+  topology?: WorkflowNode[]
   state: {
     status: RunStatus
     version: number

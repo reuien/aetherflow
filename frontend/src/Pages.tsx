@@ -5,7 +5,8 @@ import {
 } from './features/citations/TextReader'
 import { KnowledgeAnswer, useKnowledgeAnalysis } from './KnowledgeAnswer'
 import { knowledgeRequest } from './knowledgeLibrary'
-import { useState, useRef } from 'react'
+import { recalledDefinition } from './graph'
+import { lazy, Suspense, useState, useRef } from 'react'
 import { githubSource } from './analysisSources'
 import { useQuery, useQueries } from '@tanstack/react-query'
 import {
@@ -465,6 +466,7 @@ export function RunDetail({ id }: { id: string }) {
       <Loading />
     )
   const run = live.run
+  const topology = run?.topology ?? (run && recalledDefinition(run.id)?.nodes)
   const finalResult =
     run.output_node_id &&
     run.outputs &&
@@ -796,6 +798,17 @@ export function RunDetail({ id }: { id: string }) {
           </strong>
         </div>
       </div>
+      {topology?.length ? (
+        <section className="panel">
+          <div className="section-header">
+            <h2>执行路径</h2>
+            <small className="muted">虚线节点已跳过 · 未发起执行</small>
+          </div>
+          <Suspense fallback={<p>加载执行路径…</p>}>
+            <RunGraph nodes={topology} state={run.state?.nodes} />
+          </Suspense>
+        </section>
+      ) : null}
       <details className="panel">
         <summary>节点执行与尝试记录</summary>
         <div className="section-header">
@@ -1071,3 +1084,5 @@ export function ServiceStatus() {
     </>
   )
 }
+
+const RunGraph = lazy(() => import('./RunGraph'))

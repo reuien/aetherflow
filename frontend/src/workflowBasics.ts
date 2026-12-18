@@ -195,3 +195,55 @@ export function repositoryLookup(): Definition {
     ],
   }
 }
+
+export function branchExample(): Definition {
+  return {
+    name: 'branches',
+    nodes: [
+      {
+        id: 'input_age',
+        type: 'start',
+        body: { fields: { age: { type: 'number', default: 18 } } },
+      },
+      {
+        id: 'check',
+        type: 'if',
+        depends_on: ['input_age'],
+        body: { path: '/age', operator: 'gte', value: 18 },
+      },
+      {
+        id: 'adult',
+        type: 'template',
+        depends_on: ['check'],
+        when: { node: 'check', branch: 'true' },
+        body: { text: '已满 18 岁' },
+      },
+      {
+        id: 'welcome',
+        type: 'template',
+        depends_on: ['adult'],
+        body: { text: '{{dependencies.adult}}，可直接参加。' },
+      },
+      {
+        id: 'minor',
+        type: 'template',
+        depends_on: ['check'],
+        when: { node: 'check', branch: 'false' },
+        body: { text: '未满 18 岁，请由监护人陪同。' },
+      },
+      {
+        id: 'join',
+        type: 'merge',
+        depends_on: ['welcome', 'minor'],
+        join: 'selected_success',
+        body: { strategy: 'summary' },
+      },
+      {
+        id: 'result',
+        type: 'output',
+        depends_on: ['join'],
+        body: { fields: { decision: '{{dependencies.join}}' } },
+      },
+    ],
+  }
+}
