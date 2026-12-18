@@ -228,7 +228,9 @@ func validateCheckpoints(runID string, graph *dag.Graph, checkpoints []NodeCheck
 
 func decideResume(status workflowruntime.NodeStatus, policy workflow.ExecutionPolicy, dependenciesPreserved bool) (ResumeDecision, string) {
 	switch status {
-	case workflowruntime.NodeSuccess, workflowruntime.NodeSkipped:
+	case workflowruntime.NodeSkipped:
+		return ResumePreserve, "branch skipped without execution"
+	case workflowruntime.NodeSuccess:
 		return ResumePreserve, "terminal successful result is durable"
 	case workflowruntime.NodePending, workflowruntime.NodeReady:
 		if dependenciesPreserved {

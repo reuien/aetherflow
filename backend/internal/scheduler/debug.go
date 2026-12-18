@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/reuien/aetherflow/internal/dag"
 	"github.com/reuien/aetherflow/internal/executor"
@@ -66,7 +67,7 @@ func (s *Scheduler) Debug(ctx context.Context, d workflow.Definition, in DebugIn
 	if external && !in.ConfirmExternal {
 		return nil, false, errors.New("请先确认会发起真实外部请求")
 	}
-	if n.Type == workflow.NodeTypeHTTP && n.Method != "GET" && n.Method != "HEAD" {
+	if n.Type == workflow.NodeTypeHTTP && n.Method != "" && !strings.EqualFold(n.Method, "GET") && !strings.EqualFold(n.Method, "HEAD") {
 		return nil, false, errors.New("HTTP 调试仅支持 GET 和 HEAD")
 	}
 	req := resolveInput(input, active, in.Upstream)

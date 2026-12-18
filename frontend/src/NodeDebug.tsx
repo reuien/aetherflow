@@ -54,6 +54,9 @@ export function NodeDebug({
   const [skipped, setSkipped] = useState(() =>
     deps.filter((k) => samples.get(k)?.status === 'SKIPPED'),
   )
+  const startID = definition.nodes?.find(
+    (n) => n.type === 'start' && deps.includes(n.id),
+  )?.id
   function upstreamText() {
     return JSON.stringify(
       Object.fromEntries(
@@ -71,6 +74,25 @@ export function NodeDebug({
     )
   }
   const [upstream, setUpstream] = useState(upstreamText)
+  const [manual, setManual] = useState(false)
+  function changeInput(text: string) {
+    setInput(text)
+    if (!startID || manual) return
+    try {
+      setUpstream(
+        JSON.stringify(
+          {
+            ...object(upstream, '上游输出'),
+            [startID]: object(text, '工作流输入'),
+          },
+          null,
+          2,
+        ),
+      )
+    } catch {
+      // Incomplete JSON is normal while typing. The submit handler validates it.
+    }
+  }
   const controller = useRef<AbortController | null>(null)
   const signature = JSON.stringify(node)
   useEffect(() => {
@@ -132,7 +154,7 @@ export function NodeDebug({
             className="mono"
             rows={3}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => changeInput(e.target.value)}
           />
         </label>
         {!!deps.length && (
@@ -143,15 +165,26 @@ export function NodeDebug({
                 className="mono"
                 rows={5}
                 value={upstream}
-                onChange={(e) => setUpstream(e.target.value)}
+                onChange={(e) => {
+                  setManual(true)
+                  setUpstream(e.target.value)
+                }}
               />
             </label>
+            {startID && (
+              <small>
+                {manual
+                  ? '已手动指定开始节点输出，工作流输入不会覆盖它。'
+                  : '修改工作流输入时会同步开始节点输出。'}
+              </small>
+            )}
             <button
               type="button"
               className="text-button"
               onClick={() => {
                 try {
                   setUpstream(upstreamText())
+                  setManual(false)
                   setSkipped(
                     deps.filter((k) => samples.get(k)?.status === 'SKIPPED'),
                   )
