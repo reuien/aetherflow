@@ -175,10 +175,14 @@ func New(parent context.Context, runner Runner, config Config) (*Service, error)
 }
 
 func (service *Service) Checkpoints(runID string) ([]NodeCheckpoint, error) {
+	return service.CheckpointsContext(context.WithoutCancel(service.ctx), runID)
+}
+
+func (service *Service) CheckpointsContext(parent context.Context, runID string) ([]NodeCheckpoint, error) {
 	if service.reconstructor == nil {
 		return nil, ErrReconstructionUnavailable
 	}
-	ctx, cancel := service.persistenceContext()
+	ctx, cancel := context.WithTimeout(parent, service.config.PersistenceTimeout)
 	defer cancel()
 	checkpoints, err := service.reconstructor.Checkpoints(ctx, runID)
 	if err != nil {
@@ -191,10 +195,10 @@ func (service *Service) Checkpoints(runID string) ([]NodeCheckpoint, error) {
 }
 
 func (service *Service) ResumePlan(runID string) (ResumePlan, error) {
-	return service.resumePlan(context.WithoutCancel(service.ctx), runID)
+	return service.ResumePlanContext(context.WithoutCancel(service.ctx), runID)
 }
 
-func (service *Service) resumePlan(parent context.Context, runID string) (ResumePlan, error) {
+func (service *Service) ResumePlanContext(parent context.Context, runID string) (ResumePlan, error) {
 	if service.reconstructor == nil {
 		return ResumePlan{}, ErrReconstructionUnavailable
 	}
@@ -313,8 +317,12 @@ func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
 }
 
 func (service *Service) Get(runID string) (Record, error) {
+	return service.GetContext(context.WithoutCancel(service.ctx), runID)
+}
+
+func (service *Service) GetContext(parent context.Context, runID string) (Record, error) {
 	if service.repository != nil {
-		persistenceCtx, cancelPersistence := service.persistenceContext()
+		persistenceCtx, cancelPersistence := context.WithTimeout(parent, service.config.PersistenceTimeout)
 		defer cancelPersistence()
 		run, err := service.repository.Get(persistenceCtx, runID)
 		if err != nil {
@@ -326,7 +334,7 @@ func (service *Service) Get(runID string) (Record, error) {
 	stored, exists := service.records[runID]
 	if !exists && service.config.Sessions != nil {
 		service.mu.RUnlock()
-		c, done := service.persistenceContext()
+		c, done := context.WithTimeout(parent, service.config.PersistenceTimeout)
 		defer done()
 		record, e := service.config.Sessions.ReadRun(c, runID)
 		if e != nil {

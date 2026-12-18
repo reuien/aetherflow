@@ -55,7 +55,11 @@ func (hub *eventHub) publish(event Event) {
 // Subscribe registers before the caller fetches its initial snapshot to avoid missing completion.
 // Overflow closes the subscription. Consumers must query the authoritative run on reconnect.
 func (service *Service) Subscribe(runID string) (<-chan Event, func(), error) {
-	if _, err := service.Get(runID); err != nil {
+	return service.SubscribeContext(service.ctx, runID)
+}
+
+func (service *Service) SubscribeContext(ctx context.Context, runID string) (<-chan Event, func(), error) {
+	if _, err := service.GetContext(ctx, runID); err != nil {
 		return nil, nil, err
 	}
 	hub := service.events

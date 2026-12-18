@@ -89,7 +89,7 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 	}
 	// The plan used for the claim is intentionally rebuilt after ownership is
 	// acquired. This closes the stale-plan window between validation and claim.
-	latest, err := service.resumePlan(ctx, runID)
+	latest, err := service.ResumePlanContext(ctx, runID)
 	if err != nil {
 		_ = service.releaseResumeClaim(runID, ownerID)
 		return ResumePreparation{}, err
@@ -279,7 +279,7 @@ func (service *Service) ResumePreparationContext(ctx context.Context, runID stri
 	if ctx == nil {
 		return ResumePreparation{}, errors.New("resume: context is required")
 	}
-	plan, err := service.resumePlan(ctx, runID)
+	plan, err := service.ResumePlanContext(ctx, runID)
 	if err != nil {
 		return ResumePreparation{}, err
 	}

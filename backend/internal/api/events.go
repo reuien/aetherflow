@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +13,7 @@ import (
 )
 
 type eventService interface {
-	Subscribe(string) (<-chan runservice.Event, func(), error)
+	SubscribeContext(context.Context, string) (<-chan runservice.Event, func(), error)
 	Done() <-chan struct{}
 }
 
@@ -29,13 +30,13 @@ func (handler *Handler) events(writer http.ResponseWriter, request *http.Request
 		writeError(writer, 503, errorCodeServiceUnavailable, fmt.Errorf("events unavailable"))
 		return
 	}
-	ch, unsubscribe, err := service.Subscribe(request.PathValue("id"))
+	ch, unsubscribe, err := service.SubscribeContext(request.Context(), request.PathValue("id"))
 	if err != nil {
 		handler.writeServiceError(request, writer, err)
 		return
 	}
 	defer unsubscribe()
-	record, err := handler.service.Get(request.PathValue("id"))
+	record, err := handler.getRecord(request)
 	if err != nil {
 		handler.writeServiceError(request, writer, err)
 		return
@@ -95,7 +96,7 @@ func (handler *Handler) events(writer http.ResponseWriter, request *http.Request
 				return
 			}
 		case <-poll.C:
-			record, err := handler.service.Get(request.PathValue("id"))
+			record, err := handler.getRecord(request)
 			if err != nil {
 				_ = send("subscription_closed", map[string]string{"reason": "run_unavailable"})
 				return

@@ -219,7 +219,7 @@ func (handler *Handler) submit(writer http.ResponseWriter, request *http.Request
 }
 
 func (handler *Handler) get(writer http.ResponseWriter, request *http.Request) {
-	record, err := handler.service.Get(request.PathValue("id"))
+	record, err := handler.getRecord(request)
 	if err != nil {
 		handler.writeServiceError(request, writer, err)
 		return
@@ -228,7 +228,7 @@ func (handler *Handler) get(writer http.ResponseWriter, request *http.Request) {
 }
 
 func (handler *Handler) checkpoints(writer http.ResponseWriter, request *http.Request) {
-	checkpoints, err := handler.service.Checkpoints(request.PathValue("id"))
+	checkpoints, err := handler.readCheckpoints(request)
 	if err != nil {
 		handler.writeServiceError(request, writer, err)
 		return
@@ -237,7 +237,7 @@ func (handler *Handler) checkpoints(writer http.ResponseWriter, request *http.Re
 }
 
 func (handler *Handler) resumePlan(writer http.ResponseWriter, request *http.Request) {
-	plan, err := handler.service.ResumePlan(request.PathValue("id"))
+	plan, err := handler.readPlan(request)
 	if err != nil {
 		handler.writeServiceError(request, writer, err)
 		return
@@ -376,4 +376,34 @@ func routeName(r *http.Request) string {
 	}
 	_, path, _ := strings.Cut(r.Pattern, " ")
 	return path
+}
+
+func (handler *Handler) getRecord(r *http.Request) (runservice.Record, error) {
+	id := r.PathValue("id")
+	if reader, ok := handler.service.(interface {
+		GetContext(context.Context, string) (runservice.Record, error)
+	}); ok {
+		return reader.GetContext(r.Context(), id)
+	}
+	return handler.service.Get(id)
+}
+
+func (handler *Handler) readPlan(r *http.Request) (runservice.ResumePlan, error) {
+	id := r.PathValue("id")
+	if reader, ok := handler.service.(interface {
+		ResumePlanContext(context.Context, string) (runservice.ResumePlan, error)
+	}); ok {
+		return reader.ResumePlanContext(r.Context(), id)
+	}
+	return handler.service.ResumePlan(id)
+}
+
+func (handler *Handler) readCheckpoints(r *http.Request) ([]runservice.NodeCheckpoint, error) {
+	id := r.PathValue("id")
+	if reader, ok := handler.service.(interface {
+		CheckpointsContext(context.Context, string) ([]runservice.NodeCheckpoint, error)
+	}); ok {
+		return reader.CheckpointsContext(r.Context(), id)
+	}
+	return handler.service.Checkpoints(id)
 }
