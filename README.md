@@ -1,146 +1,106 @@
 # AetherFlow
 
-**English** | [简体中文](README.zh-CN.md)
+**English** · [简体中文](README.zh-CN.md)
 
-AetherFlow is an execution platform for AI workflows. It validates workflow definitions, compiles them into directed acyclic graphs (DAGs), and runs HTTP and model nodes through a bounded scheduler. It also provides run history, node checkpoints, and recovery capabilities.
+[![CI](https://github.com/reuien/aetherflow/actions/workflows/verify.yml/badge.svg)](https://github.com/reuien/aetherflow/actions/workflows/verify.yml)
 
-The project is **under development and validation**. It runs locally and includes an initial visual workbench, but access control, multi-tenancy, integrated deployment, and end-to-end validation with a real model are not yet complete for public commercial use.
+**AetherFlow is a developer workbench for researching public GitHub repositories and evaluating upgrades.** Pick a repository, compare release notes, and trace a recommendation back to the material behind it. The same Go workflow engine powers the built-in analyses and your own visual DAGs.
 
-## Current capabilities
+[Quick start](#quick-start) · [First workflow](#first-workflow) · [Storage](#storage) · [API](#api) · [Deployment](#deployment)
 
-- **Define and execute workflows:** parse JSON/YAML, validate nodes and dependencies, compile DAGs, and execute nodes concurrently according to their dependencies.
-- **Connect external services:** call public services through HTTP nodes and use the currently integrated DeepSeek executor through the AI Gateway.
-- **Manage execution:** limit concurrency and queue capacity; support timeouts, bounded retries, cancellation, submission idempotency keys, and model token usage tracking.
-- **Persist and recover:** optionally store runs, node checkpoints, and drafts in PostgreSQL; inspect recovery plans and request recovery subject to safety policies.
-- **Use the workbench:** edit DAGs by dragging nodes and connections, configure nodes, save and validate drafts, run workflows, and inspect history and results.
-- **Analyze technical changes:** provide public GitHub repository and Release links to generate a preliminary analysis based on repository metadata, README, and release notes. End-to-end validation with a real model is still pending.
+| What you want to know | Where to start |
+| --- | --- |
+| What does this project do, and where might it fit? | **开源项目调研** uses repository metadata and the README. |
+| What should we test before upgrading? | **版本更新分析** compares a target release with an optional baseline. Add your usage context to narrow the review. |
+| Does the project document a specific capability? | **项目资料问答** answers a focused question about the selected repository. |
+| What have we already learned? | **知识库** searches saved material and notes across projects. Narrow the scope to a repository or a single document. |
 
-Only **HTTP and LLM** executors are registered in the standard deployment. Other node types named in workflow definitions are not necessarily executable.
-
-## Architecture
-
-```text
-React / TypeScript workbench
-          │  HTTP + SSE
-          ▼
-Go API → workflow service → parsing, validation, DAG compilation
-                             │
-                             ▼
-                    bounded scheduler / worker pool
-                         ├─ HTTP executor
-                         └─ AI Gateway → DeepSeek
-                             │
-                             ▼
-                    PostgreSQL (optional)
-                    runs, node checkpoints, drafts
-```
-
-Core workflow logic communicates with HTTP, database, and model adapters through interfaces. Execution currently uses a single-process model; it should not be described as a distributed workflow platform or as guaranteeing exactly-once execution.
+A tag without a release provides commit information. A two-version report compares the selected endpoints and may miss intermediate changes. Check the cited material before acting on a recommendation.
 
 ## Quick start
 
-### Requirements
+Use Go 1.26, Make, Node.js 24 and npm. Start both terminals at the repository root. You can edit and validate workflows without a model key, PostgreSQL or Redis.
 
-- Go **1.26** or a version compatible with `backend/go.mod`.
-- Node.js **20.19+ (20.x) or 22.12+**, and npm.
-- PostgreSQL is optional. Without it, state is held in memory and is lost when the process restarts.
-- DeepSeek API credentials are required only for model nodes. Health checks, draft editing, and HTTP workflows do not require a model key.
-
-Run the following commands from the repository root in two separate terminals.
-
-### 1. Start the backend
+**Terminal 1 · API**
 
 ```bash
 cd backend
-go run ./cmd/aetherflow
+make run
 ```
 
-The default address is `127.0.0.1:8080`. Check it from another terminal:
+**Terminal 2 · Workbench**
 
 ```bash
-curl http://127.0.0.1:8080/healthz
-curl http://127.0.0.1:8080/readyz
-```
-
-`healthz` indicates process liveness; `readyz` indicates whether the service can safely accept work. If the port is occupied, check the existing process or start on another port with `AETHERFLOW_ADDRESS=127.0.0.1:18080 go run ./cmd/aetherflow` and update the frontend proxy accordingly.
-
-### 2. Start the frontend
-
-```bash
+curl -fsS http://127.0.0.1:18088/readyz
 cd frontend
 npm ci
-npm run dev
+AETHERFLOW_API_TARGET=http://127.0.0.1:18088 npm run dev
 ```
 
-Open <http://127.0.0.1:5173>. The development server proxies `/v1`, `/healthz`, and `/readyz` to `http://127.0.0.1:8080` by default. If the backend uses another address, set `AETHERFLOW_API_TARGET` in `frontend/.env.local`, for example:
+Open [the workbench](http://127.0.0.1:5173/#/analysis). The UI is currently in Chinese. The readiness check should return `{"status":"ready"}`.
 
-```dotenv
-AETHERFLOW_API_TARGET=http://127.0.0.1:18080
-```
+**Why specify the port?** The [Makefile](backend/Makefile) starts the API on `18088` and enables loopback-only development access. Vite otherwise targets `8080`. Save the target in `frontend/.env.local` to reuse it. For hot reload, replace `make run` with `make hot` (Python 3 required).
 
-Restart the frontend development server after changing it. See [frontend/README.md](frontend/README.md) for frontend installation and build details.
+### Try a repository analysis
 
-### 3. Use the workbench
+1. Set `DEEPSEEK_API_KEY` in the backend environment and restart it. Keep credentials out of frontend variables and workflow definitions.
+2. Paste `https://github.com/etcd-io/etcd` into **项目资料分析**. Choose **版本更新分析** and pick a release.
+3. Add a concrete question under **分析上下文**, such as “We use the Go client and watch API. Which behaviors should we regression-test?” Select **开始分析**.
+4. Open **执行记录** to check source coverage, inspect citations and download the report as Markdown, PDF, HTML, JSON or DOCX.
 
-The current interface is in Chinese:
+If the optional README fetch fails after retries, the workflow can still use the other available sources. Missing required repository data or a model failure can still stop the run.
 
-1. Open **工作流** (Workflows) and select **新建工作流** (New workflow).
-2. Add or drag HTTP and model nodes. Drag from a node's right connector to another node's left connector to create a dependency.
-3. Select a node to configure it; deselect nodes to edit the workflow name and description. Use **编辑定义 JSON** (Edit definition JSON) for advanced input bindings and recovery policies.
-4. Save and select **校验** (Validate). Once valid, execute the workflow and inspect node states and results under **执行记录** (Run history).
+## First workflow
 
-Configure backend model credentials before executing model nodes. Draft updates use version checks; a conflict is shown when the draft has changed elsewhere so it is not silently overwritten.
-
-### 4. Optional: analyze a technical change
-
-Open **技术分析** (Technical analysis) and provide:
-
-- A public GitHub repository URL for the project.
-- A public GitHub Release URL, for example `https://github.com/dbos-inc/dbos-transact-golang/releases/tag/v1.9.0`.
-- The relationship between the component and the project, and relevant project context or questions.
-
-The workflow fetches repository metadata, the README, and the specified Release, then uses a model to generate a report. The run details page displays the retrieved sources and report text.
-
-Analysis currently covers **public GitHub repository metadata, a README, and one Release**. It does not read source code or private repositories, and does not automatically crawl arbitrary web pages. The repository must have a README. Model output is preliminary and should be checked against the original sources; individual facts are not automatically verified. GitHub API limits apply, and model calls incur usage.
-
-## Configuration
-
-The backend reads `backend/config/aetherflow.local.yaml` by default; this file is ignored by Git. Configuration precedence is defaults → local YAML → environment variables. Do not put real secrets in workflow definitions, frontend configuration, or the repository.
-
-Configure the model with environment variables:
+**No model key required.** This example fetches a public GitHub repository, extracts its full name, checks it and merges both results. It requires outbound HTTPS access to the GitHub API. Run it from a third terminal with the local API running.
 
 ```bash
-cd backend
-export DEEPSEEK_API_KEY='set-your-key-locally'
-# Optional overrides:
-# export DEEPSEEK_ENDPOINT='your-chat-completions-endpoint'
-# export DEEPSEEK_MODEL='your-model-name'
-go run ./cmd/aetherflow
+curl -sS http://127.0.0.1:18088/v1/runs \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: etcd-repo-check-v1' \
+  -d '{
+    "workflow": {
+      "name": "etcd_review",
+      "nodes": [
+        {"id":"repo","type":"http","method":"GET","url":"https://api.github.com/repos/etcd-io/etcd"},
+        {"id":"name","type":"extract","depends_on":["repo"],"body":{"path":"/body/full_name"}},
+        {"id":"check","type":"filter","depends_on":["name"],"body":{"path":"/value","operator":"eq","value":"etcd-io/etcd"}},
+        {"id":"summary","type":"merge","depends_on":["name","check"],"body":{"strategy":"summary","paths":{"name":"/value","check":"/matched"}}}
+      ]
+    },
+    "input": {}
+  }'
 ```
 
-The standard configuration targets DeepSeek. Other services that claim Chat Completions compatibility still require validation of their request, response, and streaming behavior. Do not paste real credentials into documentation or chat.
-
-With PostgreSQL configured, drafts and run records survive process restarts, and database migrations run when the service starts:
+A first submission returns `202 Accepted`. Copy `run.id` into the command below. Once the run succeeds, `outputs.summary` should contain `{"name":"etcd-io/etcd","check":true}`. Reuse the same key to retrieve the same run within its retention window. Change the key for a new run.
 
 ```bash
-cd backend
-export AETHERFLOW_DATABASE_URL='postgres://user:password@127.0.0.1:5432/database?sslmode=disable'
-go run ./cmd/aetherflow
+curl -sS http://127.0.0.1:18088/v1/runs/REPLACE_WITH_RUN_ID
 ```
 
-The connection string is a format example. Configure access, permissions, and backups for your environment. **Without a database, state exists only in memory.**
+Prefer the canvas? Open **工作流 → 新建工作流**. Start blank or select a template. Choose upstream fields visually or edit the JSON definition. Save, validate and run the draft.
 
-To create a local YAML configuration readable only by its owner:
+| Node | Behavior |
+| --- | --- |
+| `http` | Calls a public HTTP(S) endpoint and returns status, filtered headers and body. |
+| `extract` | Reads one upstream output using JSON Pointer. `allow_missing` permits missing values. |
+| `filter` | Returns `matched`, `reason` and `value`. A non-match does not skip downstream nodes. |
+| `merge` | Selects fields per dependency and groups by node ID, merges objects or concatenates lists. |
+| `llm` | Sends context to DeepSeek through the AI gateway. Model calls may incur charges. |
 
-```bash
-mkdir -p backend/config
-touch backend/config/aetherflow.local.yaml
-chmod 600 backend/config/aetherflow.local.yaml
-```
+## Storage
 
-See [backend/internal/app/config.go](backend/internal/app/config.go) for supported fields and defaults. Optional model quota settings include RPM, TPM, maximum output tokens, and waiting time; these are not monetary spending limits.
+| Mode | What survives a restart |
+| --- | --- |
+| `make run` without storage URLs | The browser retains knowledge documents, notes and local chat history in IndexedDB. Server drafts and runs are in memory. |
+| `make sessions` | Starts [Redis](backend/compose.sessions.yaml) with Docker Compose and a hot-reloading backend. Redis stores chats and run snapshots. Drafts still require PostgreSQL for durability. |
+| `AETHERFLOW_DATABASE_URL` | PostgreSQL stores drafts, runs and node checkpoints. When Redis is also configured, PostgreSQL remains authoritative for execution. |
 
-## API overview
+**Recovery.** Redis-only execution allows one writer per workspace. Terminal snapshots are journaled locally before Redis confirmation. Keep `AETHERFLOW_REPAIR_DIR` on durable storage and reuse the same Redis address, database and workspace when restarting. Interrupted work may require manual review. PostgreSQL recovery execution is opt-in and subject to replay-safety checks.
+
+**Knowledge privacy.** Document search runs in the browser. Model-backed answers send the question and selected excerpts to the provider. Redis chat synchronization can also store these excerpts. Clearing browser storage can remove the credential needed to reopen a conversation.
+
+## API
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -153,128 +113,42 @@ See [backend/internal/app/config.go](backend/internal/app/config.go) for support
 | GET | `/v1/runs/{id}/events` | Subscribe to live SSE events |
 | GET | `/v1/runs/{id}/checkpoints` | Read node checkpoints |
 | GET / POST | `/v1/runs/{id}/resume-plan`, `/v1/runs/{id}/resume` | Inspect a recovery plan / request recovery |
+| GET / PUT / DELETE | `/v1/sessions/chat/{id}` | Read, sync or clear a Redis conversation |
 
-Draft creation and run submission require an `Idempotency-Key`. Draft updates and deletions require a version, for example `If-Match: "1"`; a stale version returns `412`. Lists support `limit` and `cursor`; run history also supports `status` and `workflow` filters.
+Draft creation and run submission require an `Idempotency-Key`. Draft updates and deletions require a version, for example `If-Match: "1"`. A stale version returns `412`. Lists support `limit` and `cursor`. Run history also supports `status` and `workflow` filters.
 
-### API example: create and validate a draft
+SSE delivers live events only. After a disconnect, fetch the run again to confirm its final state. Chat requests require a separate `X-Session-Key`. Keep the version and generation returned by the server when syncing to avoid overwriting newer messages.
 
-This draft contains an HTTP node. **Creating and validating it makes no external request and requires no model key**:
+## Deployment
 
-```bash
-curl -X POST http://127.0.0.1:8080/v1/workflows \
-  -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: draft-demo-001' \
-  -d '{"name":"HTTP example","definition":{"name":"http_demo","nodes":[{"id":"fetch","type":"http","method":"GET","url":"https://example.com","timeout":"30s"}]}}'
-```
-
-Copy the draft `id` from the response and validate it. A valid definition returns `valid: true`:
+**One shared workspace.** The standalone binary requires authentication by default. Unauthenticated access requires both a loopback listener and explicit `AETHERFLOW_LOCAL_ACCESS=true`. Use a random token of at least 32 characters for deployment. This example starts only the backend.
 
 ```bash
-curl -X POST http://127.0.0.1:8080/v1/workflows/REPLACE_WITH_DRAFT_ID/validate
-```
-
-### API example: submit an HTTP workflow
-
-This example calls a public HTTPS address without using a model. Execution requires access to that address and a DNS result permitted by the backend's public-network restrictions. It may fail behind some proxies or restricted networks even when the draft validates:
-
-```bash
-curl -X POST http://127.0.0.1:8080/v1/runs \
-  -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: http-demo-001' \
-  -d '{
-    "workflow": {
-      "name": "http_demo",
-      "nodes": [
-        {"id": "fetch", "type": "http", "method": "GET", "url": "https://example.com", "timeout": "30s"}
-      ]
-    },
-    "input": {}
-  }'
-```
-
-A successful first submission returns `202 Accepted` and a run object. Query it using `run.id` from the response:
-
-```bash
-curl http://127.0.0.1:8080/v1/runs/REPLACE_WITH_RUN_ID
-```
-
-Repeating the same request with the same idempotency key returns the existing run; using that key with different content causes a conflict. Use a new key to create a separate run.
-
-## Recovery, events, and security boundaries
-
-- **Recovery:** inspect a persisted run's recovery plan. Recovery execution is disabled by default; setting `AETHERFLOW_RESUME_EXECUTION_ENABLED=true` still requires node execution-policy and idempotency checks. External calls are not assumed to be exactly-once, and startup does not automatically replay all external calls.
-- **Quota deferral:** when model quota is enabled, deferral information can be persisted in checkpoints. The current scheduler still waits on a timer while the run is active; a database-backed suspension queue is not yet implemented. Recovery remains subject to safety policies and execution time limits.
-- **Live events:** SSE text is a transient preview for the current subscription and is neither persisted nor replayed. Query run details for authoritative state after disconnecting; fragments from failed attempts are not final results.
-- **Network:** HTTP nodes restrict loopback, private, and other non-public destinations by default. Only change backend network configuration for trusted workflows that require internal access.
-- **Access control:** the API has no built-in user authentication or TLS, and the frontend has no login or tenant isolation. The default is local-only. A network deployment needs trusted access control and TLS termination; do not expose the service directly to the public internet.
-- **Persisted data:** run inputs, node outputs, and errors may contain business data. Avoid putting secrets that should not be persisted in inputs or HTTP headers, and manage access and backups for the deployment.
-
-## Docker and deployment status
-
-The repository provides a **backend image**:
-
-```bash
+export AETHERFLOW_API_TOKEN="$(openssl rand -hex 32)"
 docker build -t aetherflow-backend ./backend
-docker run --rm -p 8080:8080 aetherflow-backend
+docker run --rm -p 127.0.0.1:8080:8080 -e AETHERFLOW_API_TOKEN aetherflow-backend
 ```
 
-The image runs as a non-root user. Use the deployment environment's secret management when supplying model or database settings; do not bake credentials into the image. The Docker configuration does not include frontend or database orchestration. Build and serve the frontend separately and proxy API and SSE requests to the backend. Disable SSE buffering and configure an adequate proxy idle timeout.
+Authenticate users at a TLS gateway. Have the gateway inject `Authorization: Bearer <token>` for all `/v1` requests, including SSE, and disable buffering for event streams. Keep the token out of Vite variables. Members share drafts and runs. Check the workspace binding when connecting PostgreSQL for the first time.
 
-## Tests and verification
+| Setting | Default and purpose |
+| --- | --- |
+| `AETHERFLOW_REQUESTS_PER_MINUTE` | 600 requests per minute, enforced per process |
+| `AETHERFLOW_CHAT_DAYS` / `AETHERFLOW_RUN_DAYS` / `AETHERFLOW_IDEMPOTENCY_DAYS` | Redis retains chats for 90 days, completed runs for 30 and idempotency records for 7 |
+| `AETHERFLOW_RESUME_EXECUTION_ENABLED` | Off by default. Execution recovery requires PostgreSQL |
+| `AETHERFLOW_SHUTDOWN_SECONDS` | 20 seconds for graceful shutdown |
 
-Run backend commands in `backend/`:
+Environment variables take precedence in the [configuration loader](backend/internal/app/config.go). The model endpoint `DEEPSEEK_ENDPOINT` requires HTTPS by default. HTTP nodes check resolved addresses and redirect targets and ignore system proxy settings.
+
+## Development checks
+
+Run from the repository root. Only set `AETHERFLOW_TEST_DATABASE_URL` to a disposable database. Integration tests drop tables.
 
 ```bash
-cd backend
-go test ./...
-go vet ./...
-go test -race ./...
+(cd backend && go test ./... && go vet ./... && go test -race ./...)
+(cd frontend && npm ci && npm run format:check && npm run build)
 ```
-
-PostgreSQL integration tests are skipped when `AETHERFLOW_TEST_DATABASE_URL` is unset. Database tests drop test tables: **never point them at a database containing real data**. [verify-local.sh](backend/scripts/verify-local.sh) creates an isolated temporary PostgreSQL cluster and runs the full checks plus process-level verification with a fake model; it requires local PostgreSQL tools and Python 3.
-
-Run frontend commands in `frontend/`:
-
-```bash
-cd frontend
-npm run typecheck
-npm run build
-npm run format:check
-```
-
-The repository does not currently define a frontend unit-test script. These commands check types, build, and formatting; they do not establish complete frontend test coverage. GitHub Actions currently runs Go tests, `go vet`, race checks, and PostgreSQL integration tests, but does not yet include frontend checks.
-
-## Repository layout
-
-```text
-AetherFlow/
-├── backend/
-│   ├── cmd/aetherflow/          service entry point
-│   ├── internal/workflow/       definitions, parsing, validation
-│   ├── internal/dag/            DAG compilation
-│   ├── internal/scheduler/      scheduling and bounded worker pool
-│   ├── internal/runtime/        run and node state
-│   ├── internal/executor/       HTTP and model executors
-│   ├── internal/runservice/     run lifecycle and recovery
-│   ├── internal/persistence/    PostgreSQL, migrations, sqlc queries
-│   ├── internal/api/            HTTP API and SSE
-│   └── Dockerfile               backend image
-├── frontend/                    React workbench
-├── .github/workflows/           backend CI
-├── README.md                    English documentation
-└── README.zh-CN.md              Chinese documentation
-```
-
-`docs/` is a local directory for design and verification notes. It is ignored by Git and will not be present in a fresh clone.
-
-## Current limitations
-
-- No built-in user authentication, tenant isolation, or formal release process.
-- No unified production deployment configuration for the frontend, backend, and database.
-- Technical analysis does not read arbitrary web pages, source code, or private repositories; report evidence is not automatically verified item by item.
-- Drafts and runs do not have a durable association, and canvas coordinates are stored only in the current browser.
-- There is no completed real-model end-to-end acceptance result; local microbenchmarks should not be presented as production throughput.
 
 ## License
 
-No open-source license has been selected. Contact the project owner before using, copying, or distributing the project.
+This repository has no open-source license. Contact the owner before using, copying or distributing the code.
