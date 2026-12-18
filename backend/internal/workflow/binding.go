@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -65,6 +66,12 @@ func resolveFieldPath(value any, path []string) (any, bool) {
 			return nil, false
 		}
 		switch current.Kind() {
+		case reflect.Slice, reflect.Array:
+			i, err := strconv.Atoi(field)
+			if err != nil || i < 0 || i >= current.Len() {
+				return nil, false
+			}
+			current = current.Index(i)
 		case reflect.Map:
 			if current.Type().Key().Kind() != reflect.String {
 				return nil, false

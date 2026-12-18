@@ -78,17 +78,18 @@ type SubmitRequest struct {
 }
 
 type Record struct {
-	ID          string                    `json:"id"`
-	Workflow    string                    `json:"workflow"`
-	Status      workflowruntime.RunStatus `json:"status"`
-	State       workflowruntime.Snapshot  `json:"state"`
-	Outputs     map[string]any            `json:"outputs,omitempty"`
-	Usage       executor.Usage            `json:"usage"`
-	NodeUsage   map[string]executor.Usage `json:"node_usage,omitempty"`
-	Error       string                    `json:"error,omitempty"`
-	CreatedAt   time.Time                 `json:"created_at"`
-	StartedAt   *time.Time                `json:"started_at,omitempty"`
-	CompletedAt *time.Time                `json:"completed_at,omitempty"`
+	OutputNodeID string                    `json:"output_node_id,omitempty"`
+	ID           string                    `json:"id"`
+	Workflow     string                    `json:"workflow"`
+	Status       workflowruntime.RunStatus `json:"status"`
+	State        workflowruntime.Snapshot  `json:"state"`
+	Outputs      map[string]any            `json:"outputs,omitempty"`
+	Usage        executor.Usage            `json:"usage"`
+	NodeUsage    map[string]executor.Usage `json:"node_usage,omitempty"`
+	Error        string                    `json:"error,omitempty"`
+	CreatedAt    time.Time                 `json:"created_at"`
+	StartedAt    *time.Time                `json:"started_at,omitempty"`
+	CompletedAt  *time.Time                `json:"completed_at,omitempty"`
 }
 
 type storedRecord struct {
@@ -228,9 +229,11 @@ func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
 	if request.IdempotencyKey == "" {
 		return Record{}, false, ErrIdempotencyRequired
 	}
-	if err := workflow.ValidateInput(request.Definition, request.Input); err != nil {
+	normalized, err := workflow.PrepareInput(request.Definition, request.Input)
+	if err != nil {
 		return Record{}, false, err
 	}
+	request.Input = normalized
 	fingerprint, err := requestFingerprint(request)
 	if err != nil {
 		return Record{}, false, err
@@ -267,7 +270,7 @@ func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
 	runID := service.config.IDGenerator()
 	now := time.Now().UTC()
 	record := Record{
-		ID: runID, Workflow: request.Definition.Name, Status: workflowruntime.RunPending,
+		ID: runID, OutputNodeID: request.Definition.OutputID(), Workflow: request.Definition.Name, Status: workflowruntime.RunPending,
 		State: workflowruntime.Snapshot{Status: workflowruntime.RunPending, Nodes: pendingNodeSnapshots(request.Definition)}, CreatedAt: now,
 		Outputs: map[string]any{}, NodeUsage: map[string]executor.Usage{},
 	}

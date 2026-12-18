@@ -123,6 +123,17 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 		return RunResult{}, errors.New("scheduler: graph is required")
 	}
 
+	for _, id := range graph.Roots() {
+		n, _ := graph.Node(id)
+		if n.Type == workflow.NodeTypeStart {
+			var err error
+			inputs, err = workflow.ApplyDefaults(n, inputs)
+			if err != nil {
+				return RunResult{}, err
+			}
+			break
+		}
+	}
 	if resume != nil && resume.Snapshot.Status != workflowruntime.RunRunning {
 		resume.Snapshot.Status = workflowruntime.RunRunning
 	}
@@ -662,6 +673,11 @@ func bindNodeRequest(runID string, request *executor.Request) error {
 	if err != nil {
 		return err
 	}
+	node, err := workflow.ResolveVariables(request.Node, request.WorkflowInput, request.DependencyOutputs)
+	if err != nil {
+		return err
+	}
+	request.Node = node
 	request.Inputs = inputs
 	if runID != "" {
 		request.IdempotencyKey = workflow.StableNodeExecutionKey(runID, request.Node.ID, 0)

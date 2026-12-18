@@ -48,7 +48,7 @@ func (validationErrors InputValidationErrors) Is(target error) bool {
 }
 
 // ValidateInput checks runtime values against a workflow's declared input contract.
-func ValidateInput(definition Definition, input map[string]any) error {
+func validateInput(definition Definition, input map[string]any) error {
 	fields := make([]string, 0, len(definition.Input))
 	for field := range definition.Input {
 		fields = append(fields, field)

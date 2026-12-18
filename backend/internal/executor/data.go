@@ -13,7 +13,7 @@ import (
 )
 
 func RegisterDataNodes(r *Registry) error {
-	for _, t := range []workflow.NodeType{workflow.NodeTypeExtract, workflow.NodeTypeTransform, workflow.NodeTypeFilter, workflow.NodeTypeMerge} {
+	for _, t := range []workflow.NodeType{workflow.NodeTypeStart, workflow.NodeTypeTemplate, workflow.NodeTypeOutput, workflow.NodeTypeExtract, workflow.NodeTypeTransform, workflow.NodeTypeFilter, workflow.NodeTypeMerge} {
 		if err := r.Register(t, ExecutorFunc(executeData)); err != nil {
 			return err
 		}
@@ -26,6 +26,14 @@ func executeData(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	n := req.Node
+	switch n.Type {
+	case workflow.NodeTypeStart:
+		return Result{Output: req.WorkflowInput}, nil
+	case workflow.NodeTypeTemplate:
+		return Result{Output: n.Body["text"]}, nil
+	case workflow.NodeTypeOutput:
+		return Result{Output: n.Body["fields"]}, nil
+	}
 	if issues := workflow.ValidateDataNode(n); len(issues) > 0 {
 		return Result{}, issues[0]
 	}

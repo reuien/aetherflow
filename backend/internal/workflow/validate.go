@@ -59,7 +59,7 @@ func (validationErrors ValidationErrors) Is(target error) bool {
 
 // Validate checks whether a parsed definition is safe to pass to the DAG compiler.
 func Validate(definition Definition) error {
-	validationErrors := make(ValidationErrors, 0)
+	schema, validationErrors := validateBasics(definition)
 	if definition.Name == "" {
 		validationErrors = append(validationErrors, ValidationError{Code: CodeRequired, Field: "name"})
 	}
@@ -148,7 +148,7 @@ func Validate(definition Definition) error {
 			}
 			if binding.From == "" {
 				validationErrors = append(validationErrors, ValidationError{Code: CodeRequired, NodeID: node.ID, Field: field + ".from"})
-			} else if !validBindingSource(binding.From, definition.Input, seenDependencies) {
+			} else if !validBindingSource(binding.From, schema, seenDependencies) {
 				validationErrors = append(validationErrors, ValidationError{Code: CodeInvalid, NodeID: node.ID, Field: field + ".from", Value: binding.From})
 			}
 			if binding.Type != "" && !isSupportedInputType(binding.Type) {
@@ -159,8 +159,10 @@ func Validate(definition Definition) error {
 		if node.OptionalSource && (node.Type != NodeTypeHTTP || (node.Method != "" && !strings.EqualFold(node.Method, "GET"))) {
 			validationErrors = append(validationErrors, ValidationError{Code: CodeInvalid, NodeID: node.ID, Field: "optional_source", Value: "requires HTTP GET"})
 		}
-		if IsDataNode(node.Type) {
-			validationErrors = append(validationErrors, ValidateDataNode(node)...)
+		if checked, err := (&renderer{node: node, schema: schema}).render(); err != nil {
+			validationErrors = append(validationErrors, err.(ValidationErrors)...)
+		} else if IsDataNode(node.Type) {
+			validationErrors = append(validationErrors, ValidateDataNode(checked)...)
 		}
 		if node.Timeout < 0 {
 			validationErrors = append(validationErrors, ValidationError{Code: CodeInvalid, NodeID: node.ID, Field: "timeout"})
@@ -232,7 +234,7 @@ func isSupportedInputType(inputType string) bool {
 
 func isSupportedNodeType(nodeType NodeType) bool {
 	switch nodeType {
-	case NodeTypeExtract, NodeTypeTransform, NodeTypeFilter, NodeTypeMerge, NodeTypeLLM, NodeTypeHTTP, NodeTypeTool, NodeTypeMCP, NodeTypeCode, NodeTypeCondition, NodeTypeAggregate:
+	case NodeTypeStart, NodeTypeTemplate, NodeTypeOutput, NodeTypeExtract, NodeTypeTransform, NodeTypeFilter, NodeTypeMerge, NodeTypeLLM, NodeTypeHTTP, NodeTypeTool, NodeTypeMCP, NodeTypeCode, NodeTypeCondition, NodeTypeAggregate:
 		return true
 	default:
 		return false
