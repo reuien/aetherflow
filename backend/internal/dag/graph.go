@@ -46,6 +46,10 @@ func (graph *Graph) TopologicalOrder() []string {
 }
 
 func cloneNode(node workflow.Node) workflow.Node {
+	if node.When != nil {
+		w := *node.When
+		node.When = &w
+	}
 	node.DependsOn = cloneStrings(node.DependsOn)
 	if node.Inputs != nil {
 		inputs := make(map[string]workflow.InputBinding, len(node.Inputs))

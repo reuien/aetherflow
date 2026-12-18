@@ -20,7 +20,7 @@ insert into workflow_run_nodes (
 where (sqlc.arg(resume_owner)::text = '' or exists (
     select 1 from workflow_runs where id = sqlc.arg(run_id)
       and resume_owner = sqlc.arg(resume_owner) and resume_lease_until > now()
-)) and ((sqlc.arg(expected_version)::bigint = 0 and sqlc.arg(status)::text in ('RUNNING', 'CANCELLED'))
+)) and ((sqlc.arg(expected_version)::bigint = 0 and sqlc.arg(status)::text in ('RUNNING', 'CANCELLED', 'SKIPPED'))
    or exists (
        select 1 from workflow_run_nodes
        where run_id = sqlc.arg(run_id) and node_id = sqlc.arg(node_id)
@@ -39,7 +39,7 @@ set status = excluded.status,
     updated_at = now()
 where workflow_run_nodes.version = sqlc.arg(expected_version)
   and (
-    (workflow_run_nodes.status in ('PENDING', 'READY') and excluded.status in ('RUNNING', 'CANCELLED'))
+    (workflow_run_nodes.status in ('PENDING', 'READY') and excluded.status in ('RUNNING', 'CANCELLED', 'SKIPPED'))
     or (workflow_run_nodes.quota_deadline is not null and excluded.status = 'FAILED') or
     (workflow_run_nodes.status = 'RUNNING' and excluded.status in ('RETRYING', 'SUCCESS', 'FAILED', 'CANCELLED')) or
     (workflow_run_nodes.status = 'RETRYING' and excluded.status in ('RUNNING', 'FAILED', 'CANCELLED'))

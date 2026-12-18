@@ -79,9 +79,11 @@ func Validate(definition Definition) error {
 		}
 	}
 
+	nodeTypes := make(map[string]NodeType, len(definition.Nodes))
 	knownNodeIDs := make(map[string]struct{}, len(definition.Nodes))
 	for _, node := range definition.Nodes {
 		if node.ID != "" {
+			nodeTypes[node.ID] = node.Type
 			knownNodeIDs[node.ID] = struct{}{}
 		}
 	}
@@ -135,6 +137,7 @@ func Validate(definition Definition) error {
 			}
 		}
 
+		validationErrors = append(validationErrors, validateBranch(node, nodeTypes)...)
 		bindingNames := make([]string, 0, len(node.Inputs))
 		for name := range node.Inputs {
 			bindingNames = append(bindingNames, name)
@@ -234,7 +237,7 @@ func isSupportedInputType(inputType string) bool {
 
 func isSupportedNodeType(nodeType NodeType) bool {
 	switch nodeType {
-	case NodeTypeStart, NodeTypeTemplate, NodeTypeOutput, NodeTypeExtract, NodeTypeTransform, NodeTypeFilter, NodeTypeMerge, NodeTypeLLM, NodeTypeHTTP, NodeTypeTool, NodeTypeMCP, NodeTypeCode, NodeTypeCondition, NodeTypeAggregate:
+	case NodeTypeIf, NodeTypeStart, NodeTypeTemplate, NodeTypeOutput, NodeTypeExtract, NodeTypeTransform, NodeTypeFilter, NodeTypeMerge, NodeTypeLLM, NodeTypeHTTP, NodeTypeTool, NodeTypeMCP, NodeTypeCode, NodeTypeCondition, NodeTypeAggregate:
 		return true
 	default:
 		return false

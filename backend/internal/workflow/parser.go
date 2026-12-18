@@ -64,6 +64,8 @@ type definitionDocument struct {
 }
 
 type nodeDocument struct {
+	When *Condition `json:"when,omitempty" yaml:"when,omitempty"`
+	Join string     `json:"join,omitempty" yaml:"join,omitempty"`
 	// Legacy editor annotation. Executable data-node configuration lives in body.
 	DesignParameter   string                          `json:"design_parameter,omitempty" yaml:"design_parameter,omitempty"`
 	ID                string                          `json:"id" yaml:"id"`
@@ -117,7 +119,7 @@ func (document definitionDocument) definition() (Definition, error) {
 			bindings[name] = InputBinding{From: binding.From, Type: binding.Type}
 		}
 		definition.Nodes = append(definition.Nodes, Node{
-			ID:           rawNode.ID,
+			ID: rawNode.ID, When: rawNode.When, Join: rawNode.Join,
 			Type:         rawNode.Type,
 			DependsOn:    rawNode.DependsOn,
 			Inputs:       bindings,

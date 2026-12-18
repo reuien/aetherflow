@@ -17,7 +17,7 @@ const (
 
 func IsDataNode(t NodeType) bool {
 	switch t {
-	case NodeTypeExtract, NodeTypeTransform, NodeTypeFilter, NodeTypeMerge:
+	case NodeTypeIf, NodeTypeExtract, NodeTypeTransform, NodeTypeFilter, NodeTypeMerge:
 		return true
 	}
 	return false
@@ -30,7 +30,7 @@ func ValidateDataNode(n Node) []ValidationError {
 		issues = append(issues, ValidationError{Code: CodeInvalid, NodeID: n.ID, Field: field, Value: detail})
 	}
 	if len(n.DependsOn) == 0 || (n.Type != NodeTypeMerge && len(n.DependsOn) != 1) {
-		invalid("depends_on", "extract/filter require exactly one dependency; merge requires at least one")
+		invalid("depends_on", "extract/filter/if require exactly one dependency; merge requires at least one")
 	}
 	if len(n.Inputs) != 0 {
 		invalid("inputs", "data nodes read direct dependency outputs")
@@ -73,11 +73,25 @@ func ValidateDataNode(n Node) []ValidationError {
 	if !validPointer(n.Body["path"]) {
 		invalid("body.path", "expected a JSON Pointer (empty string selects the root)")
 	}
-	if n.Type != NodeTypeFilter {
+	if n.Type != NodeTypeFilter && n.Type != NodeTypeIf {
 		optional("allow_missing")
 		return issues
 	}
 	operator, _ := n.Body["operator"].(string)
+	if n.Type == NodeTypeIf {
+		switch operator {
+		case "empty":
+			return issues
+		case "gt", "lt", "gte", "lte":
+			v := n.Body["value"]
+			if v == nil || !isNumber(v) {
+				invalid("body.value", "expected a number")
+			}
+			return issues
+		case "neq":
+			operator = "eq"
+		}
+	}
 	switch operator {
 	case "exists", "is_null", "truthy":
 	case "eq":
@@ -106,4 +120,9 @@ var badPointerEscape = regexp.MustCompile(`~(?:[^01]|$)`)
 func validPointer(raw any) bool {
 	path, ok := raw.(string)
 	return ok && len(path) <= 1024 && (path == "" || strings.HasPrefix(path, "/")) && !badPointerEscape.MatchString(path)
+}
+
+func numericOperator(value any) bool {
+	op, _ := value.(string)
+	return slices.Contains([]string{"gt", "lt", "gte", "lte"}, op)
 }

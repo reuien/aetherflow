@@ -273,6 +273,10 @@ if not terminal then
  if not parent or cjson.decode(parent).completed_at then return 0 end
 elseif terminal~='0' then return 0 end
 local old=redis.call('HGET',KEYS[2],ARGV[1])
+if ARGV[6]=='SKIPPED' and old and old~=ARGV[2] then
+ local state=cjson.decode(old).Status
+ if state~='PENDING' and state~='READY' then return 0 end
+end
 if old then
  if old==ARGV[2] then return 1 end
  local prior=cjson.decode(old)
@@ -290,7 +294,7 @@ func (m *Manager) SaveNode(ctx context.Context, event rt.RuntimeEvent) error {
 		return err
 	}
 	key := m.runKey(event.RunID)
-	ok, err := saveNode.Run(ctx, m.db, []string{key, key + ":nodes", m.prefix + "writer"}, event.NodeID, b, event.ExpectedVersion, m.owner, m.policy.RunDays*86400).Int()
+	ok, err := saveNode.Run(ctx, m.db, []string{key, key + ":nodes", m.prefix + "writer"}, event.NodeID, b, event.ExpectedVersion, m.owner, m.policy.RunDays*86400, string(event.Status)).Int()
 	if err == nil && ok != 1 {
 		return runservice.ErrVersionConflict
 	}

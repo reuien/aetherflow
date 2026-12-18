@@ -41,6 +41,9 @@ func (r *renderer) lookup(field, key string) (any, error) {
 		}
 	}
 	if r.schema != nil {
+		if r.node.Type == NodeTypeIf && field == "body.value" && numericOperator(r.node.Body["operator"]) {
+			return 0, nil
+		}
 		return "", nil
 	}
 	v, ok := r.resolver.resolve(source, parts[1:])

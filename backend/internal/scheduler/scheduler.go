@@ -181,6 +181,7 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 	}
 
 	initialNodes := state.Snapshot().Nodes
+	skipped := make(map[string]bool)
 	ready := make([]string, 0, graph.Len())
 	completed := 0
 	var delayed []quotaDelay
@@ -190,6 +191,10 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 	}
 	for _, nodeID := range graph.TopologicalOrder() {
 		status := initialNodes[nodeID].Status
+		if status == workflowruntime.NodeSkipped {
+			skipped[nodeID] = true
+			delete(results.outputs, nodeID)
+		}
 		if status == workflowruntime.NodeSuccess || status == workflowruntime.NodeSkipped {
 			completed++
 			for _, dependentID := range graph.Dependents(nodeID) {
@@ -235,6 +240,20 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 			}
 		}
 	}
+	// Both successful and skipped nodes settle one dependency exactly once.
+	complete := func(nodeID string) error {
+		completed++
+		for _, dependentID := range graph.Dependents(nodeID) {
+			remainingDependencies[dependentID]--
+			if remainingDependencies[dependentID] == 0 {
+				if err := state.TransitionNode(dependentID, workflowruntime.NodeReady); err != nil {
+					return err
+				}
+				ready = append(ready, dependentID)
+			}
+		}
+		return nil
+	}
 	inFlight := 0
 	waitingRetries := 0
 
@@ -246,14 +265,37 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 		for len(ready) > 0 && inFlight < scheduler.config.MaxParallelism {
 			nodeID := ready[0]
 			ready = ready[1:]
-			resolvedInput := resolveInput(inputs, graph.Dependencies(nodeID), results.outputs)
+			node, _ := graph.Node(nodeID)
+			active, selected, err := workflow.SelectedDependencies(node, results.outputs, skipped)
+			if err != nil {
+				return failRun(state, results, err)
+			}
+			if !selected {
+				if ctx.Err() != nil {
+					return cancelRun(context.WithoutCancel(ctx), runID, state, results, ctx.Err(), sink, checkpointVersions, checkpointAttempts)
+				}
+				now := time.Now().UTC()
+				if err := emitNodeEvent(ctx, sink, checkpointVersions, workflowruntime.RuntimeEvent{
+					Type: workflowruntime.EventNodeSkipped, Status: workflowruntime.NodeSkipped, RunID: runID, NodeID: nodeID, CompletedAt: &now,
+				}); err != nil {
+					return failRun(state, results, err)
+				}
+				if err := state.TransitionNode(nodeID, workflowruntime.NodeSkipped); err != nil {
+					return failRun(state, results, err)
+				}
+				skipped[nodeID] = true
+				if err := complete(nodeID); err != nil {
+					return failRun(state, results, err)
+				}
+				continue
+			}
+			resolvedInput := resolveInput(inputs, active, results.outputs)
 			deadline := quotaDeadlines[nodeID]
 			if !deadline.IsZero() && !time.Now().Before(deadline) {
 				return expireQuota(ctx, runID, nodeID, state, results, sink, checkpointVersions, checkpointAttempts)
 			}
 			var prepared *executor.PreparedAttempt
 			if scheduler.config.QuotaWait > 0 {
-				node, _ := graph.Node(nodeID)
 				if prepare := scheduler.registry.Admission(node.Type); prepare != nil {
 					resolvedInput.Node = node
 					if err := bindNodeRequest(runID, &resolvedInput); err != nil {
@@ -422,15 +464,8 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 			results.outputs[event.nodeID] = event.completion.Result.Output
 			results.nodeUsage[event.nodeID] = event.completion.Result.Usage
 			addUsage(&results.usage, event.completion.Result.Usage)
-			completed++
-			for _, dependentID := range graph.Dependents(event.nodeID) {
-				remainingDependencies[dependentID]--
-				if remainingDependencies[dependentID] == 0 {
-					if err := state.TransitionNode(dependentID, workflowruntime.NodeReady); err != nil {
-						return failRun(state, results, err)
-					}
-					ready = append(ready, dependentID)
-				}
+			if err := complete(event.nodeID); err != nil {
+				return failRun(state, results, err)
 			}
 		}
 	}

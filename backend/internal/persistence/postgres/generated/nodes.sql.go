@@ -105,7 +105,7 @@ insert into workflow_run_nodes (
 where ($10::text = '' or exists (
     select 1 from workflow_runs where id = $1
       and resume_owner = $10 and resume_lease_until > now()
-)) and (($11::bigint = 0 and $3::text in ('RUNNING', 'CANCELLED'))
+)) and (($11::bigint = 0 and $3::text in ('RUNNING', 'CANCELLED', 'SKIPPED'))
    or exists (
        select 1 from workflow_run_nodes
        where run_id = $1 and node_id = $2
@@ -124,7 +124,7 @@ set status = excluded.status,
     updated_at = now()
 where workflow_run_nodes.version = $11
   and (
-    (workflow_run_nodes.status in ('PENDING', 'READY') and excluded.status in ('RUNNING', 'CANCELLED'))
+    (workflow_run_nodes.status in ('PENDING', 'READY') and excluded.status in ('RUNNING', 'CANCELLED', 'SKIPPED'))
     or (workflow_run_nodes.quota_deadline is not null and excluded.status = 'FAILED') or
     (workflow_run_nodes.status = 'RUNNING' and excluded.status in ('RETRYING', 'SUCCESS', 'FAILED', 'CANCELLED')) or
     (workflow_run_nodes.status = 'RETRYING' and excluded.status in ('RUNNING', 'FAILED', 'CANCELLED'))

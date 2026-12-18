@@ -181,7 +181,7 @@ func (reconstructor *Reconstructor) Plan(ctx context.Context, runID string) (Res
 		status := workflowruntime.NodePending
 		if exists {
 			status = checkpoint.Status
-			if status == workflowruntime.NodeSuccess || status == workflowruntime.NodeSkipped {
+			if status == workflowruntime.NodeSuccess {
 				plan.CompletedOutputs[nodeID] = cloneValue(checkpoint.Output)
 			}
 		}

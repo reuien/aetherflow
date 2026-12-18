@@ -63,6 +63,8 @@ func validCheckpointEvent(eventType workflowruntime.EventType, status workflowru
 		return status == workflowruntime.NodeRunning
 	case workflowruntime.EventAttemptFailed:
 		return status == workflowruntime.NodeRetrying
+	case workflowruntime.EventNodeSkipped:
+		return status == workflowruntime.NodeSkipped
 	case workflowruntime.EventNodeSucceeded:
 		return status == workflowruntime.NodeSuccess
 	case workflowruntime.EventNodeFailed:

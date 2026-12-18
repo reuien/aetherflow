@@ -15,6 +15,7 @@ const (
 	EventQuotaExpired   EventType = "QUOTA_EXPIRED"
 	EventAttemptStarted EventType = "ATTEMPT_STARTED"
 	EventAttemptFailed  EventType = "ATTEMPT_FAILED"
+	EventNodeSkipped    EventType = "NODE_SKIPPED"
 	EventNodeSucceeded  EventType = "NODE_SUCCEEDED"
 	EventNodeFailed     EventType = "NODE_FAILED"
 	EventNodeCancelled  EventType = "NODE_CANCELLED"

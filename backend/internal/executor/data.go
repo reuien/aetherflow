@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,7 +14,7 @@ import (
 )
 
 func RegisterDataNodes(r *Registry) error {
-	for _, t := range []workflow.NodeType{workflow.NodeTypeStart, workflow.NodeTypeTemplate, workflow.NodeTypeOutput, workflow.NodeTypeExtract, workflow.NodeTypeTransform, workflow.NodeTypeFilter, workflow.NodeTypeMerge} {
+	for _, t := range []workflow.NodeType{workflow.NodeTypeIf, workflow.NodeTypeStart, workflow.NodeTypeTemplate, workflow.NodeTypeOutput, workflow.NodeTypeExtract, workflow.NodeTypeTransform, workflow.NodeTypeFilter, workflow.NodeTypeMerge} {
 		if err := r.Register(t, ExecutorFunc(executeData)); err != nil {
 			return err
 		}
@@ -49,7 +50,7 @@ func executeData(ctx context.Context, req Request) (Result, error) {
 			return Result{}, err
 		}
 	}
-	if n.Type != workflow.NodeTypeFilter {
+	if n.Type != workflow.NodeTypeFilter && n.Type != workflow.NodeTypeIf {
 		allow, _ := n.Body["allow_missing"].(bool)
 		if !present && !allow {
 			return Result{}, fmt.Errorf("node %q: path %q not found", n.ID, path)
@@ -66,7 +67,26 @@ func executeData(ctx context.Context, req Request) (Result, error) {
 			matched = value == nil
 		case "truthy":
 			matched, _ = value.(bool)
-		case "eq":
+		case "empty":
+			switch x := value.(type) {
+			case nil:
+				matched = true
+			case string:
+				matched = x == ""
+			case []any:
+				matched = len(x) == 0
+			case map[string]any:
+				matched = len(x) == 0
+			}
+		case "gt", "gte", "lt", "lte":
+			a, ok := decimal(value)
+			b, valid := decimal(n.Body["value"])
+			if !ok || !valid {
+				return Result{}, fmt.Errorf("node %q: numeric comparison requires numbers", n.ID)
+			}
+			cmp := a.Cmp(b)
+			matched = op == "gt" && cmp > 0 || op == "gte" && cmp >= 0 || op == "lt" && cmp < 0 || op == "lte" && cmp <= 0
+		case "eq", "neq":
 			left, err := json.Marshal(value)
 			if err != nil {
 				return Result{}, err
@@ -76,6 +96,16 @@ func executeData(ctx context.Context, req Request) (Result, error) {
 				return Result{}, err
 			}
 			matched = bytes.Equal(left, right)
+			if n.Type == workflow.NodeTypeIf {
+				if a, ok := decimal(value); ok {
+					if b, valid := decimal(n.Body["value"]); valid {
+						matched = a.Cmp(b) == 0
+					}
+				}
+				if op == "neq" {
+					matched = !matched
+				}
+			}
 		case "contains", "regex":
 			input, ok := value.(string)
 			if !ok {
@@ -94,6 +124,9 @@ func executeData(ctx context.Context, req Request) (Result, error) {
 		reason = "missing"
 	} else if matched {
 		reason = "matched"
+	}
+	if n.Type == workflow.NodeTypeIf {
+		return Result{Output: map[string]any{"branch": strconv.FormatBool(matched), "matched": matched, "reason": reason, "value": value}}, nil
 	}
 	if !matched {
 		value = nil
@@ -155,6 +188,9 @@ func mergeData(ctx context.Context, req Request) (Result, error) {
 			return Result{}, err
 		}
 		value, ok := req.DependencyOutputs[id]
+		if !ok && req.Node.Join == workflow.SelectedSuccess {
+			continue
+		}
 		path, _ := paths[id].(string)
 		if ok && path != "" {
 			var err error
@@ -207,4 +243,24 @@ func mergeData(ctx context.Context, req Request) (Result, error) {
 		return Result{Output: items}, nil
 	}
 	return Result{Output: result}, nil
+}
+
+// Bound precision and exponent before comparing JSON numbers, including int64 IDs.
+func decimal(value any) (*big.Rat, bool) {
+	switch value.(type) {
+	case json.Number, float64, float32, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+	default:
+		return nil, false
+	}
+	raw := fmt.Sprint(value)
+	if len(raw) > 1024 {
+		return nil, false
+	}
+	if i := strings.IndexAny(raw, "eE"); i >= 0 {
+		exp, e := strconv.Atoi(raw[i+1:])
+		if e != nil || exp > 1024 || exp < -1024 {
+			return nil, false
+		}
+	}
+	return new(big.Rat).SetString(raw)
 }
