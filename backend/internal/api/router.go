@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/reuien/aetherflow/internal/runservice"
+	"github.com/reuien/aetherflow/internal/safelog"
 	"github.com/reuien/aetherflow/internal/workflow"
 	"github.com/reuien/aetherflow/internal/workflowcatalog"
 )
@@ -361,7 +362,7 @@ func decodeStrictJSON(writer http.ResponseWriter, request *http.Request, maximum
 }
 
 func writeError(writer http.ResponseWriter, status int, code string, err error) {
-	writeJSON(writer, status, errorResponse{Code: code, Error: err.Error()})
+	writeJSON(writer, status, errorResponse{Code: code, Error: safelog.PublicMessage(err.Error())})
 }
 
 func writeJSON(writer http.ResponseWriter, status int, value any) {
