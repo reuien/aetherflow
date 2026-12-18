@@ -3,10 +3,13 @@ package postgres
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -16,7 +19,7 @@ const migrationLockID int64 = 0x414554484552464c
 var migrationFiles embed.FS
 
 // Migrate applies embedded SQL migrations exactly once under a database advisory lock.
-func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+func Migrate(ctx context.Context, pool *pgxpool.Pool) (result error) {
 	if pool == nil {
 		return fmt.Errorf("postgres: pool is required")
 	}
@@ -24,11 +27,27 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	if err != nil {
 		return fmt.Errorf("postgres: acquire migration connection: %w", err)
 	}
-	defer connection.Release()
+	// A timeout can leave lock acquisition ambiguous. Only reuse the session
+	// after PostgreSQL explicitly confirms release.
+	acquired := false
+	defer func() {
+		if acquired {
+			if err := unlockMigration(ctx, connection); err == nil {
+				connection.Release()
+				return
+			} else {
+				result = errors.Join(result, err)
+			}
+		}
+		raw := connection.Hijack()
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer cancel()
+		result = errors.Join(result, raw.Close(closeCtx))
+	}()
 	if _, err := connection.Exec(ctx, "select pg_advisory_lock($1)", migrationLockID); err != nil {
 		return fmt.Errorf("postgres: acquire migration lock: %w", err)
 	}
-	defer func() { _, _ = connection.Exec(context.Background(), "select pg_advisory_unlock($1)", migrationLockID) }()
+	acquired = true
 
 	if _, err := connection.Exec(ctx, `create table if not exists schema_migrations (
 version text primary key, applied_at timestamptz not null default now())`); err != nil {
@@ -58,16 +77,8 @@ version text primary key, applied_at timestamptz not null default now())`); err 
 		if err != nil {
 			return fmt.Errorf("postgres: begin migration %q: %w", entry.Name(), err)
 		}
-		if _, err := transaction.Exec(ctx, string(contents)); err != nil {
-			_ = transaction.Rollback(ctx)
-			return fmt.Errorf("postgres: apply migration %q: %w", entry.Name(), err)
-		}
-		if _, err := transaction.Exec(ctx, "insert into schema_migrations (version) values ($1)", entry.Name()); err != nil {
-			_ = transaction.Rollback(ctx)
-			return fmt.Errorf("postgres: record migration %q: %w", entry.Name(), err)
-		}
-		if err := transaction.Commit(ctx); err != nil {
-			return fmt.Errorf("postgres: commit migration %q: %w", entry.Name(), err)
+		if err := applyMigration(ctx, transaction, entry.Name(), string(contents)); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -79,4 +90,41 @@ func migrationApplied(ctx context.Context, connection *pgxpool.Conn, version str
 		return false, fmt.Errorf("postgres: inspect migration %q: %w", version, err)
 	}
 	return applied, nil
+}
+
+const cleanupTimeout = 2 * time.Second
+
+func unlockMigration(parent context.Context, conn interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), cleanupTimeout)
+	defer cancel()
+	var released bool
+	if err := conn.QueryRow(ctx, "select pg_advisory_unlock($1)", migrationLockID).Scan(&released); err != nil {
+		return fmt.Errorf("postgres: unlock migration: %w", err)
+	}
+	if !released {
+		return errors.New("postgres: migration lock was not held")
+	}
+	return nil
+}
+
+func applyMigration(ctx context.Context, tx pgx.Tx, version, sql string) (result error) {
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		defer cancel()
+		if err := tx.Rollback(cleanup); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+			result = errors.Join(result, fmt.Errorf("postgres: rollback migration %q: %w", version, err))
+		}
+	}()
+	if _, err := tx.Exec(ctx, sql); err != nil {
+		return fmt.Errorf("postgres: apply migration %q: %w", version, err)
+	}
+	if _, err := tx.Exec(ctx, "insert into schema_migrations (version) values ($1)", version); err != nil {
+		return fmt.Errorf("postgres: record migration %q: %w", version, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("postgres: commit migration %q: %w", version, err)
+	}
+	return nil
 }
