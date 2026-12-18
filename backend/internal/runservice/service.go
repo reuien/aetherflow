@@ -78,6 +78,7 @@ type SubmitRequest struct {
 }
 
 type Record struct {
+	Topology     []TopologyNode            `json:"topology,omitempty"`
 	OutputNodeID string                    `json:"output_node_id,omitempty"`
 	ID           string                    `json:"id"`
 	Workflow     string                    `json:"workflow"`
@@ -270,7 +271,7 @@ func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
 	runID := service.config.IDGenerator()
 	now := time.Now().UTC()
 	record := Record{
-		ID: runID, OutputNodeID: request.Definition.OutputID(), Workflow: request.Definition.Name, Status: workflowruntime.RunPending,
+		Topology: Topology(request.Definition), ID: runID, OutputNodeID: request.Definition.OutputID(), Workflow: request.Definition.Name, Status: workflowruntime.RunPending,
 		State: workflowruntime.Snapshot{Status: workflowruntime.RunPending, Nodes: pendingNodeSnapshots(request.Definition)}, CreatedAt: now,
 		Outputs: map[string]any{}, NodeUsage: map[string]executor.Usage{},
 	}
@@ -660,6 +661,7 @@ func randomID() string {
 }
 
 func cloneRecord(record Record) Record {
+	record.Topology = cloneTopology(record.Topology)
 	record.Outputs = cloneMap(record.Outputs)
 	record.State.Nodes = cloneNodes(record.State.Nodes)
 	record.NodeUsage = cloneUsage(record.NodeUsage)

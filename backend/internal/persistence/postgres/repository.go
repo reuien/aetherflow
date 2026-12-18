@@ -350,6 +350,7 @@ func decodeRun(row postgresql.WorkflowRun) (runservice.PersistedRun, error) {
 			return runservice.PersistedRun{}, fmt.Errorf("postgres: decode run %q: %w", row.ID, err)
 		}
 	}
+	run.Record.Topology = runservice.Topology(run.Definition)
 	run.Record.OutputNodeID = run.Definition.OutputID()
 	return run, nil
 }
