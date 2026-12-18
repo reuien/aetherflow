@@ -186,11 +186,15 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (result error)
 	if err != nil {
 		return err
 	}
-	stages = append(stages, closeStage{"runs", func(context.Context) error {
-		runService.Close()
-		httpNodeClient.CloseIdleConnections()
-		providerClient.CloseIdleConnections()
-		return nil
+	stages = append(stages, closeStage{"runs", func(closeCtx context.Context) error {
+		defer httpNodeClient.CloseIdleConnections()
+		defer providerClient.CloseIdleConnections()
+		err := runService.CloseContext(closeCtx)
+		if err != nil {
+			stats := runService.Stats()
+			logger.Warn("workflow drain incomplete", "active_runs", stats.ActiveRuns, "executing_runs", stats.ExecutingRuns, "queued_runs", stats.QueuedRuns, "resume_preparations", stats.ResumePreparations)
+		}
+		return err
 	}})
 
 	catalog, err := workflowcatalog.New(draftRepository, workflowcatalog.Config{

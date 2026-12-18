@@ -15,17 +15,22 @@ type closeStage struct {
 // Close in reverse registration order. Reserve a share of the remaining
 // budget for subsequent dependencies, including on partial startup failures.
 func shutdown(logger *slog.Logger, budget time.Duration, stages []closeStage) error {
-	deadline := time.Now().Add(budget)
+	started := time.Now()
+	deadline := started.Add(budget)
 	var result error
 	for i := len(stages) - 1; i >= 0; i-- {
 		stage := stages[i]
 		start := time.Now()
-		remaining := time.Until(deadline)
+		remaining := deadline.Sub(start)
 		allowance := remaining / time.Duration(i+1)
 		if i > 0 && (stage.name == "http" || stage.name == "runs") {
 			allowance = remaining / 2
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), allowance)
+		stageDeadline := start.Add(allowance)
+		if remaining <= 0 {
+			stageDeadline = deadline
+		}
+		ctx, cancel := context.WithDeadline(context.Background(), stageDeadline)
 		done := make(chan error, 1)
 		go func() { done <- stage.close(ctx) }()
 		var err error
@@ -42,6 +47,10 @@ func shutdown(logger *slog.Logger, budget time.Duration, stages []closeStage) er
 		} else {
 			logger.Info("shutdown stage completed", "stage", stage.name, "duration_ms", elapsed)
 		}
+	}
+	if !time.Now().Before(deadline) {
+		logger.Error("shutdown budget exhausted", "budget_ms", budget.Milliseconds(), "duration_ms", time.Since(started).Milliseconds())
+		result = errors.Join(result, context.DeadlineExceeded)
 	}
 	return result
 }

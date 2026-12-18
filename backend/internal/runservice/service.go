@@ -123,6 +123,7 @@ type Service struct {
 	order       []string
 	wg          sync.WaitGroup
 	closeOnce   sync.Once
+	drained     chan struct{}
 }
 
 func New(parent context.Context, runner Runner, config Config) (*Service, error) {
@@ -381,12 +382,30 @@ func (service *Service) Cancel(runID string) error {
 }
 
 func (service *Service) Close() {
+	_ = service.CloseContext(context.Background())
+}
+
+// CloseContext cancels execution once. Repeated callers share one drain
+// signal, but each caller controls how long it waits for durable cleanup.
+func (service *Service) CloseContext(ctx context.Context) error {
 	service.closeOnce.Do(func() {
-		service.submitMu.Lock()
+		service.drained = make(chan struct{})
 		service.cancel()
-		service.submitMu.Unlock()
-		service.wg.Wait()
+		go func() {
+			// Cross the admission barrier before Wait: an in-flight submit or
+			// resume may still register work after the cancellation above.
+			service.submitMu.Lock()
+			service.submitMu.Unlock()
+			service.wg.Wait()
+			close(service.drained)
+		}()
 	})
+	select {
+	case <-service.drained:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (service *Service) startExecution(ctx context.Context, stored *storedRecord, graph *dag.Graph, input map[string]any) {
