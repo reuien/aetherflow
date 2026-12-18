@@ -194,7 +194,7 @@ func Validate(definition Definition) error {
 
 func validBindingSource(source string, workflowInput map[string]string, dependencies map[string]struct{}) bool {
 	parts := strings.Split(source, ".")
-	if len(parts) >= 2 && parts[0] == "workflow" {
+	if len(parts) >= 2 && (parts[0] == "workflow" || parts[0] == "input") {
 		_, declared := workflowInput[parts[1]]
 		return declared && nonEmptyPath(parts[1:])
 	}

@@ -1,7 +1,9 @@
 package workflow
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"reflect"
 	"sort"
 	"strconv"
@@ -35,18 +37,19 @@ func ResolveNodeInputs(node Node, workflowInput, dependencyOutputs map[string]an
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	var resolver fieldResolver
 	resolved := make(map[string]any, len(names))
 	for _, name := range names {
 		binding := node.Inputs[name]
 		parts := strings.Split(binding.From, ".")
 		var current any
 		var path []string
-		if parts[0] == "workflow" {
+		if parts[0] == "workflow" || parts[0] == "input" {
 			current, path = workflowInput, parts[1:]
 		} else {
 			current, path = dependencyOutputs, parts[1:]
 		}
-		value, ok := resolveFieldPath(current, path)
+		value, ok := resolver.resolve(current, path)
 		if !ok || value == nil {
 			return nil, BindingError{NodeID: node.ID, Input: name, Source: binding.From, Missing: true}
 		}
@@ -58,12 +61,47 @@ func ResolveNodeInputs(node Node, workflowInput, dependencyOutputs map[string]an
 	return resolved, nil
 }
 
-func resolveFieldPath(value any, path []string) (any, bool) {
+// HTTP body remains a string when bound as a whole. Decode it only when
+// descending into JSON, once per binding pass, without changing stored output.
+type fieldResolver struct {
+	bodies       map[string]any
+	decodedBytes int
+}
+
+func (r *fieldResolver) body(raw string) (any, bool) {
+	if cached, ok := r.bodies[raw]; ok {
+		return cached, true
+	}
+	if len(raw) > (8<<20)-r.decodedBytes {
+		return nil, false
+	}
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	var decoded any
+	if decoder.Decode(&decoded) != nil || decoder.Decode(new(any)) != io.EOF {
+		return nil, false
+	}
+	if r.bodies == nil {
+		r.bodies = make(map[string]any)
+	}
+	r.decodedBytes += len(raw)
+	r.bodies[raw] = decoded
+	return decoded, true
+}
+
+func (r *fieldResolver) resolve(value any, path []string) (any, bool) {
 	current := reflect.ValueOf(value)
-	for _, field := range path {
+	for index, field := range path {
 		current = bindingTarget(current)
 		if !current.IsValid() {
 			return nil, false
+		}
+		if current.Kind() == reflect.String && index > 0 && path[index-1] == "body" {
+			decoded, ok := r.body(current.String())
+			if !ok {
+				return nil, false
+			}
+			current = reflect.ValueOf(decoded)
 		}
 		switch current.Kind() {
 		case reflect.Slice, reflect.Array:

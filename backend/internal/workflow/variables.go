@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"encoding/json"
-
 	"maps"
 	"net/url"
 	"regexp"
@@ -15,6 +14,7 @@ var reference = regexp.MustCompile(`^(input|workflow|dependencies)\.[a-zA-Z0-9_-
 var variableStart = regexp.MustCompile(`\{\{\s*(input|workflow|dependencies)\.`)
 
 type renderer struct {
+	resolver        fieldResolver
 	node            Node
 	schema          map[string]string // non-nil for static validation
 	input, upstream map[string]any
@@ -43,7 +43,7 @@ func (r *renderer) lookup(field, key string) (any, error) {
 	if r.schema != nil {
 		return "", nil
 	}
-	v, ok := resolveFieldPath(source, parts[1:])
+	v, ok := r.resolver.resolve(source, parts[1:])
 	if !ok || v == nil {
 		return nil, r.problem(field, "missing variable: "+key)
 	}

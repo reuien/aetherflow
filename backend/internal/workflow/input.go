@@ -47,7 +47,7 @@ func (validationErrors InputValidationErrors) Is(target error) bool {
 	return target == ErrInvalidInput
 }
 
-// ValidateInput checks runtime values against a workflow's declared input contract.
+// validateInput checks the required legacy fields and rejects unknown inputs.
 func validateInput(definition Definition, input map[string]any) error {
 	fields := make([]string, 0, len(definition.Input))
 	for field := range definition.Input {
