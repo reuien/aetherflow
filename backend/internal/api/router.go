@@ -14,6 +14,7 @@ import (
 
 	"github.com/reuien/aetherflow/internal/runservice"
 	"github.com/reuien/aetherflow/internal/safelog"
+	"github.com/reuien/aetherflow/internal/scheduler"
 	"github.com/reuien/aetherflow/internal/workflow"
 	"github.com/reuien/aetherflow/internal/workflowcatalog"
 )
@@ -29,6 +30,7 @@ type RunService interface {
 }
 
 type Config struct {
+	Debugger        *scheduler.Scheduler
 	Sessions        ConversationStore
 	Catalog         *workflowcatalog.Service
 	Readiness       func(context.Context) error
@@ -37,6 +39,8 @@ type Config struct {
 }
 
 type Handler struct {
+	debugger        *scheduler.Scheduler
+	debugSlots      chan struct{}
 	sessions        ConversationStore
 	catalog         *workflowcatalog.Service
 	readiness       func(context.Context) error
@@ -140,7 +144,7 @@ func New(service RunService, config Config) (*Handler, error) {
 	if config.Logger == nil {
 		config.Logger = slog.Default()
 	}
-	handler := &Handler{sessions: config.Sessions, catalog: config.Catalog, readiness: config.Readiness, service: service, maxRequestBytes: config.MaxRequestBytes, logger: config.Logger}
+	handler := &Handler{debugger: config.Debugger, debugSlots: make(chan struct{}, 2), sessions: config.Sessions, catalog: config.Catalog, readiness: config.Readiness, service: service, maxRequestBytes: config.MaxRequestBytes, logger: config.Logger}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", handler.overview)
 	mux.HandleFunc("GET /healthz", handler.health)
@@ -151,6 +155,7 @@ func New(service RunService, config Config) (*Handler, error) {
 	}
 	mux.HandleFunc("POST /v1/runs", handler.submit)
 	mux.HandleFunc("GET /v1/runs", handler.listRuns)
+	mux.HandleFunc("POST /v1/workflows/debug", handler.debugNode)
 	mux.HandleFunc("POST /v1/workflows", handler.createWorkflow)
 	mux.HandleFunc("GET /v1/workflows", handler.listWorkflows)
 	mux.HandleFunc("GET /v1/workflows/{id}", handler.getWorkflow)

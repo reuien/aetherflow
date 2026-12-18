@@ -203,7 +203,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (result error)
 	if err != nil {
 		return err
 	}
-	handler, err := api.New(runService, api.Config{Sessions: chatStore, Catalog: catalog, Readiness: func(probe context.Context) error {
+	handler, err := api.New(runService, api.Config{Debugger: runScheduler, Sessions: chatStore, Catalog: catalog, Readiness: func(probe context.Context) error {
 		if err := runService.Ready(probe); err != nil {
 			return err
 		}

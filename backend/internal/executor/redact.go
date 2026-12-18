@@ -123,3 +123,17 @@ func (e transportFailure) Error() string {
 }
 
 var networkDiagnostics = []string{"fake_ip_disabled", "fake_ip_domain_denied", "fake_ip_invalid_host", "trusted_dns_timeout", "trusted_dns_failed", "trusted_dns_empty", "trusted_dns_blocked"}
+
+// DebugPreview applies the HTTP credential policy to a detached JSON copy.
+func DebugPreview(v any) (json.RawMessage, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	const limit = 512 << 10
+	if len(raw) > limit {
+		return nil, ErrResponseTooLarge
+	}
+	safe, err := cleanBody(raw, limit)
+	return json.RawMessage(safe), err
+}
