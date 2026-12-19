@@ -115,7 +115,7 @@ func (scheduler *Scheduler) RunWithResume(ctx context.Context, runID string, gra
 	return scheduler.runWithEvents(ctx, runID, graph, inputs, sink, &resume)
 }
 
-func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, graph *dag.Graph, inputs map[string]any, sink workflowruntime.RuntimeEventSink, resume *ResumeState) (RunResult, error) {
+func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, graph *dag.Graph, inputs map[string]any, sink workflowruntime.RuntimeEventSink, resume *ResumeState) (out RunResult, failure error) {
 	if ctx == nil {
 		return RunResult{}, errors.New("scheduler: context is required")
 	}
@@ -227,6 +227,32 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 	var checkpointVersions map[string]int64
 	var startedAt map[string]time.Time
 	var checkpointAttempts map[string][]workflowruntime.Attempt
+	defer func() {
+		for id, attempts := range checkpointAttempts {
+			v, ok := out.State.Nodes[id]
+			if !ok || len(attempts) == 0 {
+				continue
+			}
+			if attempts[len(attempts)-1].Status == workflowruntime.NodeRunning && v.Status != workflowruntime.NodeRunning {
+				continue
+			}
+			v.Attempts = cloneAttempts(attempts)
+			out.State.Nodes[id] = v
+		}
+		if failure != nil {
+			var ne NodeExecutionError
+			var n workflow.Node
+			if errors.As(failure, &ne) {
+				n, _ = graph.Node(ne.NodeID)
+			}
+			out.State.Diagnostic = Diagnose(failure, n, runID)
+			if v := out.State.Nodes[n.ID]; len(v.Attempts) > 0 && !errors.Is(failure, ErrCheckpoint) {
+				if d := v.Attempts[len(v.Attempts)-1].Diagnostic; d != nil {
+					out.State.Diagnostic = d
+				}
+			}
+		}
+	}()
 	if sink != nil {
 		checkpointVersions = make(map[string]int64, graph.Len())
 		startedAt = make(map[string]time.Time, graph.Len())
@@ -353,7 +379,7 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 				if errors.Is(err, ErrCheckpoint) {
 					return failRun(state, results, err)
 				}
-				return failNode(ctx, runID, state, results, nodeID, err, executor.Result{}, sink, checkpointVersions, checkpointAttempts, startedAt[nodeID])
+				return failNode(ctx, runID, state, results, nodeID, err, &workflowruntime.Diagnostic{Code: "INPUT_BINDING", Stage: "bind", Message: "输入绑定失败", Hint: "检查输入变量与直接上游字段"}, executor.Result{}, sink, checkpointVersions, checkpointAttempts, startedAt[nodeID])
 			}
 			if lateStart != nil {
 				delete(resume.LateStarts, nodeID)
@@ -417,13 +443,15 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 				}
 				node, _ := graph.Node(event.nodeID)
 				attemptCount := state.AttemptCount(event.nodeID)
-				if executor.IsRetryable(event.completion.Err) && attemptCount < maxAttempts(node.Retry.MaxAttempts) {
+				diagnosis := Diagnose(event.completion.Err, node, runID)
+				if diagnosis.Retryable && attemptCount < maxAttempts(node.Retry.MaxAttempts) {
 					if err := state.TransitionNode(event.nodeID, workflowruntime.NodeRetrying); err != nil {
 						return failRun(state, results, err)
 					}
 					if sink != nil {
 						completedAt := time.Now().UTC()
 						attempts := completeCheckpointAttempt(checkpointAttempts[event.nodeID], workflowruntime.NodeFailed, event.completion.Err.Error(), completedAt)
+						attempts[len(attempts)-1].Diagnostic = diagnosis
 						checkpointAttempts[event.nodeID] = attempts
 						if err := emitNodeEvent(ctx, sink, checkpointVersions, workflowruntime.RuntimeEvent{
 							Type: workflowruntime.EventAttemptFailed, RunID: runID, NodeID: event.nodeID,
@@ -435,12 +463,12 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 						}
 					}
 					waitingRetries++
-					scheduleRetry(runCtx, event.nodeID, node.Retry.Backoff, events)
+					scheduleRetry(runCtx, event.nodeID, retryDelay(node.Retry.Backoff, attemptCount), events)
 					continue
 				}
 				fallback, ok := executor.SourceFallback(node, event.completion.Err)
 				if !ok {
-					return failNode(ctx, runID, state, results, event.nodeID, event.completion.Err, event.completion.Result, sink, checkpointVersions, checkpointAttempts, startedAt[event.nodeID])
+					return failNode(ctx, runID, state, results, event.nodeID, event.completion.Err, diagnosis, event.completion.Result, sink, checkpointVersions, checkpointAttempts, startedAt[event.nodeID])
 				}
 				event.completion.Result = fallback
 			}
@@ -512,7 +540,7 @@ func (scheduler *Scheduler) dispatch(
 		attempts := cloneAttempts(checkpointAttempts[nodeID])
 		if !resuming || len(attempts) == 0 || (attempts[len(attempts)-1].Trigger != workflowruntime.AttemptResume || attempts[len(attempts)-1].Status != workflowruntime.NodeRunning) {
 			attempts = append(attempts, workflowruntime.Attempt{
-				Number: len(attempts) + 1, Status: workflowruntime.NodeRunning, StartedAt: &started,
+				Trigger: triggerFor(len(attempts)), Number: len(attempts) + 1, Status: workflowruntime.NodeRunning, StartedAt: &started,
 			})
 		}
 		checkpointAttempts[nodeID] = attempts
@@ -592,7 +620,7 @@ func maxAttempts(configured int) int {
 	if configured <= 0 {
 		return 1
 	}
-	return configured
+	return min(configured, 10)
 }
 
 func cancelRun(ctx context.Context, runID string, state *workflowruntime.State, results executionResults, cause error, sink workflowruntime.RuntimeEventSink, versions map[string]int64, durableAttempts map[string][]workflowruntime.Attempt) (RunResult, error) {
@@ -641,13 +669,16 @@ func expireQuota(ctx context.Context, runID, nodeID string, state *workflowrunti
 	return failRun(state, results, cause)
 }
 
-func failNode(ctx context.Context, runID string, state *workflowruntime.State, results executionResults, nodeID string, cause error, result executor.Result, sink workflowruntime.RuntimeEventSink, versions map[string]int64, durableAttempts map[string][]workflowruntime.Attempt, startedAt time.Time) (RunResult, error) {
+func failNode(ctx context.Context, runID string, state *workflowruntime.State, results executionResults, nodeID string, cause error, diagnosis *workflowruntime.Diagnostic, result executor.Result, sink workflowruntime.RuntimeEventSink, versions map[string]int64, durableAttempts map[string][]workflowruntime.Attempt, startedAt time.Time) (RunResult, error) {
 	if err := state.TransitionNode(nodeID, workflowruntime.NodeFailed); err != nil {
 		return failRun(state, results, errors.Join(cause, err))
 	}
 	if sink != nil {
 		completedAt := time.Now().UTC()
 		attempts := completeCheckpointAttempt(durableAttempts[nodeID], workflowruntime.NodeFailed, cause.Error(), completedAt)
+		if len(attempts) > 0 {
+			attempts[len(attempts)-1].Diagnostic = diagnosis
+		}
 		durableAttempts[nodeID] = attempts
 		if err := emitNodeEvent(ctx, sink, versions, workflowruntime.RuntimeEvent{
 			Type: workflowruntime.EventNodeFailed, RunID: runID, NodeID: nodeID,
@@ -688,7 +719,11 @@ func completeCheckpointAttempt(attempts []workflowruntime.Attempt, status workfl
 	}
 	completed[len(completed)-1].Status = status
 	completed[len(completed)-1].Error = message
-	completed[len(completed)-1].CompletedAt = &completedAt
+	last := &completed[len(completed)-1]
+	last.CompletedAt = &completedAt
+	if last.StartedAt != nil {
+		last.DurationMS = max(0, completedAt.Sub(*last.StartedAt).Milliseconds())
+	}
 	return completed
 }
 

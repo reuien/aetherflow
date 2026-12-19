@@ -2,6 +2,7 @@ package runservice
 
 import (
 	"context"
+	"github.com/reuien/aetherflow/internal/workflow"
 	"sync"
 	"time"
 
@@ -11,13 +12,16 @@ import (
 
 // Event is a transient notification, never a durable checkpoint or replay record.
 type Event struct {
-	Type    string    `json:"type"`
-	RunID   string    `json:"run_id"`
-	NodeID  string    `json:"node_id,omitempty"`
-	Attempt int       `json:"attempt,omitempty"`
-	Delta   string    `json:"delta,omitempty"`
-	Status  string    `json:"status,omitempty"`
-	Time    time.Time `json:"time"`
+	Stage      string              `json:"stage,omitempty"`
+	DurationMS int64               `json:"duration_ms,omitempty"`
+	Diagnostic *runtime.Diagnostic `json:"diagnostic,omitempty"`
+	Type       string              `json:"type"`
+	RunID      string              `json:"run_id"`
+	NodeID     string              `json:"node_id,omitempty"`
+	Attempt    int                 `json:"attempt,omitempty"`
+	Delta      string              `json:"delta,omitempty"`
+	Status     string              `json:"status,omitempty"`
+	Time       time.Time           `json:"time"`
 }
 type eventHub struct {
 	mu            sync.Mutex
@@ -94,6 +98,8 @@ func (service *Service) streamContext(ctx context.Context, runID string) context
 }
 
 type notificationSink struct {
+	workflowID  string
+	types       map[string]workflow.NodeType
 	service     *Service
 	resumeOwner string
 }
@@ -102,6 +108,7 @@ func (service *Service) eventSink() runtime.RuntimeEventSink {
 	return notificationSink{service: service}
 }
 func (sink notificationSink) Handle(ctx context.Context, event runtime.RuntimeEvent) error {
+	item := sink.trace(&event)
 	if sink.service.checkpoint != nil {
 		event.ResumeOwner = sink.resumeOwner
 		checkpointCtx, cancel := context.WithTimeout(ctx, sink.service.config.PersistenceTimeout)
@@ -118,16 +125,13 @@ func (sink notificationSink) Handle(ctx context.Context, event runtime.RuntimeEv
 		err := sessions.SaveNode(c, event)
 		stop()
 		if err != nil {
-			sink.service.config.Logger.Error("Redis node snapshot failed", "run_id", event.RunID, "node_id", event.NodeID)
+			sink.service.config.Logger.Error("Redis node snapshot failed", "run_id", event.RunID, "node_ref", reference(event.NodeID))
 			if sink.service.repository == nil {
 				return ErrPersistence
 			}
 		}
 	}
-	attempt := 0
-	if len(event.Attempts) > 0 {
-		attempt = event.Attempts[len(event.Attempts)-1].Number
-	}
-	sink.service.events.publish(Event{Type: string(event.Type), RunID: event.RunID, NodeID: event.NodeID, Attempt: attempt, Status: string(event.Status), Time: time.Now().UTC()})
+	item.Time = time.Now().UTC()
+	sink.service.events.publish(item)
 	return nil
 }

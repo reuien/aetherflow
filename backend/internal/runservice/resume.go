@@ -155,7 +155,7 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 		<-service.resumePreparations
 		preparing = false
 	}
-	result, runErr := runner.RunWithResume(service.streamContext(ctx, runID), runID, graph, persisted.Input, resumeState, notificationSink{service: service, resumeOwner: ownerID})
+	result, runErr := runner.RunWithResume(service.streamContext(ctx, runID), runID, graph, persisted.Input, resumeState, service.tracedSink(definition.Name, ownerID, graph))
 	completed := time.Now().UTC()
 	record := persisted.Record
 	record.State = result.State
@@ -164,9 +164,7 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 	record.Usage = result.Usage
 	record.NodeUsage = cloneUsage(result.NodeUsage)
 	record.CompletedAt = &completed
-	if runErr != nil {
-		record.Error = runErr.Error()
-	}
+	finishDiagnostic(&record, runErr)
 	finishCtx, finishCancel := service.persistenceContext()
 	defer finishCancel()
 	finished, err := service.repository.Update(finishCtx, record, persisted.Version)

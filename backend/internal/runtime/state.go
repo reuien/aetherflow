@@ -51,6 +51,8 @@ const (
 
 // Attempt is the immutable outcome view of one node execution attempt.
 type Attempt struct {
+	Diagnostic       *Diagnostic    `json:"diagnostic,omitempty"`
+	DurationMS       int64          `json:"duration_ms,omitempty"`
 	Number           int            `json:"number"`
 	Status           NodeStatus     `json:"status"`
 	Error            string         `json:"error,omitempty"`
@@ -76,9 +78,11 @@ type NodeSnapshot struct {
 
 // Snapshot is an isolated, versioned view of a workflow run.
 type Snapshot struct {
-	Status  RunStatus               `json:"status"`
-	Version uint64                  `json:"version"`
-	Nodes   map[string]NodeSnapshot `json:"nodes"`
+	Diagnostic  *Diagnostic             `json:"diagnostic,omitempty"`
+	ParentRunID string                  `json:"parent_run_id,omitempty"`
+	Status      RunStatus               `json:"status"`
+	Version     uint64                  `json:"version"`
+	Nodes       map[string]NodeSnapshot `json:"nodes"`
 }
 
 // State owns mutable runtime state. Mutations are serialized and readers receive snapshots.

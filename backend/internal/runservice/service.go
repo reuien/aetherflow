@@ -571,12 +571,12 @@ func (service *Service) execute(ctx context.Context, stored *storedRecord, graph
 		service.config.Logger.Error("workflow run start persistence failed", "run_id", runID, "error", err)
 		return
 	}
-	service.config.Logger.Info("workflow run started", "run_id", runID, "workflow", workflowName)
+	service.config.Logger.Info("workflow run started", "run_id", runID, "workflow_id", reference(workflowName))
 
 	var result scheduler.RunResult
 	var runErr error
 	if runner, ok := service.runner.(runtimeEventRunner); ok {
-		result, runErr = runner.RunWithEvents(service.streamContext(ctx, runID), runID, graph, input, service.eventSink())
+		result, runErr = runner.RunWithEvents(service.streamContext(ctx, runID), runID, graph, input, service.tracedSink(workflowName, "", graph))
 	} else {
 		result, runErr = service.runner.Run(ctx, graph, input)
 	}
@@ -588,14 +588,12 @@ func (service *Service) execute(ctx context.Context, stored *storedRecord, graph
 		record.Usage = result.Usage
 		record.NodeUsage = cloneUsage(result.NodeUsage)
 		record.CompletedAt = &completed
-		if runErr != nil {
-			record.Error = runErr.Error()
-		}
+		finishDiagnostic(record, runErr)
 	}); err != nil {
 		service.config.Logger.Error("workflow run completion persistence failed", "run_id", runID, "error", err)
 		return
 	}
-	service.config.Logger.Info("workflow run completed", "run_id", runID, "workflow", workflowName, "status", result.State.Status, "duration_ms", completed.Sub(started).Milliseconds(), "input_tokens", result.Usage.InputTokens, "output_tokens", result.Usage.OutputTokens)
+	service.config.Logger.Info("workflow run completed", "run_id", runID, "workflow_id", reference(workflowName), "status", result.State.Status, "duration_ms", completed.Sub(started).Milliseconds(), "input_tokens", result.Usage.InputTokens, "output_tokens", result.Usage.OutputTokens)
 }
 
 func (service *Service) finishCancelled(stored *storedRecord, cause error) {
