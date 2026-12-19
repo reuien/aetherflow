@@ -1364,3 +1364,60 @@ tbody tr:hover {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.trace-target {
+  min-width: 0;
+  scroll-margin-top: 100px;
+}
+.trace-target:empty {
+  display: none;
+}
+.trace-target .flow-node {
+  cursor: pointer;
+}
+.trace-target .flow-node.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+.trace-card,
+.trace-link {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.trace-card,
+.trace-inspector {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  overflow-wrap: anywhere;
+}
+.trace-card:hover,
+.trace-card:focus-visible {
+  background: var(--border);
+}
+.trace-card strong span,
+.trace-link,
+.trace-parent a {
+  color: var(--accent);
+}
+.trace-link:hover {
+  text-decoration: underline;
+}
+.trace-inspector {
+  padding: 14px 18px;
+  max-height: 42vh;
+  overflow: auto;
+  border-left: 3px solid var(--accent);
+}
+.trace-parent,
+.trace-card small,
+.trace-inspector small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

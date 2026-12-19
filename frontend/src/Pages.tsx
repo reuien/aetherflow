@@ -5,9 +5,9 @@ import {
 } from './features/citations/TextReader'
 import { KnowledgeAnswer, useKnowledgeAnalysis } from './KnowledgeAnswer'
 import { knowledgeRequest } from './knowledgeLibrary'
-import { NodeTrace, FailureSummary } from './NodeTrace'
+import { NodeTrace, FailureSummary, ParentRun, FocusedTrace } from './NodeTrace'
 import { recalledDefinition } from './graph'
-import { lazy, Suspense, useState, useRef } from 'react'
+import { lazy, Suspense, useEffect, useState, useRef } from 'react'
 import { githubSource } from './analysisSources'
 import { useQuery, useQueries } from '@tanstack/react-query'
 import {
@@ -451,6 +451,17 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
 }
 export function RunDetail({ id }: { id: string }) {
   const live = useLiveRun(id)
+  const [selection, setSelection] = useState<{ run: string; id: string }>()
+  const focus = selection?.run === id ? selection : undefined
+  const trace = useRef<HTMLDivElement>(null)
+  function locate(node: string) {
+    setSelection({ run: id, id: node })
+  }
+  useEffect(() => {
+    if (!focus) return
+    trace.current?.focus({ preventScroll: true })
+    trace.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }, [focus])
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
   const [plan, setPlan] = useState('')
@@ -476,7 +487,10 @@ export function RunDetail({ id }: { id: string }) {
       : undefined
   const fromAnalysis = isAnalysisWorkflow(run.workflow)
   const fromKnowledge = run.workflow === KNOWLEDGE_WORKFLOW
-  const diagnosis = run.state?.diagnostic
+  const showFailure =
+    run.status === 'FAILED' ||
+    !!run.state?.diagnostic ||
+    Object.values(run.state?.nodes ?? {}).some((n) => n.status === 'FAILED')
   const analysisError =
     fromAnalysis || fromKnowledge ? analysisFailure(run) : run.error
   const report =
@@ -546,25 +560,15 @@ export function RunDetail({ id }: { id: string }) {
       </header>
       <ErrorBanner
         message={
-          actionError || live.error || (!diagnosis && analysisError) || ''
+          actionError || live.error || (!showFailure && analysisError) || ''
         }
       />
-      {run.state?.parent_run_id && (
-        <p className="muted">
-          续跑自{' '}
-          <a
-            className="mono"
-            href={'#/runs/' + encodeURIComponent(run.state.parent_run_id)}
-          >
-            {run.state.parent_run_id}
-          </a>{' '}
-          · 已完成和跳过的节点沿用原记录
-        </p>
-      )}
-      {diagnosis && (
+      <ParentRun id={run.state?.parent_run_id} />
+      {showFailure && (
         <FailureSummary
           run={run}
-          diagnostic={diagnosis}
+          fallback={analysisError}
+          locate={locate}
           busy={busy}
           retry={async (node) => {
             setBusy(true)
@@ -835,17 +839,34 @@ export function RunDetail({ id }: { id: string }) {
           </strong>
         </div>
       </div>
-      {topology?.length ? (
-        <section className="panel">
-          <div className="section-header">
-            <h2>执行路径</h2>
-            <small className="muted">虚线节点已跳过 · 未发起执行</small>
-          </div>
-          <Suspense fallback={<p>加载执行路径…</p>}>
-            <RunGraph nodes={topology} state={run.state?.nodes} />
-          </Suspense>
-        </section>
-      ) : null}
+      <div ref={trace} className="trace-target" tabIndex={-1}>
+        {topology?.length ? (
+          <section className="panel">
+            <div className="section-header">
+              <h2>执行路径</h2>
+              <small className="muted">虚线节点已跳过 · 未发起执行</small>
+            </div>
+            <Suspense fallback={<p>加载执行路径…</p>}>
+              <RunGraph
+                key={id}
+                focus={focus}
+                locate={locate}
+                nodes={topology}
+                state={run.state?.nodes}
+              />
+            </Suspense>
+          </section>
+        ) : null}
+        {focus && (
+          <FocusedTrace
+            key={focus.id}
+            run={run}
+            id={focus.id}
+            events={live.events}
+            fallback={analysisError}
+          />
+        )}
+      </div>
       <details className="panel" open={run.status === 'FAILED'}>
         <summary>节点执行与尝试记录</summary>
         {live.events.length > 0 && (
@@ -888,7 +909,14 @@ export function RunDetail({ id }: { id: string }) {
             <tbody>
               {Object.entries(run.state?.nodes || {}).map(([key, value]) => (
                 <tr key={key}>
-                  <td className="mono">{key}</td>
+                  <td>
+                    <button
+                      className="trace-link mono"
+                      onClick={() => locate(key)}
+                    >
+                      {key}
+                    </button>
+                  </td>
                   <td>
                     <StatusBadge status={value.status} />
                   </td>
