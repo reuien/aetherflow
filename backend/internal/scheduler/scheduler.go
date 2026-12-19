@@ -27,6 +27,7 @@ type Config struct {
 
 // Scheduler coordinates DAG state and delegates side effects to registered executors.
 type Scheduler struct {
+	shared   *fairPool
 	registry *executor.Registry
 	config   Config
 }
@@ -161,7 +162,11 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
-	pool, err := NewPool(runCtx, scheduler.config.MaxParallelism, scheduler.config.QueueCapacity)
+	if scheduler.shared != nil {
+		// Pool shutdown must interrupt the event loop as well as task execution.
+		ctx = runCtx
+	}
+	pool, err := scheduler.openPool(runCtx, cancel)
 	if err != nil {
 		cancel()
 		return resultSnapshot(state, results), err
@@ -516,7 +521,7 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 func (scheduler *Scheduler) dispatch(
 	ctx context.Context,
 	runID string,
-	pool *Pool,
+	pool runPool,
 	state *workflowruntime.State,
 	graph *dag.Graph,
 	nodeID string,
