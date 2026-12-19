@@ -5,6 +5,7 @@ import {
 } from './features/citations/TextReader'
 import { KnowledgeAnswer, useKnowledgeAnalysis } from './KnowledgeAnswer'
 import { knowledgeRequest } from './knowledgeLibrary'
+import { NodeTrace, FailureSummary } from './NodeTrace'
 import { recalledDefinition } from './graph'
 import { lazy, Suspense, useState, useRef } from 'react'
 import { githubSource } from './analysisSources'
@@ -475,6 +476,7 @@ export function RunDetail({ id }: { id: string }) {
       : undefined
   const fromAnalysis = isAnalysisWorkflow(run.workflow)
   const fromKnowledge = run.workflow === KNOWLEDGE_WORKFLOW
+  const diagnosis = run.state?.diagnostic
   const analysisError =
     fromAnalysis || fromKnowledge ? analysisFailure(run) : run.error
   const report =
@@ -542,7 +544,42 @@ export function RunDetail({ id }: { id: string }) {
           </button>
         </div>
       </header>
-      <ErrorBanner message={actionError || live.error || analysisError || ''} />
+      <ErrorBanner
+        message={
+          actionError || live.error || (!diagnosis && analysisError) || ''
+        }
+      />
+      {run.state?.parent_run_id && (
+        <p className="muted">
+          续跑自{' '}
+          <a
+            className="mono"
+            href={'#/runs/' + encodeURIComponent(run.state.parent_run_id)}
+          >
+            {run.state.parent_run_id}
+          </a>{' '}
+          · 已完成和跳过的节点沿用原记录
+        </p>
+      )}
+      {diagnosis && (
+        <FailureSummary
+          run={run}
+          diagnostic={diagnosis}
+          busy={busy}
+          retry={async (node) => {
+            setBusy(true)
+            setActionError('')
+            try {
+              const result = await api.retryNode(run.id, node)
+              location.hash = '/runs/' + encodeURIComponent(result.run.id)
+            } catch (e) {
+              setActionError(errorMessage(e))
+            } finally {
+              setBusy(false)
+            }
+          }}
+        />
+      )}
       {finalResult !== undefined && (
         <section className="panel">
           <div className="section-header">
@@ -809,8 +846,26 @@ export function RunDetail({ id }: { id: string }) {
           </Suspense>
         </section>
       ) : null}
-      <details className="panel">
+      <details className="panel" open={run.status === 'FAILED'}>
         <summary>节点执行与尝试记录</summary>
+        {live.events.length > 0 && (
+          <details className="node-trace">
+            <summary>本次连接事件 · {live.events.length}</summary>
+            {live.events
+              .slice()
+              .reverse()
+              .map((e, i) => (
+                <div key={i}>
+                  <code>
+                    {e.node_id} {e.type}
+                  </code>{' '}
+                  {e.stage} {e.attempt ? '#' + e.attempt : ''}{' '}
+                  {e.diagnostic?.code}{' '}
+                  {e.duration_ms !== undefined ? e.duration_ms + ' ms' : ''}
+                </div>
+              ))}
+          </details>
+        )}
         <div className="section-header">
           <h2>节点执行</h2>
           <span className="muted">状态以服务端记录为准</span>
@@ -827,7 +882,7 @@ export function RunDetail({ id }: { id: string }) {
                 <th>节点</th>
                 <th>状态</th>
                 <th>尝试次数</th>
-                <th>最近错误</th>
+                <th>尝试耗时与诊断</th>
               </tr>
             </thead>
             <tbody>
@@ -839,10 +894,14 @@ export function RunDetail({ id }: { id: string }) {
                   </td>
                   <td>{value.attempts?.length || 0}</td>
                   <td>
-                    {isAnalysisWorkflow(run.workflow) &&
-                    value.status === 'FAILED'
-                      ? analysisError
-                      : value.attempts?.at(-1)?.error || '—'}
+                    <NodeTrace
+                      node={value}
+                      fallback={
+                        fromAnalysis && value.status === 'FAILED'
+                          ? analysisError
+                          : undefined
+                      }
+                    />
                   </td>
                 </tr>
               ))}

@@ -1337,3 +1337,30 @@ tbody tr:hover {
 .node-debug [role='alert'] {
   color: #ef8585;
 }
+.failure-summary,
+.node-trace > div {
+  display: grid;
+  gap: 5px;
+  justify-items: start;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.failure-summary {
+  padding: 14px 18px;
+  border-left: 3px solid #ef8585;
+}
+.failure-summary code,
+.node-trace code {
+  color: var(--muted);
+  font-size: 12px;
+}
+.node-trace > div {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.node-trace summary {
+  cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

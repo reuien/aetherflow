@@ -61,7 +61,17 @@ export interface Usage {
   cached_input_tokens: number
   reasoning_tokens: number
 }
+export interface Diagnostic {
+  code: string
+  stage: string
+  message: string
+  hint: string
+  retryable: boolean
+  http_status?: number
+}
 export interface Attempt {
+  diagnostic?: Diagnostic
+  duration_ms?: number
   number: number
   status: string
   error?: string
@@ -83,9 +93,12 @@ export interface RunSummary {
   completed_at?: string
 }
 export interface Run extends RunSummary {
+  retry_node_id?: string
   output_node_id?: string
   topology?: WorkflowNode[]
   state: {
+    diagnostic?: Diagnostic
+    parent_run_id?: string
     status: RunStatus
     version: number
     nodes: Record<string, NodeSnapshot> | null
@@ -95,6 +108,9 @@ export interface Run extends RunSummary {
   error?: string
 }
 export interface RuntimeEvent {
+  stage?: string
+  diagnostic?: Diagnostic
+  duration_ms?: number
   type: string
   run_id: string
   node_id?: string

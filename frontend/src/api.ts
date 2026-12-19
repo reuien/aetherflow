@@ -126,6 +126,11 @@ export const api = {
     request<ResumePlan>(`/v1/runs/${encodeURIComponent(id)}/resume-plan`, {
       signal,
     }),
+  retryNode: (id: string, node_id: string) =>
+    request<{ run: Run; created: boolean }>(
+      `/v1/runs/${encodeURIComponent(id)}/retry`,
+      { method: 'POST', body: JSON.stringify({ node_id }) },
+    ),
   resume: (id: string) =>
     request<{ execution_enabled: boolean }>(
       `/v1/runs/${encodeURIComponent(id)}/resume`,
