@@ -325,7 +325,7 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 				if prepare := scheduler.registry.Admission(node.Type); prepare != nil {
 					resolvedInput.Node = node
 					if err := bindNodeRequest(runID, &resolvedInput); err != nil {
-						return failRun(state, results, NodeExecutionError{NodeID: nodeID, Err: err})
+						return failRun(state, results, NodeExecutionError{NodeID: nodeID, Err: errors.Join(errBinding, err)})
 					}
 					var next time.Time
 					prepared, next, err = prepare(resolvedInput)

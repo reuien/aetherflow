@@ -17,6 +17,7 @@ var (
 
 // PersistedRun contains the durable execution record and the inputs required for recovery.
 type PersistedRun struct {
+	SourceVersion      int64 // Only used during atomic creation of a retry child.
 	Record             Record
 	Definition         workflow.Definition
 	Input              map[string]any

@@ -164,6 +164,7 @@ func New(service RunService, config Config) (*Handler, error) {
 	mux.HandleFunc("POST /v1/workflows/{id}/validate", handler.validateWorkflow)
 	mux.HandleFunc("GET /v1/runs/{id}/checkpoints", handler.checkpoints)
 	mux.HandleFunc("GET /v1/runs/{id}/resume-plan", handler.resumePlan)
+	mux.HandleFunc("POST /v1/runs/{id}/retry", handler.retryNode)
 	mux.HandleFunc("POST /v1/runs/{id}/resume", handler.resume)
 	mux.HandleFunc("GET /v1/runs/{id}/events", handler.events)
 	mux.HandleFunc("GET /v1/runs/{id}", handler.get)

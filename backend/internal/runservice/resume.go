@@ -158,6 +158,7 @@ func (service *Service) Resume(runID string) (ResumePreparation, error) {
 	result, runErr := runner.RunWithResume(service.streamContext(ctx, runID), runID, graph, persisted.Input, resumeState, service.tracedSink(definition.Name, ownerID, graph))
 	completed := time.Now().UTC()
 	record := persisted.Record
+	result.State.ParentRunID = record.State.ParentRunID
 	record.State = result.State
 	record.Status = result.State.Status
 	record.Outputs = cloneMap(result.Outputs)

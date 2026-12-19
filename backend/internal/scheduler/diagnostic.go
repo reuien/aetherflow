@@ -3,13 +3,13 @@ package scheduler
 import (
 	"context"
 	"errors"
-	"github.com/reuien/aetherflow/internal/dag"
 	"math/rand/v2"
 	"net"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/reuien/aetherflow/internal/dag"
 	"github.com/reuien/aetherflow/internal/executor"
 	rt "github.com/reuien/aetherflow/internal/runtime"
 	"github.com/reuien/aetherflow/internal/workflow"
@@ -62,6 +62,8 @@ func Diagnose(err error, n workflow.Node, runID string) *rt.Diagnostic {
 		return set("CANCELLED", "cancel", "执行已取消", "检查取消来源", false)
 	case errors.Is(err, ErrSchedulerStalled), errors.Is(err, dag.ErrCycleDetected), strings.Contains(msg, "missing branch decision"):
 		return set("DEPENDENCY", "schedule", "依赖未满足", "检查连线与分支决策", false)
+	case errors.Is(err, errBinding):
+		return set("INPUT_BINDING", "bind", "输入绑定失败", "检查输入变量与直接上游字段", false)
 	case errors.Is(err, workflow.ErrInvalidDefinition):
 		return set("VALIDATION", "validate", "工作流定义无效", "检查节点参数与输入类型", false)
 	case errors.As(err, &status):
@@ -99,3 +101,5 @@ func triggerFor(prior int) rt.AttemptTrigger {
 	}
 	return rt.AttemptRetry
 }
+
+var errBinding = errors.New("input binding failed")

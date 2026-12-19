@@ -78,6 +78,7 @@ type SubmitRequest struct {
 }
 
 type Record struct {
+	RetryNodeID  string                    `json:"retry_node_id,omitempty"`
 	Topology     []TopologyNode            `json:"topology,omitempty"`
 	OutputNodeID string                    `json:"output_node_id,omitempty"`
 	ID           string                    `json:"id"`
@@ -218,6 +219,9 @@ func (service *Service) ResumePlanContext(parent context.Context, runID string) 
 }
 
 func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
+	return service.submit(request, nil)
+}
+func (service *Service) submit(request SubmitRequest, seed *retrySeed) (Record, bool, error) {
 	service.submitMu.Lock()
 	defer service.submitMu.Unlock()
 	if service.ctx.Err() != nil {
@@ -238,6 +242,9 @@ func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
 	fingerprint, err := requestFingerprint(request)
 	if err != nil {
 		return Record{}, false, err
+	}
+	if seed != nil {
+		fingerprint = sha256.Sum256(append(fingerprint[:], seed.parent...))
 	}
 	if record, found, err := service.findIdempotent(request.IdempotencyKey, fingerprint); found || err != nil {
 		return record, false, err
@@ -275,6 +282,15 @@ func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
 		State: workflowruntime.Snapshot{Status: workflowruntime.RunPending, Nodes: pendingNodeSnapshots(request.Definition)}, CreatedAt: now,
 		Outputs: map[string]any{}, NodeUsage: map[string]executor.Usage{},
 	}
+	var sourceVersion int64
+	if seed != nil {
+		record.State.ParentRunID = seed.parent
+		sourceVersion = seed.version
+		for id, node := range seed.nodes {
+			record.State.Nodes[id] = node
+		}
+		record.Outputs = seed.outputs
+	}
 	version := int64(0)
 	if service.repository == nil && service.config.Sessions != nil {
 		c, done := service.persistenceContext()
@@ -290,7 +306,7 @@ func (service *Service) Submit(request SubmitRequest) (Record, bool, error) {
 	if service.repository != nil {
 		persistenceCtx, cancelPersistence := service.persistenceContext()
 		persisted, created, err := service.repository.Create(persistenceCtx, PersistedRun{
-			Record: record, Definition: request.Definition, Input: cloneMap(request.Input),
+			SourceVersion: sourceVersion, Record: record, Definition: request.Definition, Input: cloneMap(request.Input),
 			IdempotencyKey: request.IdempotencyKey, RequestFingerprint: append([]byte(nil), fingerprint[:]...),
 		})
 		cancelPersistence()
@@ -333,7 +349,17 @@ func (service *Service) GetContext(parent context.Context, runID string) (Record
 		if err != nil {
 			return Record{}, persistenceError(err)
 		}
-		return cloneRecord(run.Record), nil
+		record := cloneRecord(run.Record)
+		if service.config.ResumeExecutionEnabled && record.Status == workflowruntime.RunFailed {
+			for _, n := range run.Definition.Nodes {
+				v := record.State.Nodes[n.ID]
+				if v.Status == workflowruntime.NodeFailed && retryCandidate(n, v.Attempts) {
+					record.RetryNodeID = n.ID
+					break
+				}
+			}
+		}
+		return record, nil
 	}
 	service.mu.RLock()
 	stored, exists := service.records[runID]
@@ -535,6 +561,7 @@ func (service *Service) recover() error {
 				record.State.Status = workflowruntime.RunFailed
 				record.CompletedAt = &completed
 				record.Error = "execution interrupted before a safe checkpoint"
+				record.State.Diagnostic = &workflowruntime.Diagnostic{Code: "INTERRUPTED", Stage: "recovery", Message: "执行在服务中断时停止", Hint: "请检查安全恢复计划，确认外部操作是否已完成"}
 			}); err != nil {
 				return fmt.Errorf("runservice: fail interrupted run %q: %w", run.Record.ID, err)
 			}
@@ -575,7 +602,19 @@ func (service *Service) execute(ctx context.Context, stored *storedRecord, graph
 
 	var result scheduler.RunResult
 	var runErr error
-	if runner, ok := service.runner.(runtimeEventRunner); ok {
+	parentID := stored.record.State.ParentRunID
+	if parentID != "" {
+		runner, ok := service.runner.(resumeRuntimeRunner)
+		if !ok {
+			runErr = ErrResumeUnsafe
+			result.State = stored.record.State
+			result.State.Status = workflowruntime.RunFailed
+		} else {
+			seed := scheduler.ResumeState{Snapshot: stored.record.State, Outputs: stored.record.Outputs}
+			result, runErr = runner.RunWithResume(service.streamContext(ctx, runID), runID, graph, input, seed, service.tracedSink(workflowName, "", graph))
+		}
+		result.State.ParentRunID = parentID
+	} else if runner, ok := service.runner.(runtimeEventRunner); ok {
 		result, runErr = runner.RunWithEvents(service.streamContext(ctx, runID), runID, graph, input, service.tracedSink(workflowName, "", graph))
 	} else {
 		result, runErr = service.runner.Run(ctx, graph, input)
@@ -600,7 +639,7 @@ func (service *Service) finishCancelled(stored *storedRecord, cause error) {
 	completed := time.Now().UTC()
 	if err := service.updateRecord(stored, func(record *Record) {
 		record.Status = workflowruntime.RunCancelled
-		record.State = workflowruntime.Snapshot{Status: workflowruntime.RunCancelled}
+		record.State = workflowruntime.Snapshot{Status: workflowruntime.RunCancelled, ParentRunID: record.State.ParentRunID}
 		record.CompletedAt = &completed
 		record.Error = cause.Error()
 		if record.StartedAt == nil {
@@ -662,6 +701,10 @@ func cloneRecord(record Record) Record {
 	record.Topology = cloneTopology(record.Topology)
 	record.Outputs = cloneMap(record.Outputs)
 	record.State.Nodes = cloneNodes(record.State.Nodes)
+	if d := record.State.Diagnostic; d != nil {
+		v := *d
+		record.State.Diagnostic = &v
+	}
 	record.NodeUsage = cloneUsage(record.NodeUsage)
 	return record
 }
@@ -695,6 +738,12 @@ func cloneNodes(values map[string]workflowruntime.NodeSnapshot) map[string]workf
 	cloned := make(map[string]workflowruntime.NodeSnapshot, len(values))
 	for key, value := range values {
 		value.Attempts = append([]workflowruntime.Attempt(nil), value.Attempts...)
+		for i, a := range value.Attempts {
+			if d := a.Diagnostic; d != nil {
+				v := *d
+				value.Attempts[i].Diagnostic = &v
+			}
+		}
 		cloned[key] = value
 	}
 	return cloned

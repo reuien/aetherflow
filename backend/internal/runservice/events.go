@@ -104,9 +104,6 @@ type notificationSink struct {
 	resumeOwner string
 }
 
-func (service *Service) eventSink() runtime.RuntimeEventSink {
-	return notificationSink{service: service}
-}
 func (sink notificationSink) Handle(ctx context.Context, event runtime.RuntimeEvent) error {
 	item := sink.trace(&event)
 	if sink.service.checkpoint != nil {
@@ -115,6 +112,7 @@ func (sink notificationSink) Handle(ctx context.Context, event runtime.RuntimeEv
 		defer cancel()
 		if err := sink.service.checkpoint.Handle(checkpointCtx, event); err != nil {
 			if ctx.Err() == nil {
+				sink.service.config.Logger.Error("node checkpoint failed", "run_id", event.RunID, "workflow_id", sink.workflowID, "node_ref", reference(event.NodeID), "node_type", string(sink.types[event.NodeID]), "stage", "checkpoint", "error_code", "PERSISTENCE", "attempt", item.Attempt)
 				sink.service.databaseFault(event.RunID, nil, 0)
 			}
 			return err

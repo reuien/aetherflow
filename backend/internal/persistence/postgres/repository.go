@@ -127,15 +127,58 @@ func (repository *RunRepository) Create(ctx context.Context, run runservice.Pers
 	if err != nil {
 		return runservice.PersistedRun{}, false, err
 	}
-	row, err := repository.queries.CreateRun(ctx, parameters)
+	queries := repository.queries
+	var tx pgx.Tx
+	if parent := run.Record.State.ParentRunID; parent != "" {
+		tx, err = repository.pool.Begin(ctx)
+		if err != nil {
+			return runservice.PersistedRun{}, false, err
+		}
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			defer cancel()
+			_ = tx.Rollback(cleanup)
+		}()
+		queries = postgresql.New(tx)
+		var locked string
+		err = tx.QueryRow(ctx, `select id from workflow_runs where id=$1 and status='FAILED' and version=$2 and (resume_owner is null or resume_lease_until<now()) for update`, parent, run.SourceVersion).Scan(&locked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return runservice.PersistedRun{}, false, runservice.ErrResumeConflict
+		}
+		if err != nil {
+			return runservice.PersistedRun{}, false, err
+		}
+	}
+	row, err := queries.CreateRun(ctx, parameters)
 	if err == nil {
 		created, decodeErr := decodeRun(row)
+		if tx != nil && decodeErr == nil {
+			// Seed immutable terminal nodes atomically with the child. Never inherit leases or usage charges.
+			tag, e := tx.Exec(ctx, `insert into workflow_run_nodes(run_id,node_id,status,attempts,output,version,started_at,completed_at)
+ select $1,node_id,status,attempts,output,1,started_at,completed_at from workflow_run_nodes
+ where run_id=$2 and status in ('SUCCESS','SKIPPED')`, run.Record.ID, run.Record.State.ParentRunID)
+			if e != nil {
+				return runservice.PersistedRun{}, false, e
+			}
+			var expected int64
+			for _, node := range run.Record.State.Nodes {
+				if node.Status == workflowruntime.NodeSuccess || node.Status == workflowruntime.NodeSkipped {
+					expected++
+				}
+			}
+			if tag.RowsAffected() != expected {
+				return runservice.PersistedRun{}, false, runservice.ErrCorruptCheckpoint
+			}
+			if e = tx.Commit(ctx); e != nil {
+				return runservice.PersistedRun{}, false, e
+			}
+		}
 		return created, true, decodeErr
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return runservice.PersistedRun{}, false, fmt.Errorf("postgres: create run: %w", err)
 	}
-	existing, err := repository.queries.GetRunByIdempotencyKey(ctx, run.IdempotencyKey)
+	existing, err := queries.GetRunByIdempotencyKey(ctx, run.IdempotencyKey)
 	if err != nil {
 		return runservice.PersistedRun{}, false, fmt.Errorf("postgres: read idempotent run: %w", err)
 	}
