@@ -247,7 +247,7 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 			}
 			out.State.Diagnostic = Diagnose(failure, n, runID)
 			if v := out.State.Nodes[n.ID]; len(v.Attempts) > 0 && !errors.Is(failure, ErrCheckpoint) {
-				if d := v.Attempts[len(v.Attempts)-1].Diagnostic; d != nil {
+				if d := v.Attempts[len(v.Attempts)-1].Diagnostic; d != nil && out.State.Diagnostic.Stage != "admission" && !errors.Is(failure, errBinding) {
 					out.State.Diagnostic = d
 				}
 			}
@@ -620,7 +620,7 @@ func maxAttempts(configured int) int {
 	if configured <= 0 {
 		return 1
 	}
-	return min(configured, 10)
+	return min(configured, 100)
 }
 
 func cancelRun(ctx context.Context, runID string, state *workflowruntime.State, results executionResults, cause error, sink workflowruntime.RuntimeEventSink, versions map[string]int64, durableAttempts map[string][]workflowruntime.Attempt) (RunResult, error) {
@@ -640,6 +640,9 @@ func cancelRun(ctx context.Context, runID string, state *workflowruntime.State, 
 		attempts := durableAttempts[nodeID]
 		if before.Nodes[nodeID].Status == workflowruntime.NodeRunning {
 			attempts = completeCheckpointAttempt(attempts, workflowruntime.NodeCancelled, cause.Error(), completedAt)
+			if len(attempts) > 0 {
+				attempts[len(attempts)-1].Diagnostic = Diagnose(cause, workflow.Node{}, runID)
+			}
 			durableAttempts[nodeID] = attempts
 		}
 		if err := emitNodeEvent(ctx, sink, versions, workflowruntime.RuntimeEvent{

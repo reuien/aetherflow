@@ -762,7 +762,7 @@ func isTerminal(status workflowruntime.RunStatus) bool {
 }
 
 func persistenceError(err error) error {
-	if errors.Is(err, ErrRunNotFound) || errors.Is(err, ErrIdempotencyConflict) ||
+	if errors.Is(err, ErrResumeConflict) || errors.Is(err, ErrCorruptCheckpoint) || errors.Is(err, ErrRunNotFound) || errors.Is(err, ErrIdempotencyConflict) ||
 		errors.Is(err, ErrVersionConflict) || errors.Is(err, ErrTransitionRejected) {
 		return err
 	}

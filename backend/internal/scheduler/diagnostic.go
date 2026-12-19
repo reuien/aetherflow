@@ -48,6 +48,13 @@ func Diagnose(err error, n workflow.Node, runID string) *rt.Diagnostic {
 		d.Retryable = temporary && canRetry(n, runID)
 		return d
 	}
+	var issues workflow.ValidationErrors
+	if errors.As(err, &issues) && len(issues) > 0 {
+		switch issues[0].Code {
+		case workflow.CodeUnknownDependency, workflow.CodeDuplicateDependency:
+			return set("DEPENDENCY", "validate", "上游依赖无效", "检查节点标识与重复连线", false)
+		}
+	}
 	var status executor.HTTPStatusError
 	var dns *net.DNSError
 	var u *url.Error
@@ -62,7 +69,7 @@ func Diagnose(err error, n workflow.Node, runID string) *rt.Diagnostic {
 		return set("CANCELLED", "cancel", "执行已取消", "检查取消来源", false)
 	case errors.Is(err, ErrSchedulerStalled), errors.Is(err, dag.ErrCycleDetected), strings.Contains(msg, "missing branch decision"):
 		return set("DEPENDENCY", "schedule", "依赖未满足", "检查连线与分支决策", false)
-	case errors.Is(err, errBinding):
+	case errors.Is(err, errBinding), errors.Is(err, workflow.ErrInvalidInput):
 		return set("INPUT_BINDING", "bind", "输入绑定失败", "检查输入变量与直接上游字段", false)
 	case errors.Is(err, workflow.ErrInvalidDefinition):
 		return set("VALIDATION", "validate", "工作流定义无效", "检查节点参数与输入类型", false)

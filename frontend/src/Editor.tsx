@@ -1389,7 +1389,10 @@ export function Editor({
                   onChange={(e) => patch({ timeout: e.target.value })}
                 />
               </Field>
-              <Field label="最大尝试次数">
+              <Field
+                label="最大尝试次数"
+                help="含首次执行，最多 100 次。仅对暂时性故障退避重试。写请求须声明幂等策略与幂等头。"
+              >
                 <input
                   type="number"
                   min={1}

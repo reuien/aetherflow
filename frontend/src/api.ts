@@ -1,4 +1,11 @@
-import type { Draft, DraftInput, ResumePlan, Run, Validation } from './types'
+import type {
+  Diagnostic,
+  Draft,
+  DraftInput,
+  ResumePlan,
+  Run,
+  Validation,
+} from './types'
 
 const messages: Record<string, string> = {
   workflow_version_conflict:
@@ -25,8 +32,13 @@ export class ApiError extends Error {
     public status: number,
     public code: string,
     message: string,
+    public diagnostic?: Diagnostic,
   ) {
-    super(messages[code] || message || '请求失败，请稍后重试。')
+    super(
+      diagnostic?.message && diagnostic.hint
+        ? `${diagnostic.message} · ${diagnostic.hint} [${diagnostic.code}]`
+        : messages[code] || message || '请求失败，请稍后重试。',
+    )
     this.name = 'ApiError'
   }
 }
@@ -72,11 +84,16 @@ export async function request<T>(
     )
   }
   if (!response.ok) {
-    const failure = body as { code?: string; error?: string }
+    const failure = body as {
+      code?: string
+      error?: string
+      diagnostic?: Diagnostic
+    }
     throw new ApiError(
       response.status,
       failure.code || 'request_failed',
       failure.error || '请求失败',
+      failure.diagnostic,
     )
   }
   return body as T

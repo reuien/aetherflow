@@ -76,7 +76,11 @@ export function FailureSummary({
       <strong>
         {failed && (
           <>
-            {failed[0]} · 第 {failed[1].attempts?.length || 0} 次尝试 ·{' '}
+            {failed[0]} ·{' '}
+            {failed[1].attempts?.length
+              ? `第 ${failed[1].attempts.length} 次尝试`
+              : '执行前'}{' '}
+            ·{' '}
           </>
         )}
         {d.message}

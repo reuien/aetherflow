@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/reuien/aetherflow/internal/runservice"
+	rt "github.com/reuien/aetherflow/internal/runtime"
 	"github.com/reuien/aetherflow/internal/safelog"
 	"github.com/reuien/aetherflow/internal/scheduler"
 	"github.com/reuien/aetherflow/internal/workflow"
@@ -58,6 +59,11 @@ type submitRequest struct {
 type submitResponse struct {
 	Run     runservice.Record `json:"run"`
 	Created bool              `json:"created"`
+}
+
+type diagnosticResponse struct {
+	errorResponse
+	Diagnostic *rt.Diagnostic `json:"diagnostic,omitempty"`
 }
 
 type errorResponse struct {
@@ -124,7 +130,8 @@ const overviewPage = `<!doctype html>
 		<li><span class="method">GET</span><code>/v1/runs/{id}</code></li>
 		<li><span class="method">GET</span><code>/v1/runs/{id}/checkpoints</code></li>
 		<li><span class="method">GET</span><code>/v1/runs/{id}/resume-plan</code></li>
-		<li><span class="method">POST</span><code>/v1/runs/{id}/resume</code> <small>dry-run</small></li>
+		<li><span class="method">POST</span><code>/v1/runs/{id}/resume</code></li>
+        <li><span class="method">POST</span><code>/v1/runs/{id}/retry</code></li>
         <li><span class="method">DELETE</span><code>/v1/runs/{id}</code></li>
       </ul>
     </section>
@@ -292,7 +299,7 @@ func (handler *Handler) writeServiceError(request *http.Request, writer http.Res
 	case errors.Is(err, runservice.ErrServiceClosed):
 		handler.writeError(request, writer, http.StatusServiceUnavailable, errorCodeServiceUnavailable, errors.New("run service closed"))
 	case errors.Is(err, runservice.ErrPersistence):
-		handler.writeError(request, writer, http.StatusServiceUnavailable, errorCodeServiceUnavailable, errors.New("persistence service unavailable"))
+		handler.writeDiagnosticError(request, writer, http.StatusServiceUnavailable, errorCodeServiceUnavailable, errors.New("persistence service unavailable"), err)
 	case errors.Is(err, runservice.ErrReconstructionUnavailable):
 		handler.writeError(request, writer, http.StatusServiceUnavailable, errorCodeServiceUnavailable, errors.New("resume service unavailable"))
 	case errors.Is(err, runservice.ErrCorruptCheckpoint):
@@ -300,9 +307,9 @@ func (handler *Handler) writeServiceError(request *http.Request, writer http.Res
 	case errors.Is(err, runservice.ErrIdempotencyRequired):
 		handler.writeError(request, writer, http.StatusBadRequest, errorCodeIdempotencyRequired, errors.New("Idempotency-Key header is required"))
 	case errors.Is(err, workflow.ErrInvalidInput):
-		handler.writeError(request, writer, http.StatusBadRequest, errorCodeInvalidInput, errors.New("workflow input is invalid"))
+		handler.writeDiagnosticError(request, writer, http.StatusBadRequest, errorCodeInvalidInput, errors.New("workflow input is invalid"), err)
 	default:
-		handler.writeError(request, writer, http.StatusBadRequest, errorCodeInvalidWorkflow, errors.New("workflow request is invalid"))
+		handler.writeDiagnosticError(request, writer, http.StatusBadRequest, errorCodeInvalidWorkflow, errors.New("workflow request is invalid"), err)
 	}
 }
 
@@ -312,7 +319,21 @@ func (handler *Handler) writeError(request *http.Request, writer http.ResponseWr
 
 func (handler *Handler) writeDiagnosticError(request *http.Request, writer http.ResponseWriter, status int, code string, publicMessage, diagnostic error) {
 	handler.logger.Error("http request failed", "method", request.Method, "path", routeName(request), "status", status, "code", code, "error_type", fmt.Sprintf("%T", diagnostic))
-	writeError(writer, status, code, publicMessage)
+	var detail *rt.Diagnostic
+	switch code {
+	case errorCodeInvalidInput, errorCodeInvalidWorkflow:
+		detail = scheduler.Diagnose(diagnostic, workflow.Node{}, "")
+		if detail.Code != "DEPENDENCY" && detail.Code != "INPUT_BINDING" {
+			detail = scheduler.Diagnose(workflow.ErrInvalidDefinition, workflow.Node{}, "")
+		}
+	case errorCodeCapacityExceeded:
+		detail = &rt.Diagnostic{Code: "RATE_LIMIT", Stage: "admission", Message: "服务容量已满", Hint: "请稍后使用同一幂等键重试", Retryable: true}
+	case errorCodeServiceUnavailable:
+		if errors.Is(diagnostic, runservice.ErrPersistence) {
+			detail = scheduler.Diagnose(scheduler.ErrCheckpoint, workflow.Node{}, "")
+		}
+	}
+	writeJSON(writer, status, diagnosticResponse{errorResponse: errorResponse{Code: code, Error: safelog.PublicMessage(publicMessage.Error())}, Diagnostic: detail})
 }
 
 func (handler *Handler) accessLog(next http.Handler) http.Handler {

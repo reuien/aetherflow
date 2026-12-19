@@ -41,6 +41,13 @@ func (sink notificationSink) trace(e *rt.RuntimeEvent) Event {
 		item.Diagnostic = a.Diagnostic
 		item.DurationMS = a.DurationMS
 	}
+	if e.Type == rt.EventQuotaDeferred {
+		item.Stage = "admission"
+		item.Diagnostic = nil
+	}
+	if e.Type == rt.EventNodeCancelled {
+		item.Diagnostic = &rt.Diagnostic{Code: "CANCELLED", Stage: "cancel", Message: "执行已取消", Hint: "检查取消来源"}
+	}
 	if e.Type == rt.EventQuotaExpired {
 		item.Diagnostic = &rt.Diagnostic{Code: "RATE_LIMIT", Stage: "admission", Message: "模型配额等待超时", Hint: "检查配额和并发设置"}
 	}

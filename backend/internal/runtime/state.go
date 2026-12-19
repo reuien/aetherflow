@@ -173,6 +173,10 @@ func cloneStateAttempts(attempts []Attempt) []Attempt {
 	cloned := make([]Attempt, len(attempts))
 	copy(cloned, attempts)
 	for index := range cloned {
+		if d := cloned[index].Diagnostic; d != nil {
+			v := *d
+			cloned[index].Diagnostic = &v
+		}
 		if started := cloned[index].StartedAt; started != nil {
 			value := *started
 			cloned[index].StartedAt = &value
