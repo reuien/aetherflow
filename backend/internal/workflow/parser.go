@@ -93,7 +93,7 @@ type inputBindingDocument struct {
 }
 
 type retryDocument struct {
-	MaxAttempts int    `json:"max_attempts,omitempty" yaml:"max_attempts,omitempty"`
+	MaxAttempts *int   `json:"max_attempts,omitempty" yaml:"max_attempts,omitempty"`
 	Backoff     string `json:"backoff,omitempty" yaml:"backoff,omitempty"`
 }
 
@@ -133,7 +133,7 @@ func (document definitionDocument) definition() (Definition, error) {
 			Prompt:       rawNode.Prompt,
 			Timeout:      timeout,
 			Retry: RetryPolicy{
-				MaxAttempts: rawNode.Retry.MaxAttempts,
+				MaxAttempts: rawNode.Retry.attempts(rawNode.Type),
 				Backoff:     backoff,
 			},
 			ExecutionPolicy:   rawNode.ExecutionPolicy,
@@ -183,4 +183,16 @@ func decodeYAML(data []byte, target any) error {
 		return err
 	}
 	return nil
+}
+
+// Zero in the compiled policy means unspecified. Preserve the historical
+// single attempt for an explicit max_attempts: 0.
+func (r retryDocument) attempts(kind NodeType) int {
+	if r.MaxAttempts == nil {
+		return 0
+	}
+	if kind == NodeTypeHTTP && *r.MaxAttempts == 0 {
+		return 1
+	}
+	return *r.MaxAttempts
 }

@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"net"
 	"net/url"
@@ -27,7 +28,7 @@ func retryDelay(base time.Duration, attempt int) time.Duration {
 	if base <= 0 {
 		base = 100 * time.Millisecond
 	}
-	const capDelay = 30 * time.Second
+	const capDelay = maxRetryDelay
 	base = min(base, capDelay)
 	for i := 1; i < attempt && base < capDelay; i++ {
 		base = min(base*2, capDelay)
@@ -110,3 +111,34 @@ func triggerFor(prior int) rt.AttemptTrigger {
 }
 
 var errBinding = errors.New("input binding failed")
+
+const maxRetryDelay = 30 * time.Second
+
+func retryPlan(n workflow.Node, err error, d *rt.Diagnostic, count int, deadline time.Time) (time.Duration, bool) {
+	if !d.Retryable {
+		return 0, false
+	}
+	limit := maxAttempts(n.Retry.MaxAttempts)
+	unavailable := n.Type == workflow.NodeTypeHTTP && d.HTTPStatus == 503
+	if unavailable && n.Retry.MaxAttempts == 0 {
+		limit = 3
+	}
+	if count >= limit {
+		if unavailable {
+			d.Message = fmt.Sprintf("上游服务暂不可用，已达到尝试上限（%d 次）", limit)
+		}
+		return 0, false
+	}
+	delay := retryDelay(n.Retry.Backoff, count)
+	if unavailable {
+		var status executor.HTTPStatusError
+		if errors.As(err, &status) {
+			delay = min(maxRetryDelay, max(delay, status.RetryAfter))
+		}
+		if !deadline.IsZero() && time.Until(deadline) <= delay {
+			d.Message = "上游服务暂不可用，剩余时间不足以再次重试"
+			return 0, false
+		}
+	}
+	return delay, true
+}

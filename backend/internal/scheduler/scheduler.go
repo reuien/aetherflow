@@ -245,7 +245,9 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 			if errors.As(failure, &ne) {
 				n, _ = graph.Node(ne.NodeID)
 			}
-			out.State.Diagnostic = Diagnose(failure, n, runID)
+			if out.State.Diagnostic == nil || errors.Is(failure, ErrCheckpoint) {
+				out.State.Diagnostic = Diagnose(failure, n, runID)
+			}
 			if v := out.State.Nodes[n.ID]; len(v.Attempts) > 0 && !errors.Is(failure, ErrCheckpoint) {
 				if d := v.Attempts[len(v.Attempts)-1].Diagnostic; d != nil && out.State.Diagnostic.Stage != "admission" && !errors.Is(failure, errBinding) {
 					out.State.Diagnostic = d
@@ -280,6 +282,8 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 		}
 		return nil
 	}
+	retryDeadlines := map[string]time.Time{}
+	httpDeadlines := map[string]time.Time{}
 	inFlight := 0
 	waitingRetries := 0
 
@@ -369,7 +373,10 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 			if resume != nil {
 				lateStart = resume.LateStarts[nodeID]
 			}
-			if err := scheduler.dispatch(runCtx, runID, pool, state, graph, nodeID, resolvedInput, prepared, events, sink, checkpointVersions, startedAt, checkpointAttempts, resume != nil, lateStart); err != nil {
+			if node.Type == workflow.NodeTypeHTTP && node.Timeout > 0 && httpDeadlines[nodeID].IsZero() {
+				httpDeadlines[nodeID] = time.Now().Add(node.Timeout)
+			}
+			if err := scheduler.dispatch(runCtx, runID, pool, state, graph, nodeID, resolvedInput, prepared, events, sink, checkpointVersions, startedAt, checkpointAttempts, resume != nil, lateStart, retryDeadlines[nodeID]); err != nil {
 				if prepared != nil {
 					prepared.Release()
 				}
@@ -444,7 +451,14 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 				node, _ := graph.Node(event.nodeID)
 				attemptCount := state.AttemptCount(event.nodeID)
 				diagnosis := Diagnose(event.completion.Err, node, runID)
-				if diagnosis.Retryable && attemptCount < maxAttempts(node.Retry.MaxAttempts) {
+				deadline := httpDeadlines[event.nodeID]
+				if end, ok := runCtx.Deadline(); ok && (deadline.IsZero() || end.Before(deadline)) {
+					deadline = end
+				}
+				if delay, retry := retryPlan(node, event.completion.Err, diagnosis, attemptCount, deadline); retry {
+					if node.Type == workflow.NodeTypeHTTP && diagnosis.HTTPStatus == 503 {
+						retryDeadlines[event.nodeID] = deadline
+					}
 					if err := state.TransitionNode(event.nodeID, workflowruntime.NodeRetrying); err != nil {
 						return failRun(state, results, err)
 					}
@@ -463,7 +477,7 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 						}
 					}
 					waitingRetries++
-					scheduleRetry(runCtx, event.nodeID, retryDelay(node.Retry.Backoff, attemptCount), events)
+					scheduleRetry(runCtx, event.nodeID, delay, events)
 					continue
 				}
 				fallback, ok := executor.SourceFallback(node, event.completion.Err)
@@ -515,6 +529,7 @@ func (scheduler *Scheduler) dispatch(
 	checkpointAttempts map[string][]workflowruntime.Attempt,
 	resuming bool,
 	lateStart ResumeAttemptStarter,
+	retryDeadline time.Time,
 ) error {
 	node, exists := graph.Node(nodeID)
 	if !exists {
@@ -576,6 +591,14 @@ func (scheduler *Scheduler) dispatch(
 	var stopRelease func() bool
 	if prepared == nil {
 		task.Execute = func(taskContext context.Context) (executor.Result, error) {
+			if !retryDeadline.IsZero() {
+				bounded, cancel := context.WithDeadline(taskContext, retryDeadline)
+				defer cancel()
+				if err := bounded.Err(); err != nil {
+					return executor.Result{}, err
+				}
+				taskContext = bounded
+			}
 			return scheduler.registry.Execute(taskContext, resolvedInput)
 		}
 	} else {
@@ -693,6 +716,7 @@ func failNode(ctx context.Context, runID string, state *workflowruntime.State, r
 		}
 	}
 	snapshot, err := failRun(state, results, NodeExecutionError{NodeID: nodeID, Err: cause})
+	snapshot.State.Diagnostic = diagnosis
 	return snapshot, err
 }
 

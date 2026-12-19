@@ -9,7 +9,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/reuien/aetherflow/internal/workflow"
 )
@@ -34,6 +36,7 @@ type HTTPResponse struct {
 }
 
 type HTTPStatusError struct {
+	RetryAfter time.Duration
 	StatusCode int
 	Body       string
 }
@@ -93,6 +96,11 @@ func (httpExecutor *HTTPExecutor) Execute(ctx context.Context, request Request) 
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		statusError := HTTPStatusError{StatusCode: response.StatusCode}
+		if response.StatusCode == http.StatusServiceUnavailable {
+			if values := response.Header.Values("Retry-After"); len(values) == 1 {
+				statusError.RetryAfter = parseRetryAfter(values[0], time.Now())
+			}
+		}
 		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500 {
 			return Result{}, Retryable(statusError)
 		}
@@ -186,4 +194,20 @@ func SourceFallback(node workflow.Node, err error) (Result, bool) {
 		return Result{}, false
 	}
 	return Result{Output: out}, true
+}
+
+// Retain only a normalized delay, never raw response headers.
+func parseRetryAfter(raw string, now time.Time) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw != "" && strings.Trim(raw, "0123456789") == "" {
+		seconds, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || seconds > uint64((1<<63-1)/time.Second) {
+			return time.Duration(1<<63 - 1)
+		}
+		return time.Duration(seconds) * time.Second
+	}
+	if at, err := http.ParseTime(raw); err == nil && at.After(now) {
+		return at.Sub(now)
+	}
+	return 0
 }
