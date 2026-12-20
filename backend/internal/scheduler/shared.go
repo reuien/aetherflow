@@ -1,7 +1,6 @@
 package scheduler
 
 import (
-	"container/list"
 	"context"
 	"errors"
 	"sync"
@@ -59,8 +58,9 @@ func newBudgetScheduler(reg *executor.Registry, cfg Config, workers, maxRuns, ht
 		stop()
 		for _, q := range pools {
 			q.mu.Lock()
-			q.ready.Broadcast()
+			// Synchronize with the empty-queue check before notifying waiters.
 			q.mu.Unlock()
+			q.ready.Broadcast()
 		}
 		for _, q := range pools {
 			q.workers.Wait()
@@ -74,7 +74,8 @@ type fairPool struct {
 	slots       chan struct{}
 	mu          sync.Mutex
 	ready       *sync.Cond
-	runs        list.List
+	front       *runLane
+	waiters     int
 	workers     sync.WaitGroup
 }
 
@@ -85,7 +86,7 @@ type runLane struct {
 	pool        *fairPool
 	runner      Pool
 	detach      func() bool
-	entry       *list.Element
+	prev, next  *runLane
 	pending     []queuedTask
 	head, size  int
 	active      sync.WaitGroup
@@ -130,24 +131,54 @@ func (l *runLane) forNode(kind workflow.NodeType) *runLane {
 	return *target
 }
 
+// Ready lanes form a circular list under p.mu. Reuse the lane itself
+// so reactivating an empty queue needs no allocation and rotation is O(1).
+func (p *fairPool) enqueue(l *runLane) {
+	if p.front == nil {
+		l.prev, l.next = l, l
+		p.front = l
+		return
+	}
+	l.prev, l.next = p.front.prev, p.front
+	l.prev.next, l.next.prev = l, l
+}
+
+func (p *fairPool) remove(l *runLane) {
+	if l.next == l {
+		p.front = nil
+	} else {
+		l.prev.next, l.next.prev = l.next, l.prev
+		if p.front == l {
+			p.front = l.next
+		}
+	}
+	l.prev, l.next = nil, nil
+}
+
 func (l *runLane) Submit(ctx context.Context, t Task) (<-chan Completion, error) {
 	p := l.pool
+	ch := make(chan Completion, 1)
+	q := queuedTask{task: t, ctx: ctx, completion: ch}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.ctx.Err() != nil {
+		p.mu.Unlock()
 		return nil, ErrPoolClosed
 	}
 	if err := ctx.Err(); err != nil {
+		p.mu.Unlock()
 		return nil, err
 	}
 	// dispatch counts queued tasks against MaxParallelism, bounding this FIFO.
-	ch := make(chan Completion, 1)
-	l.pending[(l.head+l.size)%len(l.pending)] = queuedTask{task: t, ctx: ctx, completion: ch}
-	l.size++
-	if l.entry == nil {
-		l.entry = p.runs.PushBack(l)
+	l.pending[(l.head+l.size)%len(l.pending)] = q
+	if l.size == 0 {
+		p.enqueue(l)
 	}
-	p.ready.Signal()
+	l.size++
+	wake := p.waiters > 0
+	p.mu.Unlock()
+	if wake {
+		p.ready.Signal()
+	}
 	return ch, nil
 }
 
@@ -164,9 +195,8 @@ func (l *runLane) Close() {
 func (l *runLane) drain() {
 	p := l.pool
 	p.mu.Lock()
-	if l.entry != nil {
-		p.runs.Remove(l.entry)
-		l.entry = nil
+	if l.next != nil {
+		p.remove(l)
 	}
 	p.mu.Unlock()
 	for i := range l.size {
@@ -180,24 +210,26 @@ func (p *fairPool) work() {
 	defer p.workers.Done()
 	for {
 		p.mu.Lock()
-		for p.runs.Len() == 0 && p.ctx.Err() == nil {
+		for p.front == nil && p.ctx.Err() == nil {
+			p.waiters++
 			p.ready.Wait()
+			p.waiters--
 		}
 		if p.ctx.Err() != nil {
 			p.mu.Unlock()
 			return
 		}
-		l := p.runs.Front().Value.(*runLane)
+		l := p.front
 		q := l.pending[l.head]
 		l.pending[l.head] = queuedTask{}
 		l.head = (l.head + 1) % len(l.pending)
 		l.size--
 		if l.size == 0 {
-			p.runs.Remove(l.entry)
-			l.entry = nil
+			p.remove(l)
 		} else {
-			p.runs.MoveToBack(l.entry)
+			p.front = l.next
 		}
+		// Register ownership before drain can detach this lane and wait.
 		l.active.Add(1)
 		p.mu.Unlock()
 		result, err := l.runner.execute(q)
