@@ -615,6 +615,9 @@ func (scheduler *Scheduler) dispatch(
 			return prepared.Execute(taskContext, onDelta)
 		}
 	}
+	if lane, ok := pool.(*runLane); ok {
+		pool = lane.forNode(node.Type)
+	}
 	future, err := pool.Submit(ctx, task)
 	if err != nil {
 		if stopRelease != nil {
