@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 
 	"github.com/reuien/aetherflow/internal/executor"
 	"github.com/reuien/aetherflow/internal/workflow"
@@ -37,11 +38,10 @@ func newBudgetScheduler(reg *executor.Registry, cfg Config, workers, maxRuns, ht
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	start := func(n int) *fairPool {
-		p := &fairPool{ctx: ctx}
-		p.ready = sync.NewCond(&p.mu)
+		p := &fairPool{ctx: ctx, shards: make([]readyShard, min(4, n, maxRuns)), wake: make(chan struct{}, n)}
 		p.workers.Add(n)
-		for range n {
-			go p.work()
+		for i := range n {
+			go p.work(i % len(p.shards))
 		}
 		return p
 	}
@@ -57,12 +57,6 @@ func newBudgetScheduler(reg *executor.Registry, cfg Config, workers, maxRuns, ht
 	return s, func() {
 		stop()
 		for _, q := range pools {
-			q.mu.Lock()
-			// Synchronize with the empty-queue check before notifying waiters.
-			q.mu.Unlock()
-			q.ready.Broadcast()
-		}
-		for _, q := range pools {
 			q.workers.Wait()
 		}
 	}, nil
@@ -72,11 +66,19 @@ type fairPool struct {
 	http, model *fairPool
 	ctx         context.Context
 	slots       chan struct{}
-	mu          sync.Mutex
-	ready       *sync.Cond
-	front       *runLane
-	waiters     int
+	shards      []readyShard
+	sequence    atomic.Uint64
+	wake        chan struct{}
+	idle        atomic.Int32
 	workers     sync.WaitGroup
+}
+
+// A single lock protects this ring and the pending FIFOs of its lanes.
+// nonempty is only a scan hint; the ring is always rechecked under mu.
+type readyShard struct {
+	mu       sync.Mutex
+	front    *runLane
+	nonempty atomic.Bool
 }
 
 // A lane belongs to one invocation, even when callers reuse a run ID.
@@ -84,6 +86,7 @@ type fairPool struct {
 type runLane struct {
 	http, model *runLane
 	pool        *fairPool
+	key         uint64
 	runner      Pool
 	detach      func() bool
 	prev, next  *runLane
@@ -108,7 +111,8 @@ func (s *Scheduler) openPool(ctx context.Context, cancel context.CancelFunc) (ru
 		<-p.slots
 		return nil, ErrPoolClosed
 	}
-	return &runLane{pool: p, runner: Pool{ctx: ctx}, detach: context.AfterFunc(p.ctx, cancel), pending: make([]queuedTask, s.config.MaxParallelism)}, nil
+	// Use an admission sequence: external IDs may be empty or reused.
+	return &runLane{pool: p, key: p.sequence.Add(1) - 1, runner: Pool{ctx: ctx}, detach: context.AfterFunc(p.ctx, cancel), pending: make([]queuedTask, s.config.MaxParallelism)}, nil
 }
 
 // Only the dispatch loop allocates lanes. All classes share one admission
@@ -126,26 +130,28 @@ func (l *runLane) forNode(kind workflow.NodeType) *runLane {
 		return l
 	}
 	if *target == nil {
-		*target = &runLane{pool: p, runner: Pool{ctx: l.runner.ctx}, pending: make([]queuedTask, len(l.pending))}
+		*target = &runLane{pool: p, key: l.key, runner: Pool{ctx: l.runner.ctx}, pending: make([]queuedTask, len(l.pending))}
 	}
 	return *target
 }
 
 // Ready lanes form a circular list under p.mu. Reuse the lane itself
 // so reactivating an empty queue needs no allocation and rotation is O(1).
-func (p *fairPool) enqueue(l *runLane) {
+func (p *readyShard) enqueue(l *runLane) {
 	if p.front == nil {
 		l.prev, l.next = l, l
 		p.front = l
+		p.nonempty.Store(true)
 		return
 	}
 	l.prev, l.next = p.front.prev, p.front
 	l.prev.next, l.next.prev = l, l
 }
 
-func (p *fairPool) remove(l *runLane) {
+func (p *readyShard) remove(l *runLane) {
 	if l.next == l {
 		p.front = nil
+		p.nonempty.Store(false)
 	} else {
 		l.prev.next, l.next.prev = l.next, l.prev
 		if p.front == l {
@@ -155,12 +161,16 @@ func (p *fairPool) remove(l *runLane) {
 	l.prev, l.next = nil, nil
 }
 
+func (l *runLane) shard() *readyShard {
+	return &l.pool.shards[l.key%uint64(len(l.pool.shards))]
+}
+
 func (l *runLane) Submit(ctx context.Context, t Task) (<-chan Completion, error) {
-	p := l.pool
+	p := l.shard()
 	ch := make(chan Completion, 1)
 	q := queuedTask{task: t, ctx: ctx, completion: ch}
 	p.mu.Lock()
-	if p.ctx.Err() != nil {
+	if l.pool.ctx.Err() != nil {
 		p.mu.Unlock()
 		return nil, ErrPoolClosed
 	}
@@ -174,10 +184,12 @@ func (l *runLane) Submit(ctx context.Context, t Task) (<-chan Completion, error)
 		p.enqueue(l)
 	}
 	l.size++
-	wake := p.waiters > 0
 	p.mu.Unlock()
-	if wake {
-		p.ready.Signal()
+	if l.pool.idle.Load() > 0 {
+		select {
+		case l.pool.wake <- struct{}{}:
+		default:
+		}
 	}
 	return ch, nil
 }
@@ -193,7 +205,7 @@ func (l *runLane) Close() {
 }
 
 func (l *runLane) drain() {
-	p := l.pool
+	p := l.shard()
 	p.mu.Lock()
 	if l.next != nil {
 		p.remove(l)
@@ -206,32 +218,67 @@ func (l *runLane) drain() {
 	l.active.Wait()
 }
 
-func (p *fairPool) work() {
+func (p *readyShard) claim() (*runLane, queuedTask) {
+	p.mu.Lock()
+	if p.front == nil {
+		p.mu.Unlock()
+		return nil, queuedTask{}
+	}
+	l := p.front
+	q := l.pending[l.head]
+	l.pending[l.head] = queuedTask{}
+	l.head = (l.head + 1) % len(l.pending)
+	l.size--
+	if l.size == 0 {
+		p.remove(l)
+	} else {
+		p.front = l.next
+	}
+	// Register ownership before drain can detach this lane and wait.
+	l.active.Add(1)
+	p.mu.Unlock()
+	return l, q
+}
+
+// Rotate the first probe after each claim. A hot shard may use every
+// worker in its class, but cannot monopolize the next scan.
+func (p *fairPool) take(cursor *int) (*runLane, queuedTask) {
+	for range p.shards {
+		sh := &p.shards[*cursor]
+		*cursor = (*cursor + 1) % len(p.shards)
+		if sh.nonempty.Load() {
+			if l, q := sh.claim(); l != nil {
+				return l, q
+			}
+		}
+	}
+	return nil, queuedTask{}
+}
+
+func (p *fairPool) work(cursor int) {
 	defer p.workers.Done()
-	for {
-		p.mu.Lock()
-		for p.front == nil && p.ctx.Err() == nil {
-			p.waiters++
-			p.ready.Wait()
-			p.waiters--
+	for p.ctx.Err() == nil {
+		l, q := p.take(&cursor)
+		if l == nil {
+			// Register before the second scan so a racing submit either becomes
+			// visible to the scan or leaves a wake token. Tokens never own tasks.
+			p.idle.Add(1)
+			l, q = p.take(&cursor)
+			if l == nil {
+				select {
+				case <-p.ctx.Done():
+				case <-p.wake:
+				}
+				p.idle.Add(-1)
+				continue
+			}
+			p.idle.Add(-1)
 		}
 		if p.ctx.Err() != nil {
-			p.mu.Unlock()
+			complete(q, executor.Result{}, ErrPoolClosed)
+			l.active.Done()
 			return
 		}
-		l := p.front
-		q := l.pending[l.head]
-		l.pending[l.head] = queuedTask{}
-		l.head = (l.head + 1) % len(l.pending)
-		l.size--
-		if l.size == 0 {
-			p.remove(l)
-		} else {
-			p.front = l.next
-		}
-		// Register ownership before drain can detach this lane and wait.
-		l.active.Add(1)
-		p.mu.Unlock()
 		result, err := l.runner.execute(q)
 		complete(q, result, err)
 		l.active.Done()
