@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"math/bits"
 	"sync"
 	"sync/atomic"
 
@@ -38,10 +39,11 @@ func newBudgetScheduler(reg *executor.Registry, cfg Config, workers, maxRuns, ht
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	start := func(n int) *fairPool {
-		p := &fairPool{ctx: ctx, shards: make([]readyShard, min(4, n, maxRuns)), wake: make(chan struct{}, n)}
+		p := &fairPool{ctx: ctx, shards: make([]readyShard, min(4, n, maxRuns)), wake: make([]chan struct{}, n), idle: make([]atomic.Uint64, (n+63)/64)}
 		p.workers.Add(n)
 		for i := range n {
-			go p.work(i % len(p.shards))
+			p.wake[i] = make(chan struct{}, 1)
+			go p.work(i)
 		}
 		return p
 	}
@@ -68,8 +70,8 @@ type fairPool struct {
 	slots       chan struct{}
 	shards      []readyShard
 	sequence    atomic.Uint64
-	wake        chan struct{}
-	idle        atomic.Int32
+	wake        []chan struct{}
+	idle        []atomic.Uint64
 	workers     sync.WaitGroup
 }
 
@@ -90,7 +92,7 @@ type runLane struct {
 	runner      Pool
 	detach      func() bool
 	prev, next  *runLane
-	pending     []queuedTask
+	pending     []sharedTask
 	head, size  int
 	active      sync.WaitGroup
 }
@@ -112,7 +114,7 @@ func (s *Scheduler) openPool(ctx context.Context, cancel context.CancelFunc) (ru
 		return nil, ErrPoolClosed
 	}
 	// Use an admission sequence: external IDs may be empty or reused.
-	return &runLane{pool: p, key: p.sequence.Add(1) - 1, runner: Pool{ctx: ctx}, detach: context.AfterFunc(p.ctx, cancel), pending: make([]queuedTask, s.config.MaxParallelism)}, nil
+	return &runLane{pool: p, key: p.sequence.Add(1) - 1, runner: Pool{ctx: ctx}, detach: context.AfterFunc(p.ctx, cancel), pending: make([]sharedTask, s.config.MaxParallelism)}, nil
 }
 
 // Only the dispatch loop allocates lanes. All classes share one admission
@@ -130,7 +132,7 @@ func (l *runLane) forNode(kind workflow.NodeType) *runLane {
 		return l
 	}
 	if *target == nil {
-		*target = &runLane{pool: p, key: l.key, runner: Pool{ctx: l.runner.ctx}, pending: make([]queuedTask, len(l.pending))}
+		*target = &runLane{pool: p, key: l.key, runner: Pool{ctx: l.runner.ctx}, pending: make([]sharedTask, len(l.pending))}
 	}
 	return *target
 }
@@ -165,18 +167,40 @@ func (l *runLane) shard() *readyShard {
 	return &l.pool.shards[l.key%uint64(len(l.pool.shards))]
 }
 
+// Graph dispatch delivers directly to the run's bounded event queue.
+// Standalone Submit callers retain the one-shot completion contract.
+type sharedTask struct {
+	queuedTask
+	events chan<- schedulerEvent
+}
+
+func (q sharedTask) finish(result executor.Result, err error) {
+	if q.events == nil {
+		complete(q.queuedTask, result, err)
+		return
+	}
+	c := Completion{TaskID: q.task.ID, Result: result, Err: err}
+	sendSchedulerEvent(q.ctx, q.events, schedulerEvent{nodeID: q.task.ID, completion: c})
+}
+
 func (l *runLane) Submit(ctx context.Context, t Task) (<-chan Completion, error) {
-	p := l.shard()
 	ch := make(chan Completion, 1)
-	q := queuedTask{task: t, ctx: ctx, completion: ch}
+	if err := l.submit(sharedTask{queuedTask: queuedTask{task: t, ctx: ctx, completion: ch}}); err != nil {
+		return nil, err
+	}
+	return ch, nil
+}
+
+func (l *runLane) submit(q sharedTask) error {
+	p := l.shard()
 	p.mu.Lock()
 	if l.pool.ctx.Err() != nil {
 		p.mu.Unlock()
-		return nil, ErrPoolClosed
+		return ErrPoolClosed
 	}
-	if err := ctx.Err(); err != nil {
+	if err := q.ctx.Err(); err != nil {
 		p.mu.Unlock()
-		return nil, err
+		return err
 	}
 	// dispatch counts queued tasks against MaxParallelism, bounding this FIFO.
 	l.pending[(l.head+l.size)%len(l.pending)] = q
@@ -185,13 +209,27 @@ func (l *runLane) Submit(ctx context.Context, t Task) (<-chan Completion, error)
 	}
 	l.size++
 	p.mu.Unlock()
-	if l.pool.idle.Load() > 0 {
-		select {
-		case l.pool.wake <- struct{}{}:
-		default:
+	l.pool.notify()
+	return nil
+}
+
+// Reserve one idle worker before signaling. A buffered notification already
+// pending for that worker also guarantees a rescan, so signals can coalesce.
+func (p *fairPool) notify() {
+	for i := range p.idle {
+		word := &p.idle[i]
+		for mask := word.Load(); mask != 0; mask = word.Load() {
+			if !word.CompareAndSwap(mask, mask&(mask-1)) {
+				continue
+			}
+			id := 64*i + bits.TrailingZeros64(mask)
+			select {
+			case p.wake[id] <- struct{}{}:
+			default:
+			}
+			return
 		}
 	}
-	return ch, nil
 }
 
 func (l *runLane) Close() {
@@ -213,20 +251,20 @@ func (l *runLane) drain() {
 	p.mu.Unlock()
 	for i := range l.size {
 		q := l.pending[(l.head+i)%len(l.pending)]
-		complete(q, executor.Result{}, context.Canceled)
+		q.finish(executor.Result{}, context.Canceled)
 	}
 	l.active.Wait()
 }
 
-func (p *readyShard) claim() (*runLane, queuedTask) {
+func (p *readyShard) claim() (*runLane, sharedTask) {
 	p.mu.Lock()
 	if p.front == nil {
 		p.mu.Unlock()
-		return nil, queuedTask{}
+		return nil, sharedTask{}
 	}
 	l := p.front
 	q := l.pending[l.head]
-	l.pending[l.head] = queuedTask{}
+	l.pending[l.head] = sharedTask{}
 	l.head = (l.head + 1) % len(l.pending)
 	l.size--
 	if l.size == 0 {
@@ -242,7 +280,7 @@ func (p *readyShard) claim() (*runLane, queuedTask) {
 
 // Rotate the first probe after each claim. A hot shard may use every
 // worker in its class, but cannot monopolize the next scan.
-func (p *fairPool) take(cursor *int) (*runLane, queuedTask) {
+func (p *fairPool) take(cursor *int) (*runLane, sharedTask) {
 	for range p.shards {
 		sh := &p.shards[*cursor]
 		*cursor = (*cursor + 1) % len(p.shards)
@@ -252,35 +290,39 @@ func (p *fairPool) take(cursor *int) (*runLane, queuedTask) {
 			}
 		}
 	}
-	return nil, queuedTask{}
+	return nil, sharedTask{}
 }
 
-func (p *fairPool) work(cursor int) {
+func (p *fairPool) work(id int) {
+	cursor := id % len(p.shards)
+	word := &p.idle[id/64]
+	bit := uint64(1) << (id % 64)
+	wake := p.wake[id]
 	defer p.workers.Done()
 	for p.ctx.Err() == nil {
 		l, q := p.take(&cursor)
 		if l == nil {
 			// Register before the second scan so a racing submit either becomes
 			// visible to the scan or leaves a wake token. Tokens never own tasks.
-			p.idle.Add(1)
+			word.Or(bit)
 			l, q = p.take(&cursor)
 			if l == nil {
 				select {
 				case <-p.ctx.Done():
-				case <-p.wake:
+				case <-wake:
 				}
-				p.idle.Add(-1)
+				word.And(^bit)
 				continue
 			}
-			p.idle.Add(-1)
+			word.And(^bit)
 		}
 		if p.ctx.Err() != nil {
-			complete(q, executor.Result{}, ErrPoolClosed)
+			q.finish(executor.Result{}, ErrPoolClosed)
 			l.active.Done()
 			return
 		}
-		result, err := l.runner.execute(q)
-		complete(q, result, err)
+		result, err := l.runner.execute(q.queuedTask)
+		q.finish(result, err)
 		l.active.Done()
 	}
 }

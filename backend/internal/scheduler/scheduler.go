@@ -616,7 +616,11 @@ func (scheduler *Scheduler) dispatch(
 		}
 	}
 	if lane, ok := pool.(*runLane); ok {
-		pool = lane.forNode(node.Type)
+		err := lane.forNode(node.Type).submit(sharedTask{queuedTask: queuedTask{ctx: ctx, task: task}, events: events})
+		if err != nil && stopRelease != nil {
+			stopRelease()
+		}
+		return err
 	}
 	future, err := pool.Submit(ctx, task)
 	if err != nil {
