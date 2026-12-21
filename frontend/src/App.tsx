@@ -10,6 +10,7 @@ import {
   storedContext,
   type RepositoryContext,
 } from './repositoryContext'
+const Credentials = lazy(() => import('./Credentials'))
 const Editor = lazy(() =>
   import('./Editor').then((m) => ({ default: m.Editor })),
 )
@@ -126,7 +127,7 @@ export default function App() {
   const editing = path.startsWith('/workflows/')
   const section = compare
     ? '/components/compare'
-    : path === '/analysis' || path === '/knowledge'
+    : path === '/analysis' || path === '/knowledge' || path === '/credentials'
       ? path
       : path.startsWith('/runs')
         ? '/runs'
@@ -183,6 +184,8 @@ export default function App() {
                 navigate('/workflows/new')
               }}
             />
+          ) : path === '/credentials' ? (
+            <Credentials />
           ) : path === '/knowledge' ? (
             <Knowledge repository={context} />
           ) : path === '/workflows/new' ? (

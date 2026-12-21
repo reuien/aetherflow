@@ -16,6 +16,7 @@ export interface WorkflowNode {
   timeout?: string
   retry?: { max_attempts?: number; backoff?: string }
   execution_policy?: string
+  credential_id?: string
   idempotency_header?: string
   [key: string]: unknown
 }

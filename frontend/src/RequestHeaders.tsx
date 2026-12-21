@@ -15,10 +15,12 @@ const presets = [
 const bearerHint = 'Bearer <访问令牌>'
 
 export function RequestHeaders({
+  managed,
   draft,
   savedHeaders,
   onChange,
 }: {
+  managed: boolean
   draft: HeaderDraft
   savedHeaders: unknown
   onChange: (draft: HeaderDraft, edited: boolean) => void
@@ -137,16 +139,18 @@ export function RequestHeaders({
             role="group"
             aria-label="常用请求头"
           >
-            {presets.map(({ name, value }) => (
-              <button
-                type="button"
-                key={name}
-                title={value || bearerHint}
-                onClick={() => insert(draft.rows, name, value)}
-              >
-                {name}
-              </button>
-            ))}
+            {presets
+              .filter((p) => !managed || p.name !== 'Authorization')
+              .map(({ name, value }) => (
+                <button
+                  type="button"
+                  key={name}
+                  title={value || bearerHint}
+                  onClick={() => insert(draft.rows, name, value)}
+                >
+                  {name}
+                </button>
+              ))}
           </div>
           {draft.rows.length > 0 && (
             <ul className="request-header-list">
@@ -219,7 +223,7 @@ export function RequestHeaders({
             (row) => row.name.toLowerCase() === 'authorization',
           ) && (
             <p className="request-header-hint">
-              <code>{bearerHint}</code> · 值随草稿保存
+              鉴权头会随草稿保存，建议删除后改用调用凭据。
             </p>
           )}
           <button

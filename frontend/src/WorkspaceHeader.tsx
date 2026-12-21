@@ -9,6 +9,7 @@ import {
   GitBranch,
   GitCompare,
   History,
+  KeyRound,
   ScanSearch,
 } from 'lucide-react'
 import { Logo } from './components'
@@ -22,6 +23,7 @@ const tools = [
   { href: '/workflows', label: '工作流', Icon: GitBranch },
   { href: '/knowledge', label: '知识库', Icon: BookOpen },
   { href: '/runs', label: '执行记录', Icon: History },
+  { href: '/credentials', label: '凭据', Icon: KeyRound },
   { href: '/status', label: '服务状态', Icon: Activity },
 ]
 

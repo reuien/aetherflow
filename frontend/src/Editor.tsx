@@ -58,6 +58,8 @@ import {
 } from './graph'
 import { nodePalette, nodePresentation } from './nodePresentation'
 import { FlowNode } from './FlowNode'
+import { CredentialPicker } from './CredentialPicker'
+import { credentialConflict } from './credentialApi'
 import { RequestHeaders } from './RequestHeaders'
 import {
   headerDraftFrom,
@@ -538,6 +540,16 @@ export function Editor({
   }
   async function save(copy = false): Promise<Draft | undefined> {
     for (const { id, data } of nodes) {
+      if (
+        data.definition.credential_id &&
+        credentialConflict(data.definition)
+      ) {
+        setSelected(id)
+        showPanel('inspector', true)
+        throw new Error(
+          '节点 ' + id + ' 已绑定凭据，请移除冲突的鉴权请求头或幂等头。',
+        )
+      }
       if (data.definition.type !== 'http') continue
       const result = validateHeaderDraft(
         headerDrafts.get(id) ?? headerDraftFrom(data.definition.headers),
@@ -1122,6 +1134,12 @@ export function Editor({
               <Field label="节点类型">
                 <input value={node.data.definition.type} readOnly />
               </Field>
+              {['http', 'llm'].includes(node.data.definition.type) && (
+                <CredentialPicker
+                  node={node.data.definition}
+                  onChange={(credential_id) => patch({ credential_id })}
+                />
+              )}
               {node.data.definition.type !== 'start' && (
                 <details className="variable-help">
                   <summary>可用变量 · 点击复制</summary>
@@ -1322,6 +1340,7 @@ export function Editor({
                     </select>
                   </Field>
                   <RequestHeaders
+                    managed={!!node.data.definition.credential_id}
                     draft={
                       headerDrafts.get(node.id) ??
                       headerDraftFrom(node.data.definition.headers)
