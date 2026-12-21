@@ -11,6 +11,7 @@ type Definition struct {
 
 // Node describes one unit of work and its direct dependencies.
 type Node struct {
+	CredentialID    string     `json:"credential_id,omitempty"`
 	When            *Condition `json:"when,omitempty"`
 	Join            string     `json:"join,omitempty"`
 	ID              string

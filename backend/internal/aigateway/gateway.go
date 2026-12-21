@@ -27,6 +27,7 @@ type Usage struct {
 }
 
 type GenerateRequest struct {
+	CredentialID   string
 	Model          string
 	Messages       []Message
 	Temperature    *float64

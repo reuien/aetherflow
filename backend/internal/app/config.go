@@ -27,6 +27,7 @@ type LookupEnv func(string) (string, bool)
 
 // Config contains process-level settings for the single-process runtime.
 type Config struct {
+	CredentialKey          string            `yaml:"-" json:"-"`
 	APIToken               string            `yaml:"api_token"`
 	LocalAccess            bool              `yaml:"local_access"`
 	LocalModelHTTP         bool              `yaml:"local_model_http"`
@@ -118,6 +119,7 @@ func LoadConfig(lookup LookupEnv) (Config, error) {
 	}
 	addr, errAddr := netip.ParseAddrPort(config.Address)
 	config.LocalGitHubTUN = local && errAddr == nil && addr.Addr().IsLoopback()
+	config.CredentialKey, _ = lookup("AETHERFLOW_CREDENTIAL_KEY")
 	config.DeepSeekAPIKey = valueOrDefault(lookup, "DEEPSEEK_API_KEY", config.DeepSeekAPIKey)
 	config.DeepSeekEndpoint = valueOrDefault(lookup, "DEEPSEEK_ENDPOINT", config.DeepSeekEndpoint)
 	config.DeepSeekModel = valueOrDefault(lookup, "DEEPSEEK_MODEL", config.DeepSeekModel)
@@ -288,7 +290,7 @@ func validateModelQuota(config Config) error {
 	if config.ResumeExecutionEnabled && config.DatabaseURL == "" {
 		return errors.New("app: model quota with safe resume execution requires PostgreSQL")
 	}
-	if config.DeepSeekAPIKey == "" || config.DeepSeekModel == "" {
+	if (config.DeepSeekAPIKey == "" && config.CredentialKey == "") || config.DeepSeekModel == "" {
 		return errors.New("app: model quota requires a configured DeepSeek provider and model")
 	}
 	if quota.RPM <= 0 || quota.RPM > 100000 || quota.TPM <= 0 ||

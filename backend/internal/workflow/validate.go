@@ -3,10 +3,13 @@ package workflow
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 )
+
+var credentialIDPattern = regexp.MustCompile(`^cred_[0-9a-f]{32}$`)
 
 // ErrInvalidDefinition identifies a semantically invalid workflow definition.
 var ErrInvalidDefinition = errors.New("invalid workflow definition")
@@ -159,6 +162,20 @@ func Validate(definition Definition) error {
 			}
 		}
 
+		if node.CredentialID != "" {
+			invalid := !credentialIDPattern.MatchString(node.CredentialID) || (node.Type != NodeTypeHTTP && node.Type != NodeTypeLLM)
+			reserved := func(h string) bool {
+				return strings.EqualFold(h, "Authorization") || strings.EqualFold(h, "X-API-Key") || strings.EqualFold(h, "Proxy-Authorization") || strings.EqualFold(h, "Cookie")
+			}
+			for h := range node.Headers {
+				if reserved(h) {
+					invalid = true
+				}
+			}
+			if invalid || reserved(node.IdempotencyHeader) {
+				validationErrors = append(validationErrors, ValidationError{Code: CodeInvalid, NodeID: node.ID, Field: "credential_id"})
+			}
+		}
 		if node.OptionalSource && (node.Type != NodeTypeHTTP || (node.Method != "" && !strings.EqualFold(node.Method, "GET"))) {
 			validationErrors = append(validationErrors, ValidationError{Code: CodeInvalid, NodeID: node.ID, Field: "optional_source", Value: "requires HTTP GET"})
 		}

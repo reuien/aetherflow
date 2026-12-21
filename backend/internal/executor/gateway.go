@@ -105,14 +105,15 @@ func modelRequest(request Request) (aigateway.GenerateRequest, error) {
 	}
 	messages = append(messages, aigateway.Message{Role: "user", Content: prompt})
 	return aigateway.GenerateRequest{
-		Model: request.Node.Model, Messages: messages, IdempotencyKey: request.IdempotencyKey,
+		CredentialID: request.Node.CredentialID, Model: request.Node.Model, Messages: messages, IdempotencyKey: request.IdempotencyKey,
 	}, nil
 }
 
 func (executor *GatewayExecutor) generate(ctx context.Context, generation aigateway.GenerateRequest, onDelta func(string)) (Result, error) {
 	var err error
 	var response aigateway.GenerateResponse
-	if onDelta != nil {
+	// A reflected secret can span multiple chunks. Check the complete reply first.
+	if onDelta != nil && generation.CredentialID == "" {
 		response, err = executor.generateStream(ctx, generation, onDelta)
 	} else {
 		response, err = executor.gateway.Generate(ctx, generation)

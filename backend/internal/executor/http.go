@@ -19,11 +19,13 @@ import (
 var ErrResponseTooLarge = errors.New("executor response exceeds size limit")
 
 type HTTPConfig struct {
+	Credentials      CredentialResolver
 	Client           *http.Client
 	MaxResponseBytes int64
 }
 
 type HTTPExecutor struct {
+	credentials      CredentialResolver
 	client           *http.Client
 	maxResponseBytes int64
 }
@@ -52,7 +54,7 @@ func NewHTTPExecutor(config HTTPConfig) (*HTTPExecutor, error) {
 	if config.MaxResponseBytes <= 0 {
 		return nil, errors.New("executor: maximum response bytes must be positive")
 	}
-	return &HTTPExecutor{client: config.Client, maxResponseBytes: config.MaxResponseBytes}, nil
+	return &HTTPExecutor{credentials: config.Credentials, client: config.Client, maxResponseBytes: config.MaxResponseBytes}, nil
 }
 
 func (httpExecutor *HTTPExecutor) Execute(ctx context.Context, request Request) (Result, error) {
@@ -89,8 +91,22 @@ func (httpExecutor *HTTPExecutor) Execute(ctx context.Context, request Request) 
 		httpRequest.Header.Set("Content-Type", "application/json")
 	}
 
-	response, err := httpExecutor.client.Do(httpRequest)
+	client := httpExecutor.client
+	var secret string
+	if id := request.Node.CredentialID; id != "" {
+		secret, err = inject(httpRequest, httpExecutor.credentials, id, false)
+		if err != nil {
+			return Result{}, err
+		}
+		restricted := *client
+		restricted.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &restricted
+	}
+	response, err := client.Do(httpRequest)
 	if err != nil {
+		if secret != "" {
+			return Result{}, protectedError(ctx, err)
+		}
 		return Result{}, transportFailure{err}
 	}
 	defer response.Body.Close()
@@ -109,6 +125,9 @@ func (httpExecutor *HTTPExecutor) Execute(ctx context.Context, request Request) 
 
 	responseBody, err := readLimited(response.Body, httpExecutor.maxResponseBytes)
 	if err != nil {
+		if secret != "" {
+			return Result{}, protectedError(ctx, err)
+		}
 		return Result{}, readFailure{err}
 	}
 	if request.Node.OptionalSource && len(bytes.TrimSpace(responseBody)) == 0 {
@@ -118,9 +137,17 @@ func (httpExecutor *HTTPExecutor) Execute(ctx context.Context, request Request) 
 	if err != nil {
 		return Result{}, readFailure{err}
 	}
+	headers := safeHeaders(response.Header)
+	if secret != "" {
+		if reflected(safe, secret) {
+			return Result{}, errReflection
+		}
+		// Response headers may reflect arbitrary request values.
+		headers = nil
+	}
 	return Result{Output: HTTPResponse{
 		StatusCode: response.StatusCode,
-		Header:     safeHeaders(response.Header),
+		Header:     headers,
 		Body:       safe,
 	}}, nil
 }

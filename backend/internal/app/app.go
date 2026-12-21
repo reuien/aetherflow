@@ -10,6 +10,7 @@ import (
 
 	"github.com/reuien/aetherflow/internal/aigateway"
 	"github.com/reuien/aetherflow/internal/api"
+	"github.com/reuien/aetherflow/internal/credentials"
 	"github.com/reuien/aetherflow/internal/executor"
 	postgresstore "github.com/reuien/aetherflow/internal/persistence/postgres"
 	"github.com/reuien/aetherflow/internal/runservice"
@@ -72,6 +73,10 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (result error)
 		sessions, chatStore, runStore = manager, manager, manager
 		logger.Info("Redis session storage enabled")
 	}
+	var vault *credentials.Store
+	if config.CredentialKey != "" && config.DatabaseURL == "" {
+		return errors.New("credentials require PostgreSQL")
+	}
 	var runRepository runservice.Repository
 	var draftRepository workflowcatalog.Repository
 	var databaseReady func(context.Context) error
@@ -94,6 +99,12 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (result error)
 		stop()
 		if err != nil {
 			return err
+		}
+		if config.CredentialKey != "" {
+			vault, err = credentials.New(databasePool, config.SessionWorkspace, config.CredentialKey)
+			if err != nil {
+				return err
+			}
 		}
 		runRepository, err = postgresstore.NewRunRepository(databasePool)
 		if err != nil {
@@ -133,15 +144,20 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (result error)
 		httpNodeClient = executor.NewLocalGitHubClient(2*time.Minute, dns)
 		logger.Info("本地联调已启用 GitHub HTTPS Fake-IP (198.18.0.0/15) TUN 建连，保留 TLS 校验和内网拦截")
 	}
-	httpExecutor, err := executor.NewHTTPExecutor(executor.HTTPConfig{Client: httpNodeClient, MaxResponseBytes: config.MaxResponseBytes})
+	var resolver executor.CredentialResolver
+	if vault != nil {
+		resolver = vault
+	}
+	httpExecutor, err := executor.NewHTTPExecutor(executor.HTTPConfig{Credentials: resolver, Client: httpNodeClient, MaxResponseBytes: config.MaxResponseBytes})
 	if err != nil {
 		return err
 	}
 	if err := registry.Register(workflow.NodeTypeHTTP, httpExecutor); err != nil {
 		return err
 	}
-	if config.DeepSeekAPIKey != "" {
+	if config.DeepSeekAPIKey != "" || vault != nil {
 		deepSeekExecutor, err := executor.NewDeepSeekExecutor(executor.DeepSeekConfig{
+			Credentials:    resolver,
 			AllowLocalHTTP: config.LocalModelHTTP, Client: providerClient, Endpoint: config.DeepSeekEndpoint, APIKey: config.DeepSeekAPIKey,
 			DefaultModel: config.DeepSeekModel, MaxResponseBytes: config.MaxResponseBytes,
 		})
@@ -203,7 +219,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (result error)
 	if err != nil {
 		return err
 	}
-	handler, err := api.New(runService, api.Config{Debugger: runScheduler, Sessions: chatStore, Catalog: catalog, Readiness: func(probe context.Context) error {
+	handler, err := api.New(runService, api.Config{Credentials: vault, Debugger: runScheduler, Sessions: chatStore, Catalog: catalog, Readiness: func(probe context.Context) error {
 		if err := runService.Ready(probe); err != nil {
 			return err
 		}

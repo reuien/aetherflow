@@ -23,6 +23,7 @@ const DefaultDeepSeekEndpoint = "https://api.deepseek.com/chat/completions"
 var ErrInvalidDeepSeekResponse = errors.New("invalid DeepSeek response")
 
 type DeepSeekConfig struct {
+	Credentials      CredentialResolver
 	AllowLocalHTTP   bool
 	Client           *http.Client
 	Endpoint         string
@@ -87,7 +88,7 @@ func NewDeepSeekExecutor(config DeepSeekConfig) (*DeepSeekExecutor, error) {
 	client := *config.Client
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	config.Client = &client
-	if config.APIKey == "" {
+	if config.APIKey == "" && config.Credentials == nil {
 		return nil, errors.New("executor: DeepSeek API key is required")
 	}
 	if config.DefaultModel == "" {
@@ -116,7 +117,7 @@ func (deepSeekExecutor *DeepSeekExecutor) Execute(ctx context.Context, request R
 		messages = append(messages, aigateway.Message{Role: "system", Content: request.Node.SystemPrompt})
 	}
 	messages = append(messages, aigateway.Message{Role: "user", Content: userPrompt})
-	response, err := deepSeekExecutor.Generate(ctx, aigateway.GenerateRequest{Model: model, Messages: messages, IdempotencyKey: request.IdempotencyKey})
+	response, err := deepSeekExecutor.Generate(ctx, aigateway.GenerateRequest{CredentialID: request.Node.CredentialID, Model: model, Messages: messages, IdempotencyKey: request.IdempotencyKey})
 	if err != nil {
 		return Result{}, err
 	}
@@ -148,9 +149,23 @@ func (deepSeekExecutor *DeepSeekExecutor) Generate(ctx context.Context, request 
 		return aigateway.GenerateResponse{}, transportFailure{err}
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
-	httpRequest.Header.Set("Authorization", "Bearer "+deepSeekExecutor.config.APIKey)
+	var secret string
+	if request.CredentialID != "" {
+		secret, err = inject(httpRequest, deepSeekExecutor.config.Credentials, request.CredentialID, true)
+		if err != nil {
+			return aigateway.GenerateResponse{}, err
+		}
+	} else {
+		if deepSeekExecutor.config.APIKey == "" {
+			return aigateway.GenerateResponse{}, errCredential
+		}
+		httpRequest.Header.Set("Authorization", "Bearer "+deepSeekExecutor.config.APIKey)
+	}
 	response, err := deepSeekExecutor.config.Client.Do(httpRequest)
 	if err != nil {
+		if secret != "" {
+			return aigateway.GenerateResponse{}, protectedError(ctx, err)
+		}
 		return aigateway.GenerateResponse{}, transportFailure{err}
 	}
 	defer response.Body.Close()
@@ -164,14 +179,23 @@ func (deepSeekExecutor *DeepSeekExecutor) Generate(ctx context.Context, request 
 
 	responseBody, err := readLimited(response.Body, deepSeekExecutor.config.MaxResponseBytes)
 	if err != nil {
+		if secret != "" {
+			return aigateway.GenerateResponse{}, protectedError(ctx, err)
+		}
 		return aigateway.GenerateResponse{}, err
 	}
 	var completion deepSeekChatResponse
 	if err := json.Unmarshal(responseBody, &completion); err != nil {
+		if secret != "" {
+			return aigateway.GenerateResponse{}, ErrInvalidDeepSeekResponse
+		}
 		return aigateway.GenerateResponse{}, fmt.Errorf("%w: %v", ErrInvalidDeepSeekResponse, err)
 	}
 	if len(completion.Choices) == 0 {
 		return aigateway.GenerateResponse{}, fmt.Errorf("%w: response has no choices", ErrInvalidDeepSeekResponse)
+	}
+	if secret != "" && strings.Contains(completion.Choices[0].Message.Content, secret) {
+		return aigateway.GenerateResponse{}, errReflection
 	}
 	return aigateway.GenerateResponse{
 		Provider: deepSeekExecutor.Name(), Model: model, Content: completion.Choices[0].Message.Content,
@@ -205,6 +229,12 @@ type deepSeekStreamResponse struct {
 }
 
 func (deepSeekExecutor *DeepSeekExecutor) Stream(ctx context.Context, request aigateway.GenerateRequest) (aigateway.Stream, error) {
+	if request.CredentialID != "" {
+		return nil, aigateway.ErrStreamingUnsupported
+	}
+	if deepSeekExecutor.config.APIKey == "" {
+		return nil, errCredential
+	}
 	model := request.Model
 	if model == "" {
 		model = deepSeekExecutor.config.DefaultModel

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/reuien/aetherflow/internal/credentials"
 	"github.com/reuien/aetherflow/internal/runservice"
 	rt "github.com/reuien/aetherflow/internal/runtime"
 	"github.com/reuien/aetherflow/internal/safelog"
@@ -31,6 +32,7 @@ type RunService interface {
 }
 
 type Config struct {
+	Credentials     *credentials.Store
 	Debugger        *scheduler.Scheduler
 	Sessions        ConversationStore
 	Catalog         *workflowcatalog.Service
@@ -153,6 +155,7 @@ func New(service RunService, config Config) (*Handler, error) {
 	}
 	handler := &Handler{debugger: config.Debugger, debugSlots: make(chan struct{}, 2), sessions: config.Sessions, catalog: config.Catalog, readiness: config.Readiness, service: service, maxRequestBytes: config.MaxRequestBytes, logger: config.Logger}
 	mux := http.NewServeMux()
+	registerCredentials(mux, config.Credentials, config.MaxRequestBytes)
 	mux.HandleFunc("GET /{$}", handler.overview)
 	mux.HandleFunc("GET /healthz", handler.health)
 	mux.HandleFunc("GET /readyz", handler.ready)
