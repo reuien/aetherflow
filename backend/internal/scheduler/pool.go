@@ -144,10 +144,21 @@ func (pool *Pool) worker() {
 }
 
 func (pool *Pool) execute(queued queuedTask) (result executor.Result, err error) {
+	return pool.executeTask(queued, false)
+}
+
+// Dispatch in a shared lane already passes the lane's run context. Only
+// independent submission contexts require an additional cancellation hook.
+func (pool *Pool) executeTask(queued queuedTask, inheritsRun bool) (result executor.Result, err error) {
 	ctx, cancel := context.WithCancel(queued.ctx)
-	stop := context.AfterFunc(pool.ctx, cancel)
+	var stop func() bool
+	if !inheritsRun {
+		stop = context.AfterFunc(pool.ctx, cancel)
+	}
 	defer func() {
-		stop()
+		if stop != nil {
+			stop()
+		}
 		cancel()
 		if recovered := recover(); recovered != nil {
 			result = executor.Result{}

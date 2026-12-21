@@ -256,8 +256,7 @@ func (l *runLane) drain() {
 	l.active.Wait()
 }
 
-func (p *readyShard) claim() (*runLane, sharedTask) {
-	p.mu.Lock()
+func (p *readyShard) claimLocked() (*runLane, sharedTask) {
 	if p.front == nil {
 		p.mu.Unlock()
 		return nil, sharedTask{}
@@ -280,12 +279,21 @@ func (p *readyShard) claim() (*runLane, sharedTask) {
 
 // Rotate the first probe after each claim. A hot shard may use every
 // worker in its class, but cannot monopolize the next scan.
-func (p *fairPool) take(cursor *int) (*runLane, sharedTask) {
+func (p *fairPool) take(cursor *int, probe bool) (*runLane, sharedTask) {
 	for range p.shards {
 		sh := &p.shards[*cursor]
 		*cursor = (*cursor + 1) % len(p.shards)
 		if sh.nonempty.Load() {
-			if l, q := sh.claim(); l != nil {
+			// Prefer immediately available work on the first scan. The
+			// pre-park scan blocks on a busy shard so no work is stranded.
+			if probe {
+				if !sh.mu.TryLock() {
+					continue
+				}
+			} else {
+				sh.mu.Lock()
+			}
+			if l, q := sh.claimLocked(); l != nil {
 				return l, q
 			}
 		}
@@ -300,12 +308,12 @@ func (p *fairPool) work(id int) {
 	wake := p.wake[id]
 	defer p.workers.Done()
 	for p.ctx.Err() == nil {
-		l, q := p.take(&cursor)
+		l, q := p.take(&cursor, true)
 		if l == nil {
 			// Register before the second scan so a racing submit either becomes
 			// visible to the scan or leaves a wake token. Tokens never own tasks.
 			word.Or(bit)
-			l, q = p.take(&cursor)
+			l, q = p.take(&cursor, false)
 			if l == nil {
 				select {
 				case <-p.ctx.Done():
@@ -314,14 +322,19 @@ func (p *fairPool) work(id int) {
 				word.And(^bit)
 				continue
 			}
-			word.And(^bit)
+			// A submit may have reserved this worker while it was already
+			// claiming another task. Pass that wake on before executing:
+			// a slow task must not strand queued work behind sleeping peers.
+			if word.And(^bit)&bit == 0 {
+				p.notify()
+			}
 		}
 		if p.ctx.Err() != nil {
 			q.finish(executor.Result{}, ErrPoolClosed)
 			l.active.Done()
 			return
 		}
-		result, err := l.runner.execute(q.queuedTask)
+		result, err := l.runner.executeTask(q.queuedTask, q.events != nil)
 		q.finish(result, err)
 		l.active.Done()
 	}

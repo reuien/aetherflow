@@ -185,7 +185,17 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 		remainingDependencies[nodeID] = len(graph.Dependencies(nodeID))
 	}
 
-	initialNodes := state.Snapshot().Nodes
+	// Fresh shared runs have only pending nodes. Avoid materializing an
+	// entire snapshot and scanning all nodes twice just to find roots.
+	var initialNodes map[string]workflowruntime.NodeSnapshot
+	var settledOrder, readyOrder []string
+	if scheduler.shared != nil && resume == nil {
+		readyOrder = graph.Roots()
+	} else {
+		initialNodes = state.Snapshot().Nodes
+		settledOrder = graph.TopologicalOrder()
+		readyOrder = settledOrder
+	}
 	skipped := make(map[string]bool)
 	ready := make([]string, 0, graph.Len())
 	completed := 0
@@ -194,7 +204,7 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 	if scheduler.config.QuotaWait > 0 || (resume != nil && len(resume.QuotaDelays) > 0) {
 		quotaDeadlines = make(map[string]time.Time)
 	}
-	for _, nodeID := range graph.TopologicalOrder() {
+	for _, nodeID := range settledOrder {
 		status := initialNodes[nodeID].Status
 		if status == workflowruntime.NodeSkipped {
 			skipped[nodeID] = true
@@ -207,8 +217,11 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 			}
 		}
 	}
-	for _, nodeID := range graph.TopologicalOrder() {
-		status := initialNodes[nodeID].Status
+	for _, nodeID := range readyOrder {
+		status := workflowruntime.NodePending
+		if initialNodes != nil {
+			status = initialNodes[nodeID].Status
+		}
 		if (status == workflowruntime.NodePending || status == workflowruntime.NodeReady) && remainingDependencies[nodeID] == 0 {
 			if status == workflowruntime.NodePending {
 				if err := state.TransitionNode(nodeID, workflowruntime.NodeReady); err != nil {
@@ -405,6 +418,11 @@ func (scheduler *Scheduler) runWithEvents(ctx context.Context, runID string, gra
 			}
 			if err := state.TransitionRun(workflowruntime.RunSuccess); err != nil {
 				return resultSnapshot(state, results), err
+			}
+			if scheduler.shared != nil {
+				// The event loop exclusively owns these maps. Once all nodes
+				// have settled, transfer them without a second full-size copy.
+				return RunResult{State: state.Snapshot(), Outputs: results.outputs, Usage: results.usage, NodeUsage: results.nodeUsage}, nil
 			}
 			return resultSnapshot(state, results), nil
 		}
