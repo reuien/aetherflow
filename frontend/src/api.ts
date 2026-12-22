@@ -1,3 +1,4 @@
+import { setRunTerminalOpen } from './runTerminalState'
 import type {
   Diagnostic,
   Draft,
@@ -140,6 +141,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ workflow: definition, input }),
       headers: { 'Idempotency-Key': key },
+    }).then((result) => {
+      if (result.run?.id) setRunTerminalOpen(result.run.id, true)
+      return result
     }),
   run: (id: string, signal?: AbortSignal) =>
     request<Run>(`/v1/runs/${encodeURIComponent(id)}`, { signal }),
@@ -155,13 +159,18 @@ export const api = {
     request<{ run: Run; created: boolean }>(
       `/v1/runs/${encodeURIComponent(id)}/retry`,
       { method: 'POST', body: JSON.stringify({ node_id }) },
-    ),
-  resume: (id: string) =>
-    request<{ execution_enabled: boolean }>(
+    ).then((result) => {
+      if (result.run?.id) setRunTerminalOpen(result.run.id, true)
+      return result
+    }),
+  resume: (id: string) => {
+    setRunTerminalOpen(id, true)
+    return request<{ execution_enabled: boolean }>(
       `/v1/runs/${encodeURIComponent(id)}/resume`,
       { method: 'POST' },
       145_000,
-    ),
+    )
+  },
 }
 
 export const errorMessage = (error: unknown) =>

@@ -92,50 +92,6 @@
   font-size: 14px;
   font-weight: 600;
 }
-.run-node-label {
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: var(--secondary);
-  color: var(--muted);
-  font-size: 11px;
-  overflow-wrap: anywhere;
-}
-.run-output-fields {
-  display: grid;
-  gap: 20px;
-  padding: 12px 20px 20px;
-  min-width: 0;
-}
-.run-output-field {
-  min-width: 0;
-}
-.run-output-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-  margin-bottom: 6px;
-  font-size: 12px;
-}
-.run-output-label code {
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.run-output-value {
-  margin: 0;
-  padding: 14px 16px;
-  border-radius: 6px;
-  background: var(--background);
-  color: var(--foreground);
-  font:
-    13px/1.8 'SFMono-Regular',
-    Consolas,
-    monospace;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  tab-size: 2;
-}
 .run-path-legend {
   display: inline-flex;
   align-items: center;
@@ -272,12 +228,6 @@
   }
   .run-detail .run-overview > div {
     padding-inline: 14px;
-  }
-  .run-output-fields {
-    padding: 10px 14px 14px;
-  }
-  .run-output-value {
-    padding: 12px;
   }
   .run-graph-frame {
     padding: 8px;

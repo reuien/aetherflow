@@ -7,7 +7,14 @@ import { KnowledgeAnswer, useKnowledgeAnalysis } from './KnowledgeAnswer'
 import { knowledgeRequest } from './knowledgeLibrary'
 import { NodeTrace, FailureSummary, ParentRun, FocusedTrace } from './NodeTrace'
 import { recalledDefinition } from './graph'
-import { lazy, Suspense, useEffect, useState, useRef } from 'react'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useState,
+  useRef,
+  useSyncExternalStore,
+} from 'react'
 import { githubSource } from './analysisSources'
 import { useQuery, useQueries } from '@tanstack/react-query'
 import {
@@ -27,8 +34,15 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  Terminal,
 } from 'lucide-react'
-import { CopyValue, RunFinalOutput, runDuration } from './RunDetailPresentation'
+import { CopyValue, runDuration } from './RunDetailPresentation'
+import { RunTerminal } from './RunTerminal'
+import {
+  isRunTerminalOpen,
+  setRunTerminalOpen,
+  subscribeRunTerminal,
+} from './runTerminalState'
 import {
   api,
   duration,
@@ -457,7 +471,13 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
   )
 }
 export function RunDetail({ id }: { id: string }) {
+  const terminalOpen = useSyncExternalStore(
+    subscribeRunTerminal,
+    () => isRunTerminalOpen(id),
+    () => false,
+  )
   const live = useLiveRun(id)
+  const terminalToggle = useRef<HTMLButtonElement>(null)
   const [selection, setSelection] = useState<{ run: string; id: string }>()
   const focus = selection?.run === id ? selection : undefined
   const trace = useRef<HTMLDivElement>(null)
@@ -486,12 +506,6 @@ export function RunDetail({ id }: { id: string }) {
     )
   const run = live.run
   const topology = run?.topology ?? (run && recalledDefinition(run.id)?.nodes)
-  const finalResult =
-    run.output_node_id &&
-    run.outputs &&
-    Object.hasOwn(run.outputs, run.output_node_id)
-      ? run.outputs[run.output_node_id]
-      : undefined
   const fromAnalysis = isAnalysisWorkflow(run.workflow)
   const fromKnowledge = run.workflow === KNOWLEDGE_WORKFLOW
   const showFailure =
@@ -525,6 +539,17 @@ export function RunDetail({ id }: { id: string }) {
           </div>
         </div>
         <div className="actions">
+          <button
+            type="button"
+            ref={terminalToggle}
+            className="button secondary run-terminal-toggle"
+            aria-expanded={terminalOpen}
+            aria-controls="run-terminal-panel"
+            onClick={() => setRunTerminalOpen(id, !terminalOpen)}
+          >
+            <Terminal size={15} aria-hidden="true" />
+            终端
+          </button>
           <button className="button secondary" onClick={live.reload}>
             <RefreshCw size={15} />
             刷新
@@ -616,9 +641,19 @@ export function RunDetail({ id }: { id: string }) {
           </strong>
         </div>
       </div>
-      {finalResult !== undefined && (
-        <RunFinalOutput value={finalResult} nodeId={run.output_node_id} />
-      )}
+      <RunTerminal
+        key={id}
+        run={run}
+        events={live.events}
+        text={live.text}
+        connection={live.connection}
+        error={actionError || live.error}
+        open={terminalOpen}
+        close={() => {
+          setRunTerminalOpen(id, false)
+          terminalToggle.current?.focus()
+        }}
+      />
       {report && (
         <section className="panel">
           <div className="section-header">

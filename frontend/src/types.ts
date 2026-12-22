@@ -94,6 +94,7 @@ export interface RunSummary {
   completed_at?: string
 }
 export interface Run extends RunSummary {
+  workflow_source?: Record<string, unknown>
   retry_node_id?: string
   output_node_id?: string
   topology?: WorkflowNode[]
