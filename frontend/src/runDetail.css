@@ -1,0 +1,285 @@
+/* Scoped to the run detail surface; shared editor and reader styles stay intact. */
+.run-detail {
+  --run-border: color-mix(in srgb, var(--border) 70%, transparent);
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.run-detail > *,
+.run-detail .run-heading,
+.run-detail .section-header > * {
+  min-width: 0;
+}
+.run-detail .panel,
+.run-detail .run-detail-header,
+.run-detail .run-overview {
+  margin: 0;
+  border: 1px solid var(--run-border);
+  border-radius: 8px;
+  background: var(--card);
+}
+.run-detail .run-detail-header {
+  align-items: center;
+  gap: 16px 24px;
+  padding: 20px;
+}
+.run-heading {
+  flex: 1 1 300px;
+}
+.run-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.run-detail .run-detail-header h1 {
+  margin: 0;
+  font-size: 21px;
+  line-height: 1.45;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.run-identifier {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--muted);
+}
+.run-identifier code {
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.run-copy-control {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.run-detail .run-copy {
+  width: 30px;
+  height: 30px;
+  color: var(--muted);
+}
+.run-detail .run-copy:hover {
+  color: var(--foreground);
+}
+.run-detail .run-overview {
+  gap: 0;
+  padding: 16px 0;
+}
+.run-detail .run-overview > div {
+  padding: 2px 20px;
+}
+.run-detail .run-overview > div + div {
+  border-inline-start: 1px solid var(--run-border);
+}
+.run-detail .run-overview small {
+  margin-bottom: 7px;
+  font-size: 11px;
+}
+.run-detail .run-overview strong {
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.run-detail .section-header {
+  gap: 8px 16px;
+  padding: 16px 20px;
+  border-color: var(--run-border);
+}
+.run-detail .section-header h2 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.run-node-label {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--secondary);
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.run-output-fields {
+  display: grid;
+  gap: 20px;
+  padding: 12px 20px 20px;
+  min-width: 0;
+}
+.run-output-field {
+  min-width: 0;
+}
+.run-output-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+.run-output-label code {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.run-output-value {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--foreground);
+  font:
+    13px/1.8 'SFMono-Regular',
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+.run-path-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.run-path-legend > span {
+  flex-shrink: 0;
+  width: 16px;
+  border-top: 1px dashed var(--muted);
+}
+.run-graph-frame {
+  padding: 12px;
+}
+.run-detail .run-graph-frame .react-flow {
+  border-radius: 6px;
+  background: var(--background);
+}
+.run-detail .react-flow__controls {
+  overflow: hidden;
+  border: 1px solid var(--run-border);
+  border-radius: 5px;
+  box-shadow: none;
+}
+.run-detail .react-flow__controls-button {
+  background: var(--secondary);
+  border-color: var(--run-border);
+  fill: var(--foreground);
+}
+.run-detail .react-flow__controls-button:hover {
+  background: var(--hover);
+}
+.run-detail .run-disclosure > summary,
+.run-detail .run-results > details > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 20px;
+  min-width: 0;
+  list-style: none;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 550;
+}
+.run-detail .run-disclosure > summary::-webkit-details-marker,
+.run-detail .run-results > details > summary::-webkit-details-marker {
+  display: none;
+}
+.run-disclosure > summary > svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.run-disclosure[open] > summary > svg {
+  transform: rotate(90deg);
+}
+.run-detail .run-disclosure > summary:hover,
+.run-detail .run-results > details > summary:hover {
+  background: var(--secondary);
+}
+.run-detail summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -3px;
+  border-radius: 6px;
+}
+.run-detail .run-disclosure[open] > summary {
+  border-bottom: 1px solid var(--run-border);
+}
+.run-detail .run-results > details > summary {
+  padding-block: 13px;
+  font-size: 12px;
+  font-weight: 400;
+}
+.run-detail .run-results > details > summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  margin-inline: 4px;
+  border-right: 1px solid var(--muted);
+  border-bottom: 1px solid var(--muted);
+  transform: rotate(-45deg);
+}
+.run-detail .run-results > details[open] > summary::before {
+  transform: rotate(45deg);
+}
+.run-detail .run-results > details + details {
+  border-top: 1px solid var(--run-border);
+}
+.run-detail .run-disclosure > .node-trace,
+.run-detail .run-results > p {
+  margin: 16px 20px;
+}
+.run-detail .trace-target > .panel + * {
+  margin-top: 18px;
+}
+.run-detail .document-reader,
+.run-detail .source-preview,
+.run-detail .json-output {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 800px) {
+  .run-detail .run-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 16px;
+  }
+  .run-detail .run-overview > div:nth-child(3) {
+    border-inline-start: 0;
+  }
+}
+@media (max-width: 480px) {
+  .run-detail {
+    gap: 14px;
+  }
+  .run-detail .run-detail-header,
+  .run-detail .section-header,
+  .run-detail .run-disclosure > summary,
+  .run-detail .run-results > details > summary {
+    padding: 14px;
+  }
+  .run-detail .run-detail-header h1 {
+    font-size: 19px;
+  }
+  .run-detail-header .actions {
+    gap: 8px;
+    width: 100%;
+  }
+  .run-detail-header .actions > button {
+    flex: 1;
+  }
+  .run-detail .run-overview > div {
+    padding-inline: 14px;
+  }
+  .run-output-fields {
+    padding: 10px 14px 14px;
+  }
+  .run-output-value {
+    padding: 12px;
+  }
+  .run-graph-frame {
+    padding: 8px;
+  }
+}

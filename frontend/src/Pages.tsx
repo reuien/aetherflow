@@ -21,7 +21,14 @@ import { knowledgeRepository, KNOWLEDGE_WORKFLOW } from './knowledgeLibrary'
 import { analysisFailure } from './analysisErrors'
 import { analysisLabels, isAnalysisWorkflow } from './analysisWorkflows'
 import { exportReport, type ReportFormat } from './reportExport'
-import { ArrowUpRight, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import {
+  ArrowUpRight,
+  ChevronRight,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react'
+import { CopyValue, RunFinalOutput, runDuration } from './RunDetailPresentation'
 import {
   api,
   duration,
@@ -505,15 +512,17 @@ export function RunDetail({ id }: { id: string }) {
     ? analysisCoverage(run, evidence)
     : []
   return (
-    <>
-      <header className="page-header">
-        <div>
-          <h1>
-            {workflowLabel(run.workflow)} <StatusBadge status={run.status} />
-          </h1>
-          <p className="mono" title={run.id}>
-            {run.id}
-          </p>
+    <div className="run-detail">
+      <header className="page-header run-detail-header">
+        <div className="run-heading">
+          <div className="run-title-row">
+            <h1>{workflowLabel(run.workflow)}</h1>
+            <StatusBadge status={run.status} />
+          </div>
+          <div className="run-identifier">
+            <code>{run.id}</code>
+            <CopyValue key={run.id} text={run.id} label="复制运行 ID" />
+          </div>
         </div>
         <div className="actions">
           <button className="button secondary" onClick={live.reload}>
@@ -584,38 +593,31 @@ export function RunDetail({ id }: { id: string }) {
           }}
         />
       )}
+      <div className="run-overview" aria-label="运行指标">
+        <div>
+          <small>连接状态</small>
+          <strong>
+            <span className="live-dot" />
+            {live.connection}
+          </strong>
+        </div>
+        <div>
+          <small>开始时间</small>
+          <strong>{formatDate(run.started_at)}</strong>
+        </div>
+        <div>
+          <small>运行耗时</small>
+          <strong>{runDuration(run.started_at, run.completed_at)}</strong>
+        </div>
+        <div>
+          <small>使用 Token</small>
+          <strong>
+            {(run.usage?.input_tokens || 0) + (run.usage?.output_tokens || 0)}
+          </strong>
+        </div>
+      </div>
       {finalResult !== undefined && (
-        <section className="panel">
-          <div className="section-header">
-            <h2>最终输出</h2>
-            <code>{run.output_node_id}</code>
-          </div>
-          {finalResult &&
-          typeof finalResult === 'object' &&
-          !Array.isArray(finalResult) ? (
-            Object.entries(finalResult).map(([key, value]) => (
-              <div className="section-header" key={key}>
-                <strong>{key}</strong>
-                <pre
-                  style={{
-                    whiteSpace: 'pre-wrap',
-                    overflowWrap: 'anywhere',
-                    minWidth: 0,
-                  }}
-                >
-                  {typeof value === 'string'
-                    ? value
-                    : JSON.stringify(value, null, 2)}
-                </pre>
-              </div>
-            ))
-          ) : (
-            <TextReader
-              name="result.json"
-              text={JSON.stringify(finalResult, null, 2)}
-            />
-          )}
-        </section>
+        <RunFinalOutput value={finalResult} nodeId={run.output_node_id} />
       )}
       {report && (
         <section className="panel">
@@ -816,45 +818,27 @@ export function RunDetail({ id }: { id: string }) {
           </div>
         </section>
       )}
-      <div className="run-overview">
-        <div>
-          <small>连接状态</small>
-          <strong>
-            <span className="live-dot" />
-            {live.connection}
-          </strong>
-        </div>
-        <div>
-          <small>开始时间</small>
-          <strong>{formatDate(run.started_at)}</strong>
-        </div>
-        <div>
-          <small>运行耗时</small>
-          <strong>{duration(run.started_at, run.completed_at)}</strong>
-        </div>
-        <div>
-          <small>使用 Token</small>
-          <strong>
-            {(run.usage?.input_tokens || 0) + (run.usage?.output_tokens || 0)}
-          </strong>
-        </div>
-      </div>
       <div ref={trace} className="trace-target" tabIndex={-1}>
         {topology?.length ? (
           <section className="panel">
             <div className="section-header">
               <h2>执行路径</h2>
-              <small className="muted">虚线节点已跳过 · 未发起执行</small>
+              <small className="run-path-legend">
+                <span aria-hidden="true" />
+                虚线节点已跳过 · 未发起执行
+              </small>
             </div>
-            <Suspense fallback={<p>加载执行路径…</p>}>
-              <RunGraph
-                key={id}
-                focus={focus}
-                locate={locate}
-                nodes={topology}
-                state={run.state?.nodes}
-              />
-            </Suspense>
+            <div className="run-graph-frame">
+              <Suspense fallback={<p>加载执行路径…</p>}>
+                <RunGraph
+                  key={id}
+                  focus={focus}
+                  locate={locate}
+                  nodes={topology}
+                  state={run.state?.nodes}
+                />
+              </Suspense>
+            </div>
           </section>
         ) : null}
         {focus && (
@@ -867,8 +851,11 @@ export function RunDetail({ id }: { id: string }) {
           />
         )}
       </div>
-      <details className="panel" open={run.status === 'FAILED'}>
-        <summary>节点执行与尝试记录</summary>
+      <details className="panel run-disclosure" open={run.status === 'FAILED'}>
+        <summary>
+          <ChevronRight size={16} aria-hidden="true" />
+          <span>节点执行与尝试记录</span>
+        </summary>
         {live.events.length > 0 && (
           <details className="node-trace">
             <summary>本次连接事件 · {live.events.length}</summary>
@@ -937,10 +924,11 @@ export function RunDetail({ id }: { id: string }) {
           </table>
         </div>
       </details>
-      <section className="panel">
-        <div className="section-header">
-          <h2>执行结果</h2>
-        </div>
+      <details className="panel run-disclosure run-results" open>
+        <summary>
+          <ChevronRight size={16} aria-hidden="true" />
+          <span>执行结果</span>
+        </summary>
         {Object.entries(run.outputs ?? {})
           .filter(
             ([name]) =>
@@ -980,7 +968,7 @@ export function RunDetail({ id }: { id: string }) {
               : '结果将在节点完成后显示。'}
           </p>
         )}
-      </section>
+      </details>
       {Object.keys(live.text).length > 0 && (
         <section className="panel">
           <div className="section-header">
@@ -1026,7 +1014,7 @@ export function RunDetail({ id }: { id: string }) {
           </div>
         </details>
       )}
-    </>
+    </div>
   )
 }
 export function ServiceStatus() {

@@ -52,6 +52,7 @@ export default function RunGraph({
         onNodeClick={(_, node) => locate(node.id)}
         elementsSelectable={false}
         fitView
+        fitViewOptions={{ minZoom: 0.1, padding: 0.2 }}
         minZoom={0.1}
         maxZoom={1.5}
         colorMode="dark"
