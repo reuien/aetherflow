@@ -171,7 +171,7 @@ func (q *Queries) ListDrafts(ctx context.Context, arg ListDraftsParams) ([]ListD
 }
 
 const listRunHistory = `-- name: ListRunHistory :many
-select id, workflow_name, status, usage, created_at, started_at, completed_at
+select id, workflow_name, status, usage, created_at, started_at, completed_at, workflow_source
 from workflow_runs
 where ($1::text = '' or status = $1)
   and ($2::text = '' or workflow_name = $2)
@@ -190,13 +190,14 @@ type ListRunHistoryParams struct {
 }
 
 type ListRunHistoryRow struct {
-	ID           string             `json:"id"`
-	WorkflowName string             `json:"workflow_name"`
-	Status       string             `json:"status"`
-	Usage        []byte             `json:"usage"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
-	StartedAt    pgtype.Timestamptz `json:"started_at"`
-	CompletedAt  pgtype.Timestamptz `json:"completed_at"`
+	ID             string             `json:"id"`
+	WorkflowName   string             `json:"workflow_name"`
+	Status         string             `json:"status"`
+	Usage          []byte             `json:"usage"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	StartedAt      pgtype.Timestamptz `json:"started_at"`
+	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
+	WorkflowSource []byte             `json:"workflow_source"`
 }
 
 func (q *Queries) ListRunHistory(ctx context.Context, arg ListRunHistoryParams) ([]ListRunHistoryRow, error) {
@@ -222,6 +223,7 @@ func (q *Queries) ListRunHistory(ctx context.Context, arg ListRunHistoryParams) 
 			&i.CreatedAt,
 			&i.StartedAt,
 			&i.CompletedAt,
+			&i.WorkflowSource,
 		); err != nil {
 			return nil, err
 		}

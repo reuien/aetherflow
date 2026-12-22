@@ -8,9 +8,24 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AetherflowWorkspace struct {
+	Singleton   bool   `json:"singleton"`
+	WorkspaceID string `json:"workspace_id"`
+}
+
 type SchemaMigration struct {
 	Version   string             `json:"version"`
 	AppliedAt pgtype.Timestamptz `json:"applied_at"`
+}
+
+type WorkflowCredential struct {
+	WorkspaceID string             `json:"workspace_id"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Kind        string             `json:"kind"`
+	Endpoint    string             `json:"endpoint"`
+	Ciphertext  []byte             `json:"ciphertext"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
 type WorkflowDraft struct {
@@ -46,6 +61,7 @@ type WorkflowRun struct {
 	ResumeGeneration   int64              `json:"resume_generation"`
 	ResumeOwner        *string            `json:"resume_owner"`
 	ResumeLeaseUntil   pgtype.Timestamptz `json:"resume_lease_until"`
+	WorkflowSource     []byte             `json:"workflow_source"`
 }
 
 type WorkflowRunNode struct {
@@ -67,4 +83,18 @@ type WorkflowRunNode struct {
 	ClaimLeaseUntil            pgtype.Timestamptz `json:"claim_lease_until"`
 	QuotaNotBefore             pgtype.Timestamptz `json:"quota_not_before"`
 	QuotaDeadline              pgtype.Timestamptz `json:"quota_deadline"`
+}
+
+type WorkflowVersion struct {
+	WorkspaceID    string             `json:"workspace_id"`
+	WorkflowID     string             `json:"workflow_id"`
+	Version        int64              `json:"version"`
+	DraftVersion   int64              `json:"draft_version"`
+	Name           string             `json:"name"`
+	Description    string             `json:"description"`
+	Notes          string             `json:"notes"`
+	Definition     []byte             `json:"definition"`
+	PublishedAt    pgtype.Timestamptz `json:"published_at"`
+	Status         string             `json:"status"`
+	PublicationKey string             `json:"publication_key"`
 }

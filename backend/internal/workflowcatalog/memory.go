@@ -10,14 +10,16 @@ import (
 )
 
 type MemoryRepository struct {
-	mu     sync.RWMutex
-	drafts map[string]Draft
-	byKey  map[string]string
-	limit  int
+	workspace string
+	mu        sync.RWMutex
+	drafts    map[string]Draft
+	byKey     map[string]string
+	limit     int
+	releases  map[string][]Release
 }
 
 func NewMemoryRepository(limit int) *MemoryRepository {
-	return &MemoryRepository{drafts: make(map[string]Draft), byKey: make(map[string]string), limit: limit}
+	return &MemoryRepository{drafts: make(map[string]Draft), byKey: make(map[string]string), limit: limit, releases: make(map[string][]Release)}
 }
 
 func (repository *MemoryRepository) Create(ctx context.Context, draft Draft) (Draft, bool, error) {

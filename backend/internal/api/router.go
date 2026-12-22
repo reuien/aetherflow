@@ -54,8 +54,10 @@ type Handler struct {
 }
 
 type submitRequest struct {
-	Workflow json.RawMessage `json:"workflow"`
-	Input    map[string]any  `json:"input"`
+	WorkflowID string          `json:"workflow_id,omitempty"`
+	Version    int64           `json:"version,omitempty"`
+	Workflow   json.RawMessage `json:"workflow"`
+	Input      map[string]any  `json:"input"`
 }
 
 type submitResponse struct {
@@ -172,6 +174,10 @@ func New(service RunService, config Config) (*Handler, error) {
 	mux.HandleFunc("PUT /v1/workflows/{id}", handler.updateWorkflow)
 	mux.HandleFunc("DELETE /v1/workflows/{id}", handler.deleteWorkflow)
 	mux.HandleFunc("POST /v1/workflows/{id}/validate", handler.validateWorkflow)
+	mux.HandleFunc("POST /v1/workflows/{id}/publish", handler.publishWorkflow)
+	mux.HandleFunc("GET /v1/workflows/{id}/versions", handler.listWorkflowVersions)
+	mux.HandleFunc("GET /v1/workflows/{id}/versions/{version}", handler.getWorkflowVersion)
+	mux.HandleFunc("POST /v1/workflows/{id}/versions/{version}/restore", handler.restoreWorkflowVersion)
 	mux.HandleFunc("GET /v1/runs/{id}/checkpoints", handler.checkpoints)
 	mux.HandleFunc("GET /v1/runs/{id}/resume-plan", handler.resumePlan)
 	mux.HandleFunc("POST /v1/runs/{id}/retry", handler.retryNode)
@@ -215,13 +221,17 @@ func (handler *Handler) submit(writer http.ResponseWriter, request *http.Request
 		handler.writeDiagnosticError(request, writer, http.StatusBadRequest, errorCodeInvalidRequest, errors.New("request body is invalid"), err)
 		return
 	}
-	definition, err := workflow.Parse(payload.Workflow, workflow.FormatJSON)
+	raw, source, ok := handler.resolveWorkflow(writer, request, payload)
+	if !ok {
+		return
+	}
+	definition, err := workflow.Parse(raw, workflow.FormatJSON)
 	if err != nil {
 		handler.writeDiagnosticError(request, writer, http.StatusBadRequest, errorCodeInvalidWorkflow, errors.New("workflow definition is invalid"), err)
 		return
 	}
 	record, created, err := handler.service.Submit(runservice.SubmitRequest{
-		IdempotencyKey: idempotencyKey, Definition: definition, Input: payload.Input,
+		IdempotencyKey: idempotencyKey, Definition: definition, Input: payload.Input, Source: source,
 	})
 	if err != nil {
 		handler.writeServiceError(request, writer, err)

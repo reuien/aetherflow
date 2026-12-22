@@ -71,13 +71,24 @@ type Config struct {
 	MaxResumePreparations  int
 }
 
+// WorkflowSource records the immutable publication or explicitly marks a draft trial.
+type WorkflowSource struct {
+	Mode         string `json:"mode"`
+	WorkspaceID  string `json:"workspace_id,omitempty"`
+	WorkflowID   string `json:"workflow_id,omitempty"`
+	Version      int64  `json:"version,omitempty"`
+	DraftVersion int64  `json:"draft_version,omitempty"`
+}
+
 type SubmitRequest struct {
+	Source         WorkflowSource
 	IdempotencyKey string
 	Definition     workflow.Definition
 	Input          map[string]any
 }
 
 type Record struct {
+	Source       WorkflowSource            `json:"workflow_source"`
 	RetryNodeID  string                    `json:"retry_node_id,omitempty"`
 	Topology     []TopologyNode            `json:"topology,omitempty"`
 	OutputNodeID string                    `json:"output_node_id,omitempty"`
@@ -234,6 +245,12 @@ func (service *Service) submit(request SubmitRequest, seed *retrySeed) (Record, 
 	if request.IdempotencyKey == "" {
 		return Record{}, false, ErrIdempotencyRequired
 	}
+	if request.Source.Mode == "" {
+		request.Source.Mode = "draft"
+	}
+	if !request.Source.valid() {
+		return Record{}, false, workflow.ErrInvalidDefinition
+	}
 	normalized, err := workflow.PrepareInput(request.Definition, request.Input)
 	if err != nil {
 		return Record{}, false, err
@@ -278,6 +295,7 @@ func (service *Service) submit(request SubmitRequest, seed *retrySeed) (Record, 
 	runID := service.config.IDGenerator()
 	now := time.Now().UTC()
 	record := Record{
+		Source:   request.Source,
 		Topology: Topology(request.Definition), ID: runID, OutputNodeID: request.Definition.OutputID(), Workflow: request.Definition.Name, Status: workflowruntime.RunPending,
 		State: workflowruntime.Snapshot{Status: workflowruntime.RunPending, Nodes: pendingNodeSnapshots(request.Definition)}, CreatedAt: now,
 		Outputs: map[string]any{}, NodeUsage: map[string]executor.Usage{},
@@ -682,7 +700,8 @@ func requestFingerprint(request SubmitRequest) ([sha256.Size]byte, error) {
 	encoded, err := json.Marshal(struct {
 		Definition workflow.Definition `json:"definition"`
 		Input      map[string]any      `json:"input"`
-	}{Definition: request.Definition, Input: request.Input})
+		Source     *WorkflowSource     `json:"workflow_source,omitempty"`
+	}{Definition: request.Definition, Input: request.Input, Source: fingerprintSource(request.Source)})
 	if err != nil {
 		return [sha256.Size]byte{}, fmt.Errorf("runservice: fingerprint request: %w", err)
 	}
@@ -767,4 +786,22 @@ func persistenceError(err error) error {
 		return err
 	}
 	return fmt.Errorf("%w: %v", ErrPersistence, err)
+}
+
+func (source WorkflowSource) valid() bool {
+	switch source.Mode {
+	case "draft":
+		return source.Version == 0 && source.DraftVersion >= 0 && (source.DraftVersion == 0 || source.WorkflowID != "")
+	case "published":
+		return source.WorkspaceID != "" && source.WorkflowID != "" && source.Version > 0 && source.DraftVersion == 0
+	default:
+		return false
+	}
+}
+func fingerprintSource(source WorkflowSource) *WorkflowSource {
+	// Retain the existing raw-draft request fingerprint across upgrades.
+	if source.WorkflowID == "" && source.Version == 0 && source.DraftVersion == 0 && (source.Mode == "" || source.Mode == "draft") {
+		return nil
+	}
+	return &source
 }

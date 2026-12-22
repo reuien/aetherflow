@@ -346,8 +346,17 @@ func createRunParams(run runservice.PersistedRun) (postgresql.CreateRunParams, e
 	if err != nil {
 		return postgresql.CreateRunParams{}, err
 	}
+	source := run.Record.Source
+	if source.Mode == "" {
+		source.Mode = "draft"
+	}
+	sourceJSON, err := json.Marshal(source)
+	if err != nil {
+		return postgresql.CreateRunParams{}, err
+	}
 	return postgresql.CreateRunParams{
-		ID: run.Record.ID, WorkflowName: run.Record.Workflow, IdempotencyKey: run.IdempotencyKey,
+		WorkflowSource: sourceJSON,
+		ID:             run.Record.ID, WorkflowName: run.Record.Workflow, IdempotencyKey: run.IdempotencyKey,
 		RequestFingerprint: run.RequestFingerprint, Definition: definition, Input: input,
 		Status: string(run.Record.Status), State: state, Outputs: outputs, Usage: usage,
 		NodeUsage: nodeUsage, Error: run.Record.Error, CreatedAt: pgtype.Timestamptz{Time: run.Record.CreatedAt, Valid: true},
@@ -385,7 +394,7 @@ func decodeRun(row postgresql.WorkflowRun) (runservice.PersistedRun, error) {
 		data   []byte
 		target any
 	}{
-		{row.Definition, &run.Definition}, {row.Input, &run.Input}, {row.State, &run.Record.State},
+		{row.WorkflowSource, &run.Record.Source}, {row.Definition, &run.Definition}, {row.Input, &run.Input}, {row.State, &run.Record.State},
 		{row.Outputs, &run.Record.Outputs}, {row.Usage, &run.Record.Usage}, {row.NodeUsage, &run.Record.NodeUsage},
 	}
 	for _, decoder := range decoders {

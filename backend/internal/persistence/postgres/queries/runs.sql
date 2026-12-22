@@ -2,12 +2,12 @@
 insert into workflow_runs (
     id, workflow_name, idempotency_key, request_fingerprint,
     definition, input, status, state, outputs, usage, node_usage,
-    error, version, created_at, started_at, completed_at
+    error, version, created_at, started_at, completed_at, workflow_source
 ) values (
     sqlc.arg(id), sqlc.arg(workflow_name), sqlc.arg(idempotency_key), sqlc.arg(request_fingerprint),
     sqlc.arg(definition), sqlc.arg(input), sqlc.arg(status), sqlc.arg(state), sqlc.arg(outputs),
     sqlc.arg(usage), sqlc.arg(node_usage), sqlc.arg(error), 0, sqlc.arg(created_at),
-    sqlc.narg(started_at), sqlc.narg(completed_at)
+    sqlc.narg(started_at), sqlc.narg(completed_at), sqlc.arg(workflow_source)
 )
 on conflict (idempotency_key) do nothing
 returning *;

@@ -125,3 +125,9 @@ generated/
 
 # Local architecture, plans, and explanatory documents
 docs/
+
+# Local workflow-version regression tests (kept out of commits by request)
+/backend/internal/workflowcatalog/workflow_versions_local_test.go
+/backend/internal/api/workflow_versions_local_test.go
+/backend/internal/persistence/postgres/workflow_versions_local_test.go
+/backend/internal/runservice/workflow_versions_local_test.go

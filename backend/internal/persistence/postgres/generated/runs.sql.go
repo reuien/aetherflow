@@ -15,15 +15,15 @@ const createRun = `-- name: CreateRun :one
 insert into workflow_runs (
     id, workflow_name, idempotency_key, request_fingerprint,
     definition, input, status, state, outputs, usage, node_usage,
-    error, version, created_at, started_at, completed_at
+    error, version, created_at, started_at, completed_at, workflow_source
 ) values (
     $1, $2, $3, $4,
     $5, $6, $7, $8, $9,
     $10, $11, $12, 0, $13,
-    $14, $15
+    $14, $15, $16
 )
 on conflict (idempotency_key) do nothing
-returning id, workflow_name, idempotency_key, request_fingerprint, definition, input, status, state, outputs, usage, node_usage, error, version, created_at, started_at, completed_at, updated_at, resume_generation, resume_owner, resume_lease_until
+returning id, workflow_name, idempotency_key, request_fingerprint, definition, input, status, state, outputs, usage, node_usage, error, version, created_at, started_at, completed_at, updated_at, resume_generation, resume_owner, resume_lease_until, workflow_source
 `
 
 type CreateRunParams struct {
@@ -42,6 +42,7 @@ type CreateRunParams struct {
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	StartedAt          pgtype.Timestamptz `json:"started_at"`
 	CompletedAt        pgtype.Timestamptz `json:"completed_at"`
+	WorkflowSource     []byte             `json:"workflow_source"`
 }
 
 func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (WorkflowRun, error) {
@@ -61,6 +62,7 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (WorkflowR
 		arg.CreatedAt,
 		arg.StartedAt,
 		arg.CompletedAt,
+		arg.WorkflowSource,
 	)
 	var i WorkflowRun
 	err := row.Scan(
@@ -84,12 +86,13 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (WorkflowR
 		&i.ResumeGeneration,
 		&i.ResumeOwner,
 		&i.ResumeLeaseUntil,
+		&i.WorkflowSource,
 	)
 	return i, err
 }
 
 const getRun = `-- name: GetRun :one
-select id, workflow_name, idempotency_key, request_fingerprint, definition, input, status, state, outputs, usage, node_usage, error, version, created_at, started_at, completed_at, updated_at, resume_generation, resume_owner, resume_lease_until from workflow_runs where id = $1
+select id, workflow_name, idempotency_key, request_fingerprint, definition, input, status, state, outputs, usage, node_usage, error, version, created_at, started_at, completed_at, updated_at, resume_generation, resume_owner, resume_lease_until, workflow_source from workflow_runs where id = $1
 `
 
 func (q *Queries) GetRun(ctx context.Context, id string) (WorkflowRun, error) {
@@ -116,12 +119,13 @@ func (q *Queries) GetRun(ctx context.Context, id string) (WorkflowRun, error) {
 		&i.ResumeGeneration,
 		&i.ResumeOwner,
 		&i.ResumeLeaseUntil,
+		&i.WorkflowSource,
 	)
 	return i, err
 }
 
 const getRunByIdempotencyKey = `-- name: GetRunByIdempotencyKey :one
-select id, workflow_name, idempotency_key, request_fingerprint, definition, input, status, state, outputs, usage, node_usage, error, version, created_at, started_at, completed_at, updated_at, resume_generation, resume_owner, resume_lease_until from workflow_runs where idempotency_key = $1
+select id, workflow_name, idempotency_key, request_fingerprint, definition, input, status, state, outputs, usage, node_usage, error, version, created_at, started_at, completed_at, updated_at, resume_generation, resume_owner, resume_lease_until, workflow_source from workflow_runs where idempotency_key = $1
 `
 
 func (q *Queries) GetRunByIdempotencyKey(ctx context.Context, idempotencyKey string) (WorkflowRun, error) {
@@ -148,12 +152,13 @@ func (q *Queries) GetRunByIdempotencyKey(ctx context.Context, idempotencyKey str
 		&i.ResumeGeneration,
 		&i.ResumeOwner,
 		&i.ResumeLeaseUntil,
+		&i.WorkflowSource,
 	)
 	return i, err
 }
 
 const listRecoverableRuns = `-- name: ListRecoverableRuns :many
-select id, workflow_name, idempotency_key, request_fingerprint, definition, input, status, state, outputs, usage, node_usage, error, version, created_at, started_at, completed_at, updated_at, resume_generation, resume_owner, resume_lease_until
+select id, workflow_name, idempotency_key, request_fingerprint, definition, input, status, state, outputs, usage, node_usage, error, version, created_at, started_at, completed_at, updated_at, resume_generation, resume_owner, resume_lease_until, workflow_source
 from workflow_runs
 where status in ('PENDING', 'RUNNING', 'WAITING')
 order by created_at, id
@@ -190,6 +195,7 @@ func (q *Queries) ListRecoverableRuns(ctx context.Context, resultLimit int32) ([
 			&i.ResumeGeneration,
 			&i.ResumeOwner,
 			&i.ResumeLeaseUntil,
+			&i.WorkflowSource,
 		); err != nil {
 			return nil, err
 		}
@@ -221,7 +227,7 @@ where id = $9
     (status = 'WAITING' and $1::text in ('RUNNING', 'FAILED', 'CANCELLED'))
 	or (status = 'FAILED' and $1::text in ('RUNNING', 'CANCELLED'))
   )
-returning id, workflow_name, idempotency_key, request_fingerprint, definition, input, status, state, outputs, usage, node_usage, error, version, created_at, started_at, completed_at, updated_at, resume_generation, resume_owner, resume_lease_until
+returning id, workflow_name, idempotency_key, request_fingerprint, definition, input, status, state, outputs, usage, node_usage, error, version, created_at, started_at, completed_at, updated_at, resume_generation, resume_owner, resume_lease_until, workflow_source
 `
 
 type UpdateRunStateParams struct {
@@ -272,6 +278,7 @@ func (q *Queries) UpdateRunState(ctx context.Context, arg UpdateRunStateParams) 
 		&i.ResumeGeneration,
 		&i.ResumeOwner,
 		&i.ResumeLeaseUntil,
+		&i.WorkflowSource,
 	)
 	return i, err
 }

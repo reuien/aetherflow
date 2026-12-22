@@ -84,7 +84,7 @@ func (s *Service) RetryNode(ctx context.Context, id, nodeID string) (Record, boo
 	if ctx.Err() != nil {
 		return Record{}, false, ctx.Err()
 	}
-	return s.submit(SubmitRequest{Definition: parent.Definition, Input: parent.Input, IdempotencyKey: fmt.Sprintf("retry:%x", sha256.Sum256([]byte(id)))}, &retrySeed{id, parent.Version, kept, outputs})
+	return s.submit(SubmitRequest{Source: parent.Record.Source, Definition: parent.Definition, Input: parent.Input, IdempotencyKey: fmt.Sprintf("retry:%x", sha256.Sum256([]byte(id)))}, &retrySeed{id, parent.Version, kept, outputs})
 }
 
 type retrySeed struct {

@@ -38,7 +38,7 @@ order by created_at desc, id desc
 limit sqlc.arg(page_limit)::int;
 
 -- name: ListRunHistory :many
-select id, workflow_name, status, usage, created_at, started_at, completed_at
+select id, workflow_name, status, usage, created_at, started_at, completed_at, workflow_source
 from workflow_runs
 where (sqlc.arg(status_filter)::text = '' or status = sqlc.arg(status_filter))
   and (sqlc.arg(workflow_filter)::text = '' or workflow_name = sqlc.arg(workflow_filter))

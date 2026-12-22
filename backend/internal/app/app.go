@@ -214,6 +214,7 @@ func Run(ctx context.Context, config Config, logger *slog.Logger) (result error)
 	}})
 
 	catalog, err := workflowcatalog.New(draftRepository, workflowcatalog.Config{
+		WorkspaceID:        config.SessionWorkspace,
 		PersistenceTimeout: time.Duration(config.DatabaseQueryMS) * time.Millisecond,
 	})
 	if err != nil {

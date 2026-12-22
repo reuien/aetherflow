@@ -19,6 +19,7 @@ import (
 )
 
 type DraftRepository struct {
+	pool    *pgxpool.Pool
 	queries *postgresql.Queries
 }
 
@@ -29,7 +30,7 @@ func NewDraftRepository(pool *pgxpool.Pool) (*DraftRepository, error) {
 	if pool == nil {
 		return nil, errors.New("postgres: draft pool is required")
 	}
-	return &DraftRepository{queries: postgresql.New(pool)}, nil
+	return &DraftRepository{queries: postgresql.New(pool), pool: pool}, nil
 }
 
 func (repository *DraftRepository) Create(ctx context.Context, draft workflowcatalog.Draft) (workflowcatalog.Draft, bool, error) {
@@ -137,6 +138,9 @@ func (repository *RunRepository) ListRuns(ctx context.Context, query runservice.
 	result := make([]runservice.RunSummary, 0, len(rows))
 	for _, row := range rows {
 		summary := runservice.RunSummary{ID: row.ID, Workflow: row.WorkflowName, Status: rt.RunStatus(row.Status), CreatedAt: row.CreatedAt.Time, StartedAt: historyTimestamp(row.StartedAt), CompletedAt: historyTimestamp(row.CompletedAt)}
+		if err := json.Unmarshal(row.WorkflowSource, &summary.Source); err != nil {
+			return nil, err
+		}
 		if err := json.Unmarshal(row.Usage, &summary.Usage); err != nil {
 			return nil, fmt.Errorf("postgres: decode run history usage: %w", err)
 		}

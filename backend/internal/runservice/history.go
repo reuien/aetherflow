@@ -17,6 +17,7 @@ import (
 
 // RunSummary omits workflow definitions, inputs and outputs from history pages.
 type RunSummary struct {
+	Source      WorkflowSource `json:"workflow_source"`
 	ID          string         `json:"id"`
 	Workflow    string         `json:"workflow"`
 	Status      rt.RunStatus   `json:"status"`
@@ -108,7 +109,7 @@ func (service *Service) memoryHistory(query HistoryQuery) []RunSummary {
 			continue
 		}
 		items = append(items, RunSummary{
-			ID: record.ID, Workflow: record.Workflow, Status: record.Status, Usage: record.Usage,
+			Source: record.Source, ID: record.ID, Workflow: record.Workflow, Status: record.Status, Usage: record.Usage,
 			CreatedAt: record.CreatedAt, StartedAt: historyTime(record.StartedAt), CompletedAt: historyTime(record.CompletedAt),
 		})
 	}

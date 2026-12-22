@@ -62,11 +62,13 @@ type Repository interface {
 }
 
 type Config struct {
+	WorkspaceID        string
 	MemoryLimit        int
 	PersistenceTimeout time.Duration
 }
 
 type Service struct {
+	workspace  string
 	repository Repository
 	timeout    time.Duration
 }
@@ -84,7 +86,19 @@ func New(repository Repository, config Config) (*Service, error) {
 	if repository == nil {
 		repository = NewMemoryRepository(config.MemoryLimit)
 	}
-	return &Service{repository: repository, timeout: config.PersistenceTimeout}, nil
+	if config.WorkspaceID == "" {
+		config.WorkspaceID = "default"
+	}
+	if memory, ok := repository.(*MemoryRepository); ok {
+		memory.mu.Lock()
+		if memory.workspace != "" && memory.workspace != config.WorkspaceID {
+			memory.mu.Unlock()
+			return nil, ErrInvalid
+		}
+		memory.workspace = config.WorkspaceID
+		memory.mu.Unlock()
+	}
+	return &Service{repository: repository, timeout: config.PersistenceTimeout, workspace: config.WorkspaceID}, nil
 }
 
 func (service *Service) Create(ctx context.Context, input Input, key string) (Draft, bool, error) {
