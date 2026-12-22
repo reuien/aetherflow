@@ -8,6 +8,8 @@ import type {
 } from './types'
 
 const messages: Record<string, string> = {
+  unauthorized: '后端鉴权未通过，请检查本地访问模式或 API 代理的认证配置。',
+  forbidden: '后端拒绝访问，请检查工作空间与本地访问配置。',
   workflow_version_conflict:
     '草稿版本已更新。请重新加载最新版本，或保留修改另存为新草稿。',
   idempotency_conflict:
@@ -17,7 +19,7 @@ const messages: Record<string, string> = {
   run_not_found: '未找到这次运行，请确认运行编号和后端地址。',
   service_unavailable: '服务暂不可用，请检查后端和数据库连接后重试。',
   gateway_unavailable:
-    '暂时无法连接分析服务，请检查服务状态后重试；若刚才已提交，请先查看执行记录。',
+    '暂时无法连接工作流后端，请检查后端端口与前端代理地址是否一致；若刚才已提交，请先查看执行记录。',
   resume_manual_review: '这次运行需要人工确认外部副作用，后端暂不允许恢复。',
   resume_unsafe: '节点尚未满足安全恢复条件。',
   resume_conflict: '这次运行正在执行或由其他恢复操作持有，请稍后查询。',
@@ -77,7 +79,13 @@ export async function request<T>(
   } catch {
     throw new ApiError(
       response.status,
-      response.status >= 500 ? 'gateway_unavailable' : 'invalid_response',
+      response.status === 401
+        ? 'unauthorized'
+        : response.status === 403
+          ? 'forbidden'
+          : response.status >= 500
+            ? 'gateway_unavailable'
+            : 'invalid_response',
       response.ok
         ? '服务返回了无法识别的响应，请检查 API 代理地址。'
         : `请求未完成（HTTP ${response.status}），请检查服务状态后重试。`,
