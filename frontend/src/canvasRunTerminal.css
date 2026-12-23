@@ -1,0 +1,93 @@
+.editor-workspace-shell {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+.canvas-terminal-slot {
+  position: absolute;
+  z-index: 2;
+  min-width: 0;
+  min-height: 0;
+  pointer-events: none;
+}
+.canvas-run-terminal {
+  position: absolute;
+  inset: auto 12px 12px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 24px);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 8px 24px #0004;
+  pointer-events: auto;
+}
+.canvas-terminal-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.canvas-terminal-header h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 550;
+}
+.canvas-terminal-header h2 svg {
+  color: var(--muted);
+}
+.canvas-terminal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.canvas-terminal-actions .button {
+  min-height: 30px;
+  font-size: 12px;
+}
+.canvas-terminal-output {
+  min-height: 0;
+  max-height: min(300px, 40dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--background);
+  scrollbar-color: var(--border) var(--background);
+  scrollbar-width: thin;
+}
+.canvas-terminal-output:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -3px;
+}
+.canvas-terminal-output pre {
+  margin: 0;
+  padding: 14px 16px;
+  font:
+    12px/1.8 'SFMono-Regular',
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+@media (max-width: 760px) {
+  .canvas-run-terminal {
+    inset-inline: 8px;
+    bottom: 8px;
+  }
+  .canvas-terminal-header {
+    padding: 8px 10px;
+  }
+  .canvas-terminal-output pre {
+    padding: 12px;
+  }
+}
