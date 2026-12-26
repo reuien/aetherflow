@@ -19,8 +19,8 @@ const (
 )
 
 type Artifact struct {
-	Mermaid  string                 `json:"mermaid" yaml:"mermaid"`
-	Mappings []traceability.Mapping `json:"mappings" yaml:"mappings"`
+	Mermaid  string                `json:"mermaid" yaml:"mermaid"`
+	Mappings traceability.Mappings `json:"mappings" yaml:"mappings"`
 }
 
 // Mermaid returns no partial artifact when the input has errors.

@@ -56,7 +56,15 @@ design:
       kind: decision
       name: 允许审批？
       constraints:
-        - {id: permission, rule: 审批人须为经理且与申请人不同，申请状态须为待审批}
+        - id: permission
+          rule: 审批人必须具有经理角色
+          condition: {field: reviewer.role, operator: eq, value: manager}
+        - id: no_self_approval
+          rule: 审批人不得审批自己的申请
+          condition: {field: reviewer.id, operator: ne, other_field: request.applicant_id}
+        - id: pending_only
+          rule: 仅允许审批待审批申请
+          condition: {field: request.status, operator: eq, value: pending}
       ports:
         - {id: review, direction: in, type: Review, contract: review.v1}
         - {id: current, direction: in, type: Record}
@@ -88,7 +96,9 @@ design:
       to: {node: records, port: write}
       label: 审批结果
       constraints:
-        - {id: authorized, rule: 仅授权通过后允许更新}
+        - id: authorized
+          rule: 仅授权通过后允许更新
+          condition: {field: authorization.result, operator: eq, value: allowed}
 links:
   - {requirement_id: REQ-01, element: {kind: node, id: register}}
   - {requirement_id: REQ-01, element: {kind: node, id: api}}
@@ -97,3 +107,4 @@ links:
   - {requirement_id: REQ-02, element: {kind: node, id: authorize}}
   - {requirement_id: REQ-02, element: {kind: edge, id: check}}
   - {requirement_id: REQ-02, element: {kind: edge, id: update}}
+  - {requirement_id: REQ-02, element: {kind: node, id: api}}

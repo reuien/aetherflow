@@ -13,7 +13,7 @@ import (
 type Bundle struct {
 	Requirements []requirement.Requirement `json:"requirements" yaml:"requirements"`
 	Design       design.IR                 `json:"design" yaml:"design"`
-	Links        []t.Link                  `json:"links,omitempty" yaml:"links,omitempty"`
+	Links        t.Links                   `json:"links,omitempty" yaml:"links,omitempty"`
 }
 type Severity string
 
@@ -66,8 +66,12 @@ func (c *checker) declare(kind t.Kind, id string) t.Ref {
 // Compile reports diagnostics in input order within each pass. It never mutates the bundle.
 func Compile(b Bundle) Diagnostics {
 	c := checker{refs: make(map[t.Ref][]string), declared: make(map[t.Ref]bool), ports: make(map[string]map[string]m.Port), contracts: make(map[string]string)}
+	seen := make(map[t.Link]bool)
 	for _, l := range b.Links {
-		c.refs[l.Element] = append(c.refs[l.Element], l.RequirementID)
+		if !seen[l] && (l.Element.Kind == t.Node || l.Element.Kind == t.Edge) {
+			c.refs[l.Element] = append(c.refs[l.Element], l.RequirementID)
+			seen[l] = true
+		}
 	}
 	for _, r := range b.Requirements {
 		ref := c.declare(t.Requirement, r.ID)
@@ -93,8 +97,8 @@ func Compile(b Bundle) Diagnostics {
 	}
 	for _, v := range g.Contracts {
 		ref := c.declare(t.Contract, v.ID)
-		if blank(v.Type) {
-			c.fail(ref, "invalid_contract", "契约缺少数据类型", "指定契约类型")
+		if blank(v.Type) || strings.TrimSpace(v.Type) != v.Type {
+			c.fail(ref, "invalid_contract", "契约类型为空或含首尾空格", "指定无首尾空格的契约类型")
 		}
 		c.contracts[v.ID] = v.Type
 	}
@@ -104,12 +108,40 @@ func Compile(b Bundle) Diagnostics {
 	for _, e := range g.Edges {
 		c.edge(e)
 	}
+	c.checkLinks(b)
+	return c.diagnostics
+}
+
+func (c *checker) checkLinks(b Bundle) {
+	seen := make(map[t.Link]bool)
+	covered := make(map[string]bool)
 	for _, l := range b.Links {
-		if !c.declared[t.Ref{Kind: t.Requirement, ID: l.RequirementID}] || (l.Element.Kind != t.Node && l.Element.Kind != t.Edge) || !c.declared[l.Element] {
-			c.fail(l.Element, "invalid_trace", "无法解析需求追踪："+l.RequirementID, "检查需求 ID、元素种类和节点或边 ID")
+		code := "invalid_trace"
+		var msg, fix string
+		switch {
+		case seen[l]:
+			code = "duplicate_trace"
+			msg, fix = "重复追踪同一需求和元素", "删除重复关联，保留一条追踪"
+		case !c.declared[t.Ref{Kind: t.Requirement, ID: l.RequirementID}]:
+			msg, fix = "追踪引用的需求不存在", "补充需求声明或修正 requirement_id"
+		case l.Element.Kind != t.Node && l.Element.Kind != t.Edge:
+			msg, fix = "追踪目标不是节点或边", "将目标 kind 设为 node 或 edge"
+		case !c.declared[l.Element]:
+			msg, fix = "追踪目标不存在", "检查目标的种类与 ID 是否属于当前设计"
+		default:
+			covered[l.RequirementID] = true
+		}
+		seen[l] = true
+		if msg != "" {
+			c.diagnostics = append(c.diagnostics, Diagnostic{Code: code, Level: Error, Element: l.Element, Requirements: []string{l.RequirementID}, Message: msg + "：" + l.RequirementID, Suggestion: fix})
 		}
 	}
-	return c.diagnostics
+	for _, r := range b.Requirements {
+		if r.Status == requirement.Confirmed && !covered[r.ID] {
+			ref := t.Ref{Kind: t.Requirement, ID: r.ID}
+			c.diagnostics = append(c.diagnostics, Diagnostic{Code: "untraced_requirement", Level: Warning, Element: ref, Requirements: []string{r.ID}, Message: "已确认需求没有有效设计追踪", Suggestion: "将需求关联到实现它的节点或边"})
+		}
+	}
 }
 
 func (c *checker) constraints(ref t.Ref, rules []m.Constraint) {
@@ -117,6 +149,11 @@ func (c *checker) constraints(ref t.Ref, rules []m.Constraint) {
 	for _, r := range rules {
 		if blank(r.ID) || seen[r.ID] || blank(r.Rule) {
 			c.fail(ref, "invalid_constraint", "无效约束："+r.ID, "在元素内使用唯一约束 ID 并填写规则")
+		}
+		if r.Condition != nil {
+			if err := r.Condition.Validate(); err != nil {
+				c.fail(ref, "invalid_condition", "约束条件无效："+r.ID, err.Error())
+			}
 		}
 		seen[r.ID] = true
 	}
@@ -131,13 +168,21 @@ func (c *checker) node(n m.Node) {
 	c.ports[n.ID] = ports
 	for _, p := range n.Ports {
 		_, exists := ports[p.ID]
-		if blank(p.ID) || exists || blank(p.Type) || (p.Direction != m.Input && p.Direction != m.Output) {
-			c.fail(ref, "invalid_port", "无效端口："+p.ID, "检查端口 ID 唯一性、数据类型和 in/out 方向")
+		switch {
+		case blank(p.ID) || exists:
+			c.fail(ref, "invalid_port", "端口 ID 为空或重复："+p.ID, "在节点内使用唯一端口 ID")
+			continue
+		case blank(p.Type) || strings.TrimSpace(p.Type) != p.Type:
+			c.fail(ref, "invalid_port", "端口类型无效："+p.ID, "填写无首尾空格的数据类型")
+		case p.Direction != m.Input && p.Direction != m.Output:
+			c.fail(ref, "invalid_port", "端口方向无效："+p.ID, "方向仅允许 in 或 out")
 		}
 		ports[p.ID] = p
 		if p.Contract != "" {
-			if typ, ok := c.contracts[p.Contract]; !ok || typ != p.Type {
-				c.fail(ref, "invalid_port_contract", "端口 "+p.ID+" 无法匹配契约 "+p.Contract, "声明同类型契约并检查 ID")
+			if typ, ok := c.contracts[p.Contract]; !ok {
+				c.fail(ref, "invalid_port_contract", "端口 "+p.ID+" 引用了未声明契约 "+p.Contract, "补充契约声明或修正契约 ID")
+			} else if typ != p.Type {
+				c.fail(ref, "invalid_port_contract", "端口 "+p.ID+" 类型与契约 "+p.Contract+" 不一致", "将端口类型设为 "+typ+" 或选择匹配契约")
 			}
 		}
 	}
@@ -158,17 +203,18 @@ func (c *checker) edge(e m.Edge) {
 	}
 	from, ok1 := c.ports[e.From.Node][e.From.Port]
 	to, ok2 := c.ports[e.To.Node][e.To.Port]
+	path := e.From.Node + "." + e.From.Port + " → " + e.To.Node + "." + e.To.Port
 	if !ok1 || !ok2 {
-		c.fail(ref, "unknown_port", "缺失端口或端口不存在："+e.From.Port+" → "+e.To.Port, "为两端指定所属节点的端口")
+		c.fail(ref, "unknown_port", "缺失端口或端口不存在："+path, "为两端指定所属节点的端口")
 		return
 	}
 	if from.Direction != m.Output || to.Direction != m.Input {
-		c.fail(ref, "port_direction", "端口方向错误", "从 out 端口连接到 in 端口")
+		c.fail(ref, "port_direction", "端口方向错误："+path, "将源端口设为 out，目标端口设为 in")
 	}
 	if from.Type != to.Type {
-		c.fail(ref, "type_mismatch", "端口类型不匹配："+from.Type+" → "+to.Type, "统一两端数据类型")
+		c.fail(ref, "type_mismatch", "端口类型不匹配："+from.Type+" → "+to.Type, "两端类型须完全一致，检查大小写或显式增加转换节点")
 	}
 	if from.Contract != to.Contract {
-		c.fail(ref, "contract_mismatch", "端口契约不匹配："+from.Contract+" → "+to.Contract, "为两端引用相同契约")
+		c.fail(ref, "contract_mismatch", "端口契约不匹配："+from.Contract+" → "+to.Contract, "两端须引用相同契约 ID（含版本），或均不绑定契约")
 	}
 }

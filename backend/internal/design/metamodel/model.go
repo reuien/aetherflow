@@ -1,6 +1,11 @@
 // Package metamodel defines the design vocabulary, independent of executable workflows.
 package metamodel
 
+import (
+	"errors"
+	"strings"
+)
+
 type NodeKind string
 
 const (
@@ -56,9 +61,42 @@ type Contract struct {
 	Type        string `json:"type" yaml:"type"`
 	Description string `json:"description,omitempty" yaml:"description,omitempty"`
 }
+type Operator string
+
+const (
+	Equal    Operator = "eq"
+	NotEqual Operator = "ne"
+)
+
+// Condition declares a comparison, never executable code. The right side
+// is either a literal or a field reference, never both.
+type Condition struct {
+	Field      string   `json:"field" yaml:"field"`
+	Operator   Operator `json:"operator" yaml:"operator"`
+	Value      string   `json:"value,omitempty" yaml:"value,omitempty"`
+	OtherField string   `json:"other_field,omitempty" yaml:"other_field,omitempty"`
+}
+
+func (c Condition) Validate() error {
+	if strings.TrimSpace(c.Field) == "" || c.Field != strings.TrimSpace(c.Field) {
+		return errors.New("请填写无首尾空格的比较字段")
+	}
+	if c.Operator != Equal && c.Operator != NotEqual {
+		return errors.New("比较操作符须为 eq 或 ne")
+	}
+	if (c.Value == "") == (c.OtherField == "") || (c.Value != "" && strings.TrimSpace(c.Value) == "") {
+		return errors.New("请在 value 和 other_field 中指定且仅指定一个非空值")
+	}
+	if c.OtherField != strings.TrimSpace(c.OtherField) || c.Field == c.OtherField {
+		return errors.New("请指定与左侧不同且无首尾空格的比较字段")
+	}
+	return nil
+}
+
 type Constraint struct {
-	ID   string `json:"id" yaml:"id"`
-	Rule string `json:"rule" yaml:"rule"`
+	Condition *Condition `json:"condition,omitempty" yaml:"condition,omitempty"`
+	ID        string     `json:"id" yaml:"id"`
+	Rule      string     `json:"rule" yaml:"rule"`
 }
 type Node struct {
 	ID          string       `json:"id" yaml:"id"`

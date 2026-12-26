@@ -10,3 +10,23 @@ type IR struct {
 	Edges     []metamodel.Edge     `json:"edges" yaml:"edges"`
 	Contracts []metamodel.Contract `json:"contracts,omitempty" yaml:"contracts,omitempty"`
 }
+
+// NodeByID resolves a node within this revision. Treat the returned slices as read-only.
+func (g IR) NodeByID(id string) (metamodel.Node, bool) {
+	for _, n := range g.Nodes {
+		if n.ID == id {
+			return n, true
+		}
+	}
+	return metamodel.Node{}, false
+}
+
+// EdgeByID resolves an edge independently of nodes with the same ID.
+func (g IR) EdgeByID(id string) (metamodel.Edge, bool) {
+	for _, e := range g.Edges {
+		if e.ID == id {
+			return e, true
+		}
+	}
+	return metamodel.Edge{}, false
+}

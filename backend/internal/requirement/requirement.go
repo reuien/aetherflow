@@ -45,10 +45,15 @@ func (r Requirement) Validate() error {
 			return errors.New("验收条件不能为空")
 		}
 	}
-	seen := map[string]bool{r.ID: true}
+	seen := make(map[string]bool)
 	for _, id := range r.Related {
-		if strings.TrimSpace(id) == "" || seen[id] {
-			return errors.New("关联需求为空、重复或指向自身")
+		switch {
+		case strings.TrimSpace(id) == "":
+			return errors.New("关联需求 ID 不能为空")
+		case id == r.ID:
+			return errors.New("需求不能关联自身：" + id)
+		case seen[id]:
+			return errors.New("请删除重复的关联需求：" + id)
 		}
 		seen[id] = true
 	}
