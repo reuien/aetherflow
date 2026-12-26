@@ -1,0 +1,28 @@
+# Independent snapshots. The authorization result is an observed input.
+valid:
+  reviewer.role: manager
+  reviewer.id: user-2
+  request.applicant_id: user-1
+  request.status: pending
+  authorization.result: allowed
+wrong_role:
+  reviewer.role: employee
+  reviewer.id: user-2
+  request.applicant_id: user-1
+  request.status: pending
+self_approval:
+  reviewer.role: manager
+  reviewer.id: user-1
+  request.applicant_id: user-1
+  request.status: pending
+already_approved:
+  reviewer.role: manager
+  reviewer.id: user-2
+  request.applicant_id: user-1
+  request.status: approved
+unauthorized_update:
+  authorization.result: denied
+missing_applicant:
+  reviewer.role: manager
+  reviewer.id: user-2
+  request.status: pending
