@@ -69,6 +69,11 @@ import {
   type HeaderDraft,
 } from './headerDraft'
 import { setPendingChanges } from './navigation'
+import {
+  lastCanvasRun,
+  rememberCanvasRun,
+  takeCanvasReturn,
+} from './canvasRunNavigation'
 import type { Draft, Run, Validation, WorkflowNode } from './types'
 import './editor.css'
 
@@ -259,6 +264,40 @@ export function Editor({
   const [terminalOpen, setTerminalOpen] = useState(false)
   const [terminalMessage, setTerminalMessage] = useState('')
   const terminalToggle = useRef<HTMLButtonElement>(null)
+  const returningRun = useRef<
+    { workflowId: string; runId: string; open: boolean } | undefined
+  >(undefined)
+  const runSelection = useRef(0)
+  useEffect(() => {
+    if (!draft?.id) return
+    // Cache the consumed intent for Strict Mode's effect replay, not for subsequent updates.
+    if (returningRun.current?.workflowId !== draft.id) {
+      const requested = takeCanvasReturn(draft.id)
+      const runId = requested || lastCanvasRun(draft.id)
+      if (!runId) return
+      returningRun.current = { workflowId: draft.id, runId, open: !!requested }
+    }
+    const restored = returningRun.current
+    const controller = new AbortController()
+    const selection = ++runSelection.current
+    if (restored.open) setTerminalOpen(true)
+    setTerminalMessage('正在加载原运行结果…')
+    void api
+      .run(restored.runId, controller.signal)
+      .then((run) => {
+        if (controller.signal.aborted || selection !== runSelection.current)
+          return
+        setCanvasRun(run)
+        setTerminalMessage('')
+      })
+      .catch(() => {
+        if (!controller.signal.aborted && selection === runSelection.current)
+          setTerminalMessage(
+            '原运行结果暂不可用，可返回执行记录查看；当前草稿仍可正常编辑。',
+          )
+      })
+    return () => controller.abort()
+  }, [draft?.id])
   const [validation, setValidation] = useState<Validation>()
   const [modal, setModal] = useState<'json' | 'run' | 'config' | 'templates'>()
   const [copied, setCopied] = useState('')
@@ -597,6 +636,7 @@ export function Editor({
     setBusy(true)
     setError('')
     if (action === 'run') {
+      runSelection.current++
       setTerminalOpen(true)
       setCanvasRun(undefined)
       setTerminalMessage('正在保存并校验工作流…')
@@ -681,6 +721,7 @@ export function Editor({
         submission.current.key,
       )
       rememberRun(result.run.id, definition)
+      if (record?.id) rememberCanvasRun(result.run.id, record.id)
       setCanvasRun(result.run)
       submission.current = null
       setTerminalMessage('')
