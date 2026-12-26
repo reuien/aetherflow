@@ -1,0 +1,13 @@
+# Sample review evidence for purchase.yaml, scoped to the selected revisions.
+- design_id: purchase
+  design_version: 1
+  requirement_version: 1
+  link: {requirement_id: REQ-01, element: {kind: node, id: register}}
+  origin: explicit
+  status: confirmed
+- design_id: purchase
+  design_version: 1
+  requirement_version: 1
+  link: {requirement_id: REQ-02, element: {kind: node, id: authorize}}
+  origin: inferred
+  status: pending
