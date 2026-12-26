@@ -30,7 +30,6 @@ import { analysisLabels, isAnalysisWorkflow } from './analysisWorkflows'
 import { exportReport, type ReportFormat } from './reportExport'
 import {
   ArrowUpRight,
-  ArrowLeft,
   ChevronRight,
   Plus,
   RefreshCw,
@@ -39,7 +38,6 @@ import {
 } from 'lucide-react'
 import { CopyValue, runDuration } from './RunDetailPresentation'
 import { RunTerminal } from './RunTerminal'
-import { canvasRunPath, requestCanvasReturn } from './canvasRunNavigation'
 import {
   isRunTerminalOpen,
   setRunTerminalOpen,
@@ -472,26 +470,6 @@ export function Runs({ navigate }: { navigate: (path: string) => void }) {
     </>
   )
 }
-function ReturnCanvasButton({ runId }: { runId: string }) {
-  const available = !!canvasRunPath(runId)
-  return (
-    <button
-      type="button"
-      className="button secondary"
-      title={
-        available
-          ? '返回原画布并展开本次运行终端'
-          : '未记录该运行的画布来源，将返回工作流列表'
-      }
-      onClick={() => {
-        location.hash = requestCanvasReturn(runId) || '/workflows'
-      }}
-    >
-      <ArrowLeft size={15} aria-hidden="true" />
-      {available ? '返回画布终端' : '返回工作流'}
-    </button>
-  )
-}
 export function RunDetail({ id }: { id: string }) {
   const terminalOpen = useSyncExternalStore(
     subscribeRunTerminal,
@@ -522,12 +500,7 @@ export function RunDetail({ id }: { id: string }) {
   const [reportArchive, setReportArchive] = useState<'saving' | 'saved'>()
   if (!live.run)
     return live.error ? (
-      <div className="run-detail">
-        <ErrorBanner message={live.error} onRetry={live.reload} />
-        <div className="actions">
-          <ReturnCanvasButton runId={id} />
-        </div>
-      </div>
+      <ErrorBanner message={live.error} onRetry={live.reload} />
     ) : (
       <Loading />
     )
@@ -566,7 +539,6 @@ export function RunDetail({ id }: { id: string }) {
           </div>
         </div>
         <div className="actions">
-          <ReturnCanvasButton runId={id} />
           <button
             type="button"
             ref={terminalToggle}

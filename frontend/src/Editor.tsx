@@ -11,7 +11,6 @@ import {
 } from './workflowBasics'
 import { RunFields, StartFields } from './WorkflowFields'
 import { NodeDebug, type DebugResult } from './NodeDebug'
-import { CanvasRunTerminal, CanvasRunWorkspace } from './CanvasRunTerminal'
 import { DataNodeConfig } from './DataNodeConfig'
 import '@xyflow/react/dist/style.css'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -38,7 +37,6 @@ import {
   PanelLeft,
   PanelRight,
   X,
-  Terminal,
 } from 'lucide-react'
 import { api, errorMessage } from './api'
 import { ErrorBanner, Field, JsonField, Modal } from './components'
@@ -69,12 +67,7 @@ import {
   type HeaderDraft,
 } from './headerDraft'
 import { setPendingChanges } from './navigation'
-import {
-  lastCanvasRun,
-  rememberCanvasRun,
-  takeCanvasReturn,
-} from './canvasRunNavigation'
-import type { Draft, Run, Validation, WorkflowNode } from './types'
+import type { Draft, Validation, WorkflowNode } from './types'
 import './editor.css'
 
 const dragFormat = 'application/aetherflow'
@@ -260,44 +253,6 @@ export function Editor({
   const [dirty, setDirty] = useState(!draft)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [canvasRun, setCanvasRun] = useState<Run>()
-  const [terminalOpen, setTerminalOpen] = useState(false)
-  const [terminalMessage, setTerminalMessage] = useState('')
-  const terminalToggle = useRef<HTMLButtonElement>(null)
-  const returningRun = useRef<
-    { workflowId: string; runId: string; open: boolean } | undefined
-  >(undefined)
-  const runSelection = useRef(0)
-  useEffect(() => {
-    if (!draft?.id) return
-    // Cache the consumed intent for Strict Mode's effect replay, not for subsequent updates.
-    if (returningRun.current?.workflowId !== draft.id) {
-      const requested = takeCanvasReturn(draft.id)
-      const runId = requested || lastCanvasRun(draft.id)
-      if (!runId) return
-      returningRun.current = { workflowId: draft.id, runId, open: !!requested }
-    }
-    const restored = returningRun.current
-    const controller = new AbortController()
-    const selection = ++runSelection.current
-    if (restored.open) setTerminalOpen(true)
-    setTerminalMessage('正在加载原运行结果…')
-    void api
-      .run(restored.runId, controller.signal)
-      .then((run) => {
-        if (controller.signal.aborted || selection !== runSelection.current)
-          return
-        setCanvasRun(run)
-        setTerminalMessage('')
-      })
-      .catch(() => {
-        if (!controller.signal.aborted && selection === runSelection.current)
-          setTerminalMessage(
-            '原运行结果暂不可用，可返回执行记录查看；当前草稿仍可正常编辑。',
-          )
-      })
-    return () => controller.abort()
-  }, [draft?.id])
   const [validation, setValidation] = useState<Validation>()
   const [modal, setModal] = useState<'json' | 'run' | 'config' | 'templates'>()
   const [copied, setCopied] = useState('')
@@ -635,19 +590,9 @@ export function Editor({
     if (busy) return
     setBusy(true)
     setError('')
-    if (action === 'run') {
-      runSelection.current++
-      setTerminalOpen(true)
-      setCanvasRun(undefined)
-      setTerminalMessage('正在保存并校验工作流…')
-    }
     try {
       const saved = await save(action === 'copy')
-      if (!saved) {
-        if (action === 'run')
-          setTerminalMessage('请修正工作流配置后重试，尚未发起运行。')
-        return
-      }
+      if (!saved) return
       if (action === 'save-exit') {
         leaveEditor()
         return
@@ -663,21 +608,14 @@ export function Editor({
       if (action === 'validate' || action === 'run') {
         const result = await api.validate(saved.id)
         setValidation(result)
-        if (action === 'run' && !result.valid)
-          setTerminalMessage(
-            '校验未通过，尚未发起运行。\n' + result.errors.join('\n'),
-          )
         if (action === 'run' && result.valid) {
           preparedRun.current = saved.definition
           setInput(defaultInput(saved.definition))
-          setTerminalMessage('等待确认执行输入…')
           setModal('run')
         }
       }
     } catch (e) {
       setError(errorMessage(e))
-      if (action === 'run')
-        setTerminalMessage('执行准备失败: ' + errorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -700,8 +638,6 @@ export function Editor({
   }
   async function execute() {
     if (busy) return
-    setTerminalOpen(true)
-    setTerminalMessage('正在提交工作流…')
     setBusy(true)
     setError('')
     try {
@@ -714,28 +650,19 @@ export function Editor({
       const body = JSON.stringify({ definition, input: parsed })
       if (!submission.current || submission.current.body !== body)
         submission.current = { body, key: crypto.randomUUID() }
-      setModal(undefined)
       const result = await api.submit(
         definition,
         parsed as Record<string, unknown>,
         submission.current.key,
       )
       rememberRun(result.run.id, definition)
-      if (record?.id) rememberCanvasRun(result.run.id, record.id)
-      setCanvasRun(result.run)
-      submission.current = null
-      setTerminalMessage('')
+      setPendingChanges(false)
+      navigate(`/runs/${result.run.id}`)
     } catch (e) {
       setError(errorMessage(e))
-      setTerminalMessage('运行提交失败: ' + errorMessage(e))
     } finally {
       setBusy(false)
     }
-  }
-  function cancelRunInput() {
-    if (busy) return
-    setModal(undefined)
-    setTerminalMessage('已取消输入，尚未发起运行。')
   }
   return (
     <div className="editor-page">
@@ -790,21 +717,6 @@ export function Editor({
           </button>
         </div>
         <div className="editor-tools" role="group" aria-label="工作流操作">
-          {terminalMessage || canvasRun ? (
-            <button
-              type="button"
-              ref={terminalToggle}
-              className="editor-tool"
-              aria-label="画布终端"
-              title="画布终端"
-              aria-expanded={terminalOpen}
-              aria-controls="canvas-run-terminal"
-              onClick={() => setTerminalOpen((open) => !open)}
-            >
-              <Terminal size={15} aria-hidden />
-              <span>终端</span>
-            </button>
-          ) : null}
           <button
             className="editor-tool"
             aria-label="保存"
@@ -872,20 +784,10 @@ export function Editor({
           )}
         </div>
       )}
-      <CanvasRunWorkspace
-        busy={busy}
-        terminal={
-          <CanvasRunTerminal
-            name={name}
-            run={canvasRun}
-            message={terminalMessage}
-            open={terminalOpen}
-            close={() => {
-              setTerminalOpen(false)
-              terminalToggle.current?.focus()
-            }}
-          />
-        }
+      <fieldset
+        disabled={busy}
+        className="editor-workspace"
+        aria-label="DAG 工作区"
       >
         <aside className="palette" id="editor-palette" hidden={!paletteOpen}>
           <div className="editor-panel-heading">
@@ -1554,7 +1456,7 @@ export function Editor({
             </>
           ) : null}
         </form>
-      </CanvasRunWorkspace>
+      </fieldset>
       {modal === 'config' && (
         <Modal title="工作流配置" onClose={() => setModal(undefined)}>
           <form
@@ -1675,7 +1577,7 @@ export function Editor({
         </Modal>
       )}
       {modal === 'run' && (
-        <Modal title="执行工作流" onClose={cancelRunInput}>
+        <Modal title="执行工作流" onClose={() => !busy && setModal(undefined)}>
           {preparedRun.current && (
             <>
               <p className="muted">
@@ -1695,7 +1597,7 @@ export function Editor({
             <button
               className="button secondary"
               disabled={busy}
-              onClick={cancelRunInput}
+              onClick={() => setModal(undefined)}
             >
               取消
             </button>
