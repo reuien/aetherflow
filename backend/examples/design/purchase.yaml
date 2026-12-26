@@ -1,0 +1,99 @@
+requirements:
+  - id: REQ-01
+    version: 1
+    source: 采购部门
+    status: confirmed
+    description: 员工提交采购申请
+    acceptance:
+      - 仅已登录员工可提交，金额必须为正
+      - 有效申请以待审批状态保存
+  - id: REQ-02
+    version: 1
+    source: 财务部门
+    status: confirmed
+    description: 经理审批采购申请
+    acceptance:
+      - 只有经理可审批，且不得审批自己的申请
+      - 仅待审批申请可写入审批结果
+    related: [REQ-01]
+design:
+  id: purchase
+  version: 1
+  contracts:
+    - {id: request.v1, type: Purchase, description: 申请人、品名及金额}
+    - {id: review.v1, type: Review, description: 申请编号、审批人和审批意见}
+  nodes:
+    - id: employee
+      kind: external_entity
+      name: 员工
+      ports:
+        - {id: submit, direction: out, type: Purchase, contract: request.v1}
+    - id: manager
+      kind: external_entity
+      name: 经理
+      ports:
+        - {id: review, direction: out, type: Review, contract: review.v1}
+    - {id: purchasing, kind: module, name: 采购服务}
+    - id: api
+      kind: interface
+      name: 采购申请 API
+      constraints:
+        - {id: auth, rule: 校验登录身份与员工或经理角色}
+      ports:
+        - {id: create, direction: in, type: Purchase, contract: request.v1}
+        - {id: approve, direction: in, type: Review, contract: review.v1}
+        - {id: request, direction: out, type: Purchase, contract: request.v1}
+        - {id: review, direction: out, type: Review, contract: review.v1}
+    - id: register
+      kind: process
+      name: 登记申请
+      constraints:
+        - {id: amount, rule: 金额大于零，初始状态为待审批}
+      ports:
+        - {id: request, direction: in, type: Purchase, contract: request.v1}
+        - {id: save, direction: out, type: Record}
+    - id: authorize
+      kind: decision
+      name: 允许审批？
+      constraints:
+        - {id: permission, rule: 审批人须为经理且与申请人不同，申请状态须为待审批}
+      ports:
+        - {id: review, direction: in, type: Review, contract: review.v1}
+        - {id: current, direction: in, type: Record}
+        - {id: result, direction: out, type: Record}
+    - id: records
+      kind: data_store
+      name: 采购记录
+      ports:
+        - {id: write, direction: in, type: Record}
+        - {id: read, direction: out, type: Record}
+  edges:
+    - {id: api_part, kind: composition, from: {node: purchasing}, to: {node: api}}
+    - {id: register_part, kind: composition, from: {node: purchasing}, to: {node: register}}
+    - {id: approval_part, kind: composition, from: {node: purchasing}, to: {node: authorize}}
+    - {id: submit, kind: invocation, from: {node: employee}, to: {node: api}, label: POST /requests}
+    - {id: approve, kind: invocation, from: {node: manager}, to: {node: api}, label: POST /reviews}
+    - {id: create, kind: invocation, from: {node: api}, to: {node: register}}
+    - {id: check, kind: control_flow, from: {node: api}, to: {node: authorize}, label: 收到审批请求}
+    - {id: storage, kind: dependency, from: {node: purchasing}, to: {node: records}}
+    - {id: application, kind: data_flow, from: {node: employee, port: submit}, to: {node: api, port: create}, label: 采购申请}
+    - {id: input, kind: data_flow, from: {node: api, port: request}, to: {node: register, port: request}, label: 待登记申请}
+    - {id: insert, kind: data_flow, from: {node: register, port: save}, to: {node: records, port: write}, label: 新记录}
+    - {id: opinion, kind: data_flow, from: {node: manager, port: review}, to: {node: api, port: approve}, label: 审批意见}
+    - {id: review, kind: data_flow, from: {node: api, port: review}, to: {node: authorize, port: review}, label: 审批请求}
+    - {id: lookup, kind: data_flow, from: {node: records, port: read}, to: {node: authorize, port: current}, label: 原申请}
+    - id: update
+      kind: data_flow
+      from: {node: authorize, port: result}
+      to: {node: records, port: write}
+      label: 审批结果
+      constraints:
+        - {id: authorized, rule: 仅授权通过后允许更新}
+links:
+  - {requirement_id: REQ-01, element: {kind: node, id: register}}
+  - {requirement_id: REQ-01, element: {kind: node, id: api}}
+  - {requirement_id: REQ-01, element: {kind: edge, id: application}}
+  - {requirement_id: REQ-01, element: {kind: edge, id: submit}}
+  - {requirement_id: REQ-02, element: {kind: node, id: authorize}}
+  - {requirement_id: REQ-02, element: {kind: edge, id: check}}
+  - {requirement_id: REQ-02, element: {kind: edge, id: update}}
