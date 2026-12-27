@@ -13,6 +13,7 @@ import (
 )
 
 type result struct {
+	evidence *pair
 	trial
 	Compiler       v.Status              `json:"compiler"`
 	Trace          string                `json:"trace"`
@@ -56,6 +57,7 @@ func run(f fixture, c trial) (result, error) {
 	}
 	// Resolve the actual local rule and independently follow the expected requirement.
 	matches := x.Trace(v.Target{Element: a.Element, Constraint: a.Rule}).Matches
+	r.evidence = compareEvidence(a, *p, matches)
 	reverse := x.Trace(v.Target{Element: t.Ref{Kind: t.Requirement, ID: p.Requirement}}).Matches
 	r.Indexed = r.Located && len(matches) == 1 && slices.ContainsFunc(reverse, func(m v.Match) bool { return m.Element == a.Element })
 	return r, nil
@@ -146,10 +148,11 @@ func (s *summary) add(r result) {
 }
 
 type report struct {
-	Notes   []string            `json:"notes"`
-	Total   summary             `json:"total"`
-	Samples map[string]*summary `json:"samples"`
-	Cases   map[string][]result `json:"cases"`
+	Evidence evidenceReport      `json:"trace_evidence"`
+	Notes    []string            `json:"notes"`
+	Total    summary             `json:"total"`
+	Samples  map[string]*summary `json:"samples"`
+	Cases    map[string][]result `json:"cases"`
 }
 
 func compare() (report, error) {
@@ -160,6 +163,7 @@ func compare() (report, error) {
 		"索引命中要求反例定位正确且规则或状态可查、需求可反查元素，不代表映射已审查。分母为全部行为故障。",
 		"误报仅计正常轨迹上的失败。缺失身份和纯文本守卫独立计数，不进入正常或故障分母。unknown 与 unverified 按最终判定统计。",
 	}}
+	out.Evidence = newEvidenceReport()
 	for _, name := range []string{"purchase", "room"} {
 		f, err := load(name)
 		if err != nil {
@@ -172,6 +176,7 @@ func compare() (report, error) {
 			if err != nil {
 				return out, fmt.Errorf("%s/%s: %w", name, c.Name, err)
 			}
+			out.Evidence.add(name, r)
 			s.add(r)
 			out.Total.add(r)
 			out.Cases[name] = append(out.Cases[name], r)
