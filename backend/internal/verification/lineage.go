@@ -36,6 +36,7 @@ type Lineage struct {
 	evidence    []Evidence
 	positions   []Position
 	results     []Result
+	viewDrifts  []Result
 }
 
 func (x *Lineage) add(ref t.Ref, rules []m.Constraint) {
@@ -140,6 +141,8 @@ func (x *Lineage) indexArtifacts(b compiler.Bundle, actual *codegen.Artifact, vi
 			state = "stale"
 			if got.Mermaid == expected.Mermaid && slices.Equal(got.Mappings, expected.Mappings) {
 				state = "current"
+			} else {
+				x.viewDrifts = append(x.viewDrifts, viewDrift(x.root, view, expected, got))
 			}
 		}
 		for _, loc := range expected.Mappings {

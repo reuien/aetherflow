@@ -172,12 +172,18 @@ func compare(root t.Ref, want codegen.Artifact, got *codegen.Artifact) Result {
 		result.Requirements = want.Links.RequirementsFor(result.Element)
 	case !slices.Equal(got.Mappings, want.Mappings):
 		result.Status, result.Message = Failed, "声明位置与设计元素映射不一致"
-		loc := firstMismatch(want.Mappings, got.Mappings)
+		loc, ok := firstMismatch(want.Mappings, got.Mappings)
+		if !ok {
+			return result
+		}
 		result.Line, result.Element = loc.Line, loc.Element
 		result.Requirements = want.Links.RequirementsFor(loc.Element)
 	case !slices.Equal(got.Links, want.Links):
 		result.Status, result.Message = Failed, "产物需求追踪不一致"
-		link := firstMismatch(want.Links, got.Links)
+		link, ok := firstMismatch(want.Links, got.Links)
+		if !ok {
+			return result
+		}
 		result.Element, result.Requirements = link.Element, []string{link.RequirementID}
 		if locs := want.Mappings.LocationsFor(link.Element); len(locs) > 0 {
 			result.Line = locs[0].Line
@@ -196,12 +202,14 @@ func firstDifference(a, b string) int {
 	return 1 + strings.Count(a[:i], "\n")
 }
 
-// Called only for unequal slices. Prefer the expected location for a repair.
-func firstMismatch[T comparable](want, got []T) T {
+// Only expected entries can establish a location. Extra trailing entries
+// have no baseline counterpart and must not supply an element or line.
+func firstMismatch[T comparable](want, got []T) (T, bool) {
 	for i, v := range want {
 		if i >= len(got) || v != got[i] {
-			return v
+			return v, true
 		}
 	}
-	return got[len(want)]
+	var zero T
+	return zero, false
 }
