@@ -1,0 +1,53 @@
+valid:
+  initial: &initial {owner: none, guest: none}
+  steps:
+    - &create
+      event: Create
+      input: &owner {user: alice}
+      output: &ok {accepted: "true"}
+      after: &empty {owner: alice, guest: none}
+    - &join
+      event: Join
+      input: &guest {user: bob}
+      output: *ok
+      after: &full {owner: alice, guest: bob}
+    - &leave
+      event: Leave
+      input: *guest
+      output: *ok
+      after: *empty
+    - &close
+      event: Close
+      input: *owner
+      output: *ok
+      after: *empty
+rejoin:
+  initial: *initial
+  steps: [*create, *join, *leave, *join, *leave, *close]
+full_room:
+  initial: *initial
+  steps: [*create, *join, *join]
+close_occupied:
+  initial: *initial
+  steps: [*create, *join, *close]
+join_closed:
+  initial: *initial
+  steps: [*create, *close, *join]
+owner_join:
+  initial: *initial
+  steps: [*create, {<<: *join, input: *owner}]
+wrong_guest:
+  initial: *initial
+  steps: [*create, *join, {<<: *leave, input: {user: eve}}]
+owner_changed:
+  initial: *initial
+  steps: [*create, *join, {<<: *leave, after: {owner: bob, guest: none}}]
+slot_not_released:
+  initial: *initial
+  steps: [*create, *join, {<<: *leave, after: *full}]
+guest_close:
+  initial: *initial
+  steps: [*create, *join, *leave, {<<: *close, input: *guest}]
+missing_actor:
+  initial: *initial
+  steps: [*create, *join, *leave, {<<: *close, input: {}}]

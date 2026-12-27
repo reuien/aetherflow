@@ -1,0 +1,134 @@
+# 一个房主和一个访客席位。none 是保留的空位标记，不能作为用户 ID。
+requirements:
+  - id: REQ-11
+    version: 1
+    source: 房间服务
+    status: confirmed
+    description: 创建房间并固定房主
+    acceptance: [创建者成为房主, 后续操作不得更换房主]
+  - id: REQ-12
+    version: 1
+    source: 房间服务
+    status: confirmed
+    description: 管理单个访客席位
+    acceptance: [房主不可占用访客席位, 满员不可加入, 仅访客本人可离开, 离开后释放席位]
+  - id: REQ-13
+    version: 1
+    source: 房间服务
+    status: confirmed
+    description: 控制关闭权限
+    acceptance: [仅房主可关闭无访客的房间, 关闭后禁止再操作]
+design:
+  id: room
+  version: 1
+  schemas:
+    - name: Room
+      fields:
+        - {name: owner, type: {kind: string}, required: true}
+        - {name: guest, type: {kind: string}, required: true}
+    - name: Actor
+      fields:
+        - {name: user, type: {kind: string}, required: true}
+    - name: Receipt
+      fields:
+        - {name: accepted, type: {kind: boolean}, required: true}
+  contracts:
+    - {id: actor.v1, type: Actor}
+    - {id: receipt.v1, type: Receipt}
+  operations:
+    - {name: Create, input: actor.v1, output: receipt.v1, requirements: [REQ-11]}
+    - {name: Join, input: actor.v1, output: receipt.v1, requirements: [REQ-12]}
+    - {name: Leave, input: actor.v1, output: receipt.v1, requirements: [REQ-12]}
+    - {name: Close, input: actor.v1, output: receipt.v1, requirements: [REQ-13]}
+  nodes:
+    - {id: lifecycle, kind: process, name: 房间管理}
+  edges: []
+  behavior:
+    schema: Room
+    states:
+      - {id: absent, initial: true}
+      - {id: vacant}
+      - {id: occupied}
+      - {id: closed, terminal: true}
+    transitions:
+      - id: create
+        from: absent
+        to: vacant
+        operation: Create
+        preconditions:
+          - id: valid_creator
+            rule: 创建者不能使用空位标记
+            condition: {field: input.user, operator: ne, value: none}
+        postconditions:
+          - id: assign_owner
+            rule: 创建者成为房主
+            condition: {field: state.owner, operator: eq, other_field: input.user}
+          - &receipt
+            id: accepted
+            rule: 操作必须返回成功回执
+            condition: {field: output.accepted, operator: eq, value: "true"}
+      - id: join
+        from: vacant
+        to: occupied
+        operation: Join
+        preconditions:
+          - id: distinct_guest
+            rule: 房主不可作为访客加入
+            condition: {field: input.user, operator: ne, other_field: state.owner}
+        postconditions:
+          - id: assign_guest
+            rule: 访客必须是加入者
+            condition: {field: state.guest, operator: eq, other_field: input.user}
+          - &stable
+            id: stable_owner
+            rule: 操作不得更换房主
+            condition: {field: state.owner, operator: eq, other_field: before.owner}
+          - *receipt
+      - id: leave
+        from: occupied
+        to: vacant
+        operation: Leave
+        guards:
+          - id: guest_only
+            rule: 仅当前访客本人可离开
+            condition: {field: input.user, operator: eq, other_field: state.guest}
+        postconditions: [*stable, *receipt]
+      - id: close
+        from: vacant
+        to: closed
+        operation: Close
+        guards:
+          - id: owner_only
+            rule: 仅房主可关闭
+            condition: {field: input.user, operator: eq, other_field: state.owner}
+        postconditions: [*stable, *receipt]
+    invariants:
+      - id: empty_slot
+        state: vacant
+        rule: 空闲时访客席位必须为空
+        condition: {field: state.guest, operator: eq, value: none}
+      - id: filled_slot
+        state: occupied
+        rule: 满员时必须有访客
+        condition: {field: state.guest, operator: ne, value: none}
+      - id: closed_empty
+        state: closed
+        rule: 关闭后不可留有访客
+        condition: {field: state.guest, operator: eq, value: none}
+links:
+  - {requirement_id: REQ-11, element: {kind: node, id: lifecycle}}
+  - {requirement_id: REQ-11, element: {kind: state, id: absent}}
+  - {requirement_id: REQ-11, element: {kind: transition, id: create}}
+  - {requirement_id: REQ-12, element: {kind: state, id: vacant}}
+  - {requirement_id: REQ-12, element: {kind: state, id: occupied}}
+  - {requirement_id: REQ-12, element: {kind: transition, id: join}}
+  - {requirement_id: REQ-12, element: {kind: transition, id: leave}}
+  - {requirement_id: REQ-12, element: {kind: invariant, id: empty_slot}}
+  - {requirement_id: REQ-12, element: {kind: invariant, id: filled_slot}}
+  - {requirement_id: REQ-13, element: {kind: state, id: closed}}
+  - {requirement_id: REQ-13, element: {kind: transition, id: close}}
+  - {requirement_id: REQ-13, element: {kind: invariant, id: closed_empty}}
+  - {requirement_id: REQ-11, element: {kind: transition, id: join}}
+  - {requirement_id: REQ-11, element: {kind: transition, id: leave}}
+  - {requirement_id: REQ-11, element: {kind: transition, id: close}}
+  - {requirement_id: REQ-13, element: {kind: state, id: occupied}}
