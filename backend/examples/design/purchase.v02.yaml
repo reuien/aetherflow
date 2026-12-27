@@ -1,0 +1,46 @@
+requirements:
+  - id: REQ-01
+    version: 1
+    source: 采购部门
+    status: confirmed
+    description: 员工提交包含明细的采购申请并取得回执
+    acceptance:
+      - 申请包含申请人和商品明细，每项数量为 1 至 100
+      - 回执包含申请编号及审批状态
+design:
+  id: purchase
+  version: 2
+  schemas:
+    - name: Item
+      fields:
+        - {name: sku, type: {kind: string}, required: true}
+        - {name: quantity, type: {kind: integer}, required: true, range: {min: 1, max: 100}}
+        - {name: unitPrice, type: {kind: number}, required: true, range: {min: 0}}
+    - name: Purchase
+      fields:
+        - {name: applicantID, type: {kind: string}, required: true}
+        - {name: items, type: {kind: list, items: {kind: ref, ref: Item}}, required: true}
+        - {name: expedited, type: {kind: boolean}}
+        - {name: note, type: {kind: string}}
+    - name: Receipt
+      fields:
+        - {name: requestID, type: {kind: string}, required: true}
+        - {name: status, type: {kind: string}, required: true, enum: [pending, approved, rejected]}
+  contracts:
+    - {id: request.v2, type: Purchase}
+    - {id: receipt.v2, type: Receipt}
+  operations:
+    - {name: SubmitPurchase, input: request.v2, output: receipt.v2, requirements: [REQ-01]}
+  nodes:
+    - id: api
+      kind: interface
+      name: 采购申请 API
+      ports:
+        - {id: submit, direction: in, type: Purchase, contract: request.v2}
+        - {id: receipt, direction: out, type: Receipt, contract: receipt.v2}
+  edges: []
+links:
+  - {requirement_id: REQ-01, element: {kind: node, id: api}}
+  - {requirement_id: REQ-01, element: {kind: schema, id: Purchase}}
+  - {requirement_id: REQ-01, element: {kind: schema, id: Item}}
+  - {requirement_id: REQ-01, element: {kind: schema, id: Receipt}}

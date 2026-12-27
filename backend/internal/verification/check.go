@@ -39,6 +39,7 @@ type Report struct {
 // Reviews are scoped to this bundle, never carried forward across revisions.
 func Check(b compiler.Bundle, reviews []t.Review, actual *codegen.Artifact) Report {
 	expected, ds := codegen.Generate(b)
+	b.Links = b.TraceLinks()
 	report := Report{Diagnostics: ds}
 	root := t.Ref{Kind: t.Design, ID: b.Design.ID}
 	for _, r := range b.Requirements {

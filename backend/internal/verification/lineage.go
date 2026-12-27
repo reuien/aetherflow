@@ -67,8 +67,36 @@ func BuildLineage(b compiler.Bundle, reviews []t.Review, actual *codegen.Artifac
 		}
 		versions[r.ID] = r.Version
 	}
+	for _, s := range g.Schemas {
+		ref := t.Ref{Kind: t.Schema, ID: s.Name}
+		x.add(ref, nil)
+		for _, field := range s.Fields {
+			typ := &field.Type
+			for typ.Kind == m.List {
+				typ = typ.Items
+			}
+			if typ.Kind == m.Reference {
+				dependency := t.Ref{Kind: t.Schema, ID: typ.Ref}
+				x.neighbors[dependency] = append(x.neighbors[dependency], ref)
+			}
+		}
+	}
 	for _, c := range g.Contracts {
-		x.add(t.Ref{Kind: t.Contract, ID: c.ID}, nil)
+		ref := t.Ref{Kind: t.Contract, ID: c.ID}
+		x.add(ref, nil)
+		schema := t.Ref{Kind: t.Schema, ID: c.Type}
+		if _, ok := x.constraints[schema]; ok {
+			x.neighbors[schema] = append(x.neighbors[schema], ref)
+		}
+	}
+	for _, op := range g.Operations {
+		ref := t.Ref{Kind: t.Operation, ID: op.Name}
+		x.add(ref, nil)
+		for _, id := range []string{op.Input, op.Output} {
+			contract := t.Ref{Kind: t.Contract, ID: id}
+			x.neighbors[contract] = append(x.neighbors[contract], ref)
+			x.neighbors[ref] = append(x.neighbors[ref], contract)
+		}
 	}
 	contracts := map[m.Endpoint]t.Ref{}
 	for _, n := range g.Nodes {
@@ -97,7 +125,7 @@ func BuildLineage(b compiler.Bundle, reviews []t.Review, actual *codegen.Artifac
 	}
 	// A design-wide change can affect every generated declaration.
 	x.neighbors[x.root] = slices.Clone(x.order[1:])
-	x.indexReviews(b.Links, reviews, versions, g.Version)
+	x.indexReviews(b.TraceLinks(), reviews, versions, g.Version)
 	return x.indexArtifacts(b, actual, views, report)
 }
 
@@ -168,12 +196,18 @@ func (x *Lineage) indexArtifacts(b compiler.Bundle, actual *codegen.Artifact, vi
 		return nil, compiler.Diagnostics{{Level: compiler.Error, Code: "source_index", Element: x.root, Message: err.Error(), Suggestion: "检查 Go 生成产物"}}
 	}
 	for i, d := range file.Decls {
-		// codegen emits a single named type per top-level declaration.
+		// Generated types and enum constants each occupy one declaration.
 		decl, ok := d.(*ast.GenDecl)
-		if !ok || decl.Tok != token.TYPE || len(decl.Specs) != 1 {
+		if !ok || (decl.Tok != token.TYPE && decl.Tok != token.CONST) || len(decl.Specs) != 1 {
 			return nil, compiler.Diagnostics{{Level: compiler.Error, Code: "source_index", Element: x.root, Message: "不能定位生成的声明", Suggestion: "检查声明与映射的一致性"}}
 		}
-		name := decl.Specs[0].(*ast.TypeSpec).Name.Name
+		var name string
+		switch spec := decl.Specs[0].(type) {
+		case *ast.TypeSpec:
+			name = spec.Name.Name
+		case *ast.ValueSpec:
+			name = spec.Names[0].Name
+		}
 		x.positions = append(x.positions, Position{Mapping: expected.Mappings[i], EndLine: fs.Position(d.End()).Line, Symbol: name, State: state})
 	}
 	return x, report.Diagnostics

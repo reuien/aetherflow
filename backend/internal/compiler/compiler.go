@@ -66,9 +66,10 @@ func (c *checker) declare(kind t.Kind, id string) t.Ref {
 // Compile reports diagnostics in input order within each pass. It never mutates the bundle.
 func Compile(b Bundle) Diagnostics {
 	c := checker{refs: make(map[t.Ref][]string), declared: make(map[t.Ref]bool), ports: make(map[string]map[string]m.Port), contracts: make(map[string]string)}
+	b.Links = b.TraceLinks()
 	seen := make(map[t.Link]bool)
 	for _, l := range b.Links {
-		if !seen[l] && (l.Element.Kind == t.Node || l.Element.Kind == t.Edge) {
+		if !seen[l] && traceTarget(l.Element.Kind) {
 			c.refs[l.Element] = append(c.refs[l.Element], l.RequirementID)
 			seen[l] = true
 		}
@@ -102,6 +103,7 @@ func Compile(b Bundle) Diagnostics {
 		}
 		c.contracts[v.ID] = v.Type
 	}
+	c.dataModel(g)
 	for _, n := range g.Nodes {
 		c.node(n)
 	}
@@ -124,8 +126,8 @@ func (c *checker) checkLinks(b Bundle) {
 			msg, fix = "重复追踪同一需求和元素", "删除重复关联，保留一条追踪"
 		case !c.declared[t.Ref{Kind: t.Requirement, ID: l.RequirementID}]:
 			msg, fix = "追踪引用的需求不存在", "补充需求声明或修正 requirement_id"
-		case l.Element.Kind != t.Node && l.Element.Kind != t.Edge:
-			msg, fix = "追踪目标不是节点或边", "将目标 kind 设为 node 或 edge"
+		case !traceTarget(l.Element.Kind):
+			msg, fix = "不支持的追踪目标", "使用 node、edge、schema 或 operation"
 		case !c.declared[l.Element]:
 			msg, fix = "追踪目标不存在", "检查目标的种类与 ID 是否属于当前设计"
 		default:
