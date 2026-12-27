@@ -25,6 +25,7 @@ type Step struct {
 // TraceCheck records the control-state snapshot, never raw business values.
 // Step zero denotes the initial snapshot; To is a candidate until committed.
 type TraceCheck struct {
+	Snapshot   *StateSnapshot `json:"snapshot,omitempty" yaml:"snapshot,omitempty"`
 	Result     `yaml:",inline"`
 	Step       int    `json:"step" yaml:"step"`
 	Event      string `json:"event,omitempty" yaml:"event,omitempty"`
@@ -69,6 +70,7 @@ func VerifyTrace(b compiler.Bundle, trace Trace) TraceReport {
 	scopes := map[string]map[string]m.TypeKind{"": compiler.BehaviorFields(b.Design, "")}
 	report.invariants(machine, links, initial, observation{types: scopes[""], state: before})
 	if report.Status != Passed {
+		report.attachSnapshot(b, before, nil)
 		return report
 	}
 	if len(trace.Steps) == 0 && len(report.Checks) == 0 {
@@ -81,6 +83,7 @@ func VerifyTrace(b compiler.Bundle, trace Trace) TraceReport {
 			ref := t.Ref{Kind: t.State, ID: report.State}
 			ctx.Result = Result{Check: "illegal_transition", Status: Failed, Element: ref, Requirements: links.RequirementsFor(ref), Message: "当前状态不允许此事件"}
 			report.record(ctx)
+			report.attachSnapshot(b, before, nil)
 			break
 		}
 		ctx.Transition, ctx.Operation, ctx.To = tr.ID, tr.Operation, tr.To
@@ -102,12 +105,14 @@ func VerifyTrace(b compiler.Bundle, trace Trace) TraceReport {
 		report.rules(ctx, "guard", tr.Guards, obs)
 		report.rules(ctx, "precondition", tr.Preconditions, obs)
 		if report.Status != Passed {
+			report.attachSnapshot(b, before, nil)
 			break
 		}
 		obs.state, obs.output = step.After, step.Output
 		report.rules(ctx, "postcondition", tr.Postconditions, obs)
 		report.invariants(machine, links, ctx, obs)
 		if report.Status != Passed {
+			report.attachSnapshot(b, before, &step)
 			break
 		}
 		before, report.State = step.After, tr.To
@@ -199,4 +204,79 @@ func (o observation) evaluate(c *m.Condition) (Status, string) {
 		return Failed, "观察值违反声明条件"
 	}
 	return Passed, "观察值满足声明条件"
+}
+
+// StateSnapshot shows the evidence available at a stopping point. Outgoing
+// events are structural alternatives, not assertions that their guards pass.
+type StateSnapshot struct {
+	Schema    string         `json:"schema" yaml:"schema"`
+	Terminal  bool           `json:"terminal" yaml:"terminal"`
+	Outgoing  []string       `json:"outgoing" yaml:"outgoing"`
+	Before    FieldSnapshot  `json:"before" yaml:"before"`
+	Candidate *FieldSnapshot `json:"candidate,omitempty" yaml:"candidate,omitempty"`
+	Changed   []string       `json:"changed,omitempty" yaml:"changed,omitempty"`
+}
+
+// FieldSnapshot lists only declared scalar field names. Unknown values are
+// never treated as changes, and raw observations are not retained.
+type FieldSnapshot struct {
+	Observed []string `json:"observed,omitempty" yaml:"observed,omitempty"`
+	Unknown  []string `json:"unknown,omitempty" yaml:"unknown,omitempty"`
+}
+
+func (s *FieldSnapshot) observe(f m.Field, facts map[string]string) any {
+	value, ok := compiler.BehaviorScalar(f.Type.Kind, facts[f.Name])
+	if !ok {
+		s.Unknown = append(s.Unknown, f.Name)
+		return nil
+	}
+	s.Observed = append(s.Observed, f.Name)
+	return value
+}
+
+// A nil candidate means the transition never reached its postcondition phase.
+// A present but empty candidate means that phase lacked state observations.
+func (r *TraceReport) attachSnapshot(b compiler.Bundle, before map[string]string, candidate *Step) {
+	machine := b.Design.Behavior
+	snap := &StateSnapshot{Schema: machine.Schema, Outgoing: []string{}}
+	for _, s := range machine.States {
+		if s.ID == r.State {
+			snap.Terminal = s.Terminal
+			break
+		}
+	}
+	for _, tr := range machine.Transitions {
+		if tr.From == r.State {
+			snap.Outgoing = append(snap.Outgoing, tr.Trigger())
+		}
+	}
+	if candidate != nil {
+		snap.Candidate = &FieldSnapshot{}
+	}
+	for _, schema := range b.Design.Schemas {
+		if schema.Name != machine.Schema {
+			continue
+		}
+		for _, f := range schema.Fields {
+			if f.Type.Kind == m.List || f.Type.Kind == m.Reference {
+				continue
+			}
+			old := snap.Before.observe(f, before)
+			if candidate != nil {
+				next := snap.Candidate.observe(f, candidate.After)
+				if old != nil && next != nil && old != next {
+					snap.Changed = append(snap.Changed, f.Name)
+				}
+			}
+		}
+	}
+	if r.Counterexample != nil {
+		r.Counterexample.Snapshot = snap
+	}
+	// Earlier steps have passed. All non-passing checks belong to this phase.
+	for i := range r.Checks {
+		if r.Checks[i].Status != Passed {
+			r.Checks[i].Snapshot = snap
+		}
+	}
 }
