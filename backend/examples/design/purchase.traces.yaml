@@ -1,0 +1,26 @@
+valid:
+  initial: &draft {applicant: employee1, locked: "true", signed: "false"}
+  steps:
+    - &submit
+      event: Submit
+      after: *draft
+    - &approve
+      event: Approve
+      input: {role: manager, reviewer: manager2}
+      output: {approved: "true"}
+      after: {applicant: employee1, locked: "true", signed: "true"}
+repeat:
+  initial: *draft
+  steps: [*submit, *approve, *approve]
+self_approval:
+  initial: *draft
+  steps:
+    - *submit
+    - <<: *approve
+      input: {role: manager, reviewer: employee1}
+missing_signature:
+  initial: *draft
+  steps:
+    - *submit
+    - <<: *approve
+      after: *draft

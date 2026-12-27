@@ -98,6 +98,9 @@ func BuildLineage(b compiler.Bundle, reviews []t.Review, actual *codegen.Artifac
 			x.neighbors[ref] = append(x.neighbors[ref], contract)
 		}
 	}
+	if g.Behavior != nil {
+		x.indexBehavior(g.Behavior)
+	}
 	contracts := map[m.Endpoint]t.Ref{}
 	for _, n := range g.Nodes {
 		ref := t.Ref{Kind: t.Node, ID: n.ID}
@@ -211,4 +214,38 @@ func (x *Lineage) indexArtifacts(b compiler.Bundle, actual *codegen.Artifact, vi
 		x.positions = append(x.positions, Position{Mapping: expected.Mappings[i], EndLine: fs.Position(d.End()).Line, Symbol: name, State: state})
 	}
 	return x, report.Diagnostics
+}
+
+func (x *Lineage) indexBehavior(b *m.Behavior) {
+	schema := t.Ref{Kind: t.Schema, ID: b.Schema}
+	for _, s := range b.States {
+		ref := t.Ref{Kind: t.State, ID: s.ID}
+		x.add(ref, nil)
+		x.neighbors[schema] = append(x.neighbors[schema], ref)
+	}
+	for _, tr := range b.Transitions {
+		ref := t.Ref{Kind: t.Transition, ID: tr.ID}
+		x.add(ref, tr.Rules())
+		for _, id := range []string{tr.From, tr.To} {
+			state := t.Ref{Kind: t.State, ID: id}
+			x.neighbors[state] = append(x.neighbors[state], ref)
+			x.neighbors[ref] = append(x.neighbors[ref], state)
+		}
+		if tr.Operation != "" {
+			op := t.Ref{Kind: t.Operation, ID: tr.Operation}
+			x.neighbors[op] = append(x.neighbors[op], ref)
+			x.neighbors[ref] = append(x.neighbors[ref], op)
+		}
+	}
+	for _, inv := range b.Invariants {
+		ref := t.Ref{Kind: t.Invariant, ID: inv.ID}
+		x.add(ref, []m.Constraint{inv.Constraint})
+		for _, s := range b.States {
+			if inv.State == "" || inv.State == s.ID {
+				state := t.Ref{Kind: t.State, ID: s.ID}
+				x.neighbors[state] = append(x.neighbors[state], ref)
+				x.neighbors[ref] = append(x.neighbors[ref], state)
+			}
+		}
+	}
 }

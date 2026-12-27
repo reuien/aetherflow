@@ -4,6 +4,7 @@ package design
 import "github.com/reuien/aetherflow/internal/design/metamodel"
 
 type IR struct {
+	Behavior   *metamodel.Behavior   `json:"behavior,omitempty" yaml:"behavior,omitempty"`
 	Schemas    []metamodel.Schema    `json:"schemas,omitempty" yaml:"schemas,omitempty"`
 	Operations []metamodel.Operation `json:"operations,omitempty" yaml:"operations,omitempty"`
 	ID         string                `json:"id" yaml:"id"`

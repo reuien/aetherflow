@@ -104,6 +104,9 @@ func Compile(b Bundle) Diagnostics {
 		c.contracts[v.ID] = v.Type
 	}
 	c.dataModel(g)
+	if g.Behavior != nil {
+		c.behavior(g)
+	}
 	for _, n := range g.Nodes {
 		c.node(n)
 	}
@@ -127,7 +130,7 @@ func (c *checker) checkLinks(b Bundle) {
 		case !c.declared[t.Ref{Kind: t.Requirement, ID: l.RequirementID}]:
 			msg, fix = "追踪引用的需求不存在", "补充需求声明或修正 requirement_id"
 		case !traceTarget(l.Element.Kind):
-			msg, fix = "不支持的追踪目标", "使用 node、edge、schema 或 operation"
+			msg, fix = "不支持的追踪目标", "使用 node、edge、schema、operation、state、transition 或 invariant"
 		case !c.declared[l.Element]:
 			msg, fix = "追踪目标不存在", "检查目标的种类与 ID 是否属于当前设计"
 		default:

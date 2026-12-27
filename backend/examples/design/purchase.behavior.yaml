@@ -1,0 +1,87 @@
+requirements:
+  - id: REQ-01
+    version: 1
+    source: 采购部门
+    status: confirmed
+    description: 提交并锁定申请人
+    acceptance: [提交后申请人不能变更]
+  - id: REQ-02
+    version: 1
+    source: 财务部门
+    status: confirmed
+    description: 经理审批并签发回执
+    acceptance: [禁止自审批, 审批后不得重复审批, 已审批记录必须有签名]
+design:
+  id: purchase
+  version: 3
+  schemas:
+    - name: Application
+      fields:
+        - {name: applicant, type: {kind: string}, required: true}
+        - {name: locked, type: {kind: boolean}, required: true}
+        - {name: signed, type: {kind: boolean}, required: true}
+    - name: Review
+      fields:
+        - {name: role, type: {kind: string}, required: true}
+        - {name: reviewer, type: {kind: string}, required: true}
+    - name: Receipt
+      fields:
+        - {name: approved, type: {kind: boolean}, required: true}
+  contracts:
+    - {id: review.v1, type: Review}
+    - {id: receipt.v1, type: Receipt}
+  operations:
+    - {name: Approve, input: review.v1, output: receipt.v1, requirements: [REQ-02]}
+  nodes:
+    - {id: approval, kind: process, name: 采购审批}
+  edges: []
+  behavior:
+    schema: Application
+    states:
+      - {id: draft, initial: true}
+      - {id: pending}
+      - {id: approved, terminal: true}
+    transitions:
+      - id: submit
+        from: draft
+        to: pending
+        event: Submit
+        postconditions:
+          - id: freeze_owner
+            rule: 提交时保留原申请人
+            condition: {field: state.applicant, operator: eq, other_field: before.applicant}
+      - id: approve
+        from: pending
+        to: approved
+        operation: Approve
+        guards:
+          - id: manager_only
+            rule: 仅经理可以审批
+            condition: {field: input.role, operator: eq, value: manager}
+        preconditions:
+          - id: no_self_approval
+            rule: 禁止自审批
+            condition: {field: input.reviewer, operator: ne, other_field: state.applicant}
+        postconditions:
+          - id: positive_receipt
+            rule: 审批通过后回执应为真
+            condition: {field: output.approved, operator: eq, value: "true"}
+          - id: same_owner
+            rule: 审批不得替换申请人
+            condition: {field: state.applicant, operator: eq, other_field: before.applicant}
+    invariants:
+      - id: locked
+        rule: 申请人必须保持锁定
+        condition: {field: state.locked, operator: eq, value: "true"}
+      - id: signed
+        state: approved
+        rule: 审批通过后必须有签名
+        condition: {field: state.signed, operator: eq, value: "true"}
+links:
+  - {requirement_id: REQ-01, element: {kind: state, id: draft}}
+  - {requirement_id: REQ-01, element: {kind: transition, id: submit}}
+  - {requirement_id: REQ-01, element: {kind: invariant, id: locked}}
+  - {requirement_id: REQ-02, element: {kind: state, id: pending}}
+  - {requirement_id: REQ-02, element: {kind: state, id: approved}}
+  - {requirement_id: REQ-02, element: {kind: transition, id: approve}}
+  - {requirement_id: REQ-02, element: {kind: invariant, id: signed}}

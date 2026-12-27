@@ -23,7 +23,7 @@ func (b Bundle) TraceLinks() t.Links {
 }
 
 func traceTarget(k t.Kind) bool {
-	return k == t.Node || k == t.Edge || k == t.Schema || k == t.Operation
+	return k == t.Node || k == t.Edge || k == t.Schema || k == t.Operation || k == t.State || k == t.Transition || k == t.Invariant
 }
 
 var identifier = regexp.MustCompile("^[A-Za-z][A-Za-z0-9_]*$")

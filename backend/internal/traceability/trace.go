@@ -4,6 +4,9 @@ package traceability
 type Kind string
 
 const (
+	State       Kind = "state"
+	Transition  Kind = "transition"
+	Invariant   Kind = "invariant"
 	Schema      Kind = "schema"
 	Operation   Kind = "operation"
 	Node        Kind = "node"
