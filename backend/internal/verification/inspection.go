@@ -84,6 +84,8 @@ type BehaviorInspection struct {
 }
 
 type StepInspection struct {
+	Effect    string `json:"effect,omitempty"`
+	Rejection string `json:"rejection,omitempty"`
 	InspectionCheck
 	Step       int            `json:"step"`
 	Event      string         `json:"event,omitempty"`
@@ -102,7 +104,7 @@ func checkResult(stage string, r Result) InspectionCheck {
 }
 
 func inspectStep(x *Lineage, c TraceCheck) StepInspection {
-	s := StepInspection{InspectionCheck: checkResult("behavior", c.Result), Step: c.Step, Event: c.Event, From: c.From, To: c.To, Transition: c.Transition, Operation: c.Operation, Rule: c.Rule, Snapshot: c.Snapshot}
+	s := StepInspection{Effect: c.Effect, Rejection: c.Rejection, InspectionCheck: checkResult("behavior", c.Result), Step: c.Step, Event: c.Event, From: c.From, To: c.To, Transition: c.Transition, Operation: c.Operation, Rule: c.Rule, Snapshot: c.Snapshot}
 	if x == nil || c.Status == Passed {
 		return s
 	}

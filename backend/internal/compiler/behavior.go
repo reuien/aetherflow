@@ -14,6 +14,17 @@ import (
 // Nested records and collections do not have scalar equality semantics.
 func BehaviorFields(g design.IR, operation string) map[string]m.TypeKind {
 	fields := make(map[string]m.TypeKind)
+	for name, f := range effectFields(g, operation) {
+		switch f.Type.Kind {
+		case m.String, m.Integer, m.Boolean, m.Number:
+			fields[name] = f.Type.Kind
+		}
+	}
+	return fields
+}
+
+func effectFields(g design.IR, operation string) map[string]m.Field {
+	fields := map[string]m.Field{}
 	if g.Behavior == nil {
 		return fields
 	}
@@ -23,10 +34,7 @@ func BehaviorFields(g design.IR, operation string) map[string]m.TypeKind {
 				continue
 			}
 			for _, f := range s.Fields {
-				switch f.Type.Kind {
-				case m.String, m.Integer, m.Boolean, m.Number:
-					fields[scope+"."+f.Name] = f.Type.Kind
-				}
+				fields[scope+"."+f.Name] = f
 			}
 		}
 	}
@@ -116,6 +124,9 @@ func (c *checker) behavior(g design.IR) {
 		next[tr.From] = append(next[tr.From], tr.To)
 		fields := BehaviorFields(g, tr.Operation)
 		c.constraints(ref, tr.Rules())
+		if len(tr.Effects) > 0 {
+			c.effects(g, ref, tr)
+		}
 		c.operands(ref, tr.Guards, fields, "guard")
 		c.operands(ref, tr.Preconditions, fields, "precondition")
 		c.operands(ref, tr.Postconditions, fields, "postcondition")

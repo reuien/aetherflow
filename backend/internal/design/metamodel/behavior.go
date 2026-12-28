@@ -12,6 +12,7 @@ type State struct {
 }
 
 type Transition struct {
+	Effects        []Effect        `json:"effects,omitempty" yaml:"effects,omitempty"`
 	ID             string          `json:"id" yaml:"id"`
 	From           string          `json:"from" yaml:"from"`
 	To             string          `json:"to" yaml:"to"`

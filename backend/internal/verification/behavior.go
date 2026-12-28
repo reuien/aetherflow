@@ -1,6 +1,7 @@
 package verification
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -9,22 +10,25 @@ import (
 	t "github.com/reuien/aetherflow/internal/traceability"
 )
 
-// Trace is a finite sequence of observations. After replaces the state facts;
-// neither previous operation inputs nor missing fields are carried forward.
+// Legacy steps supply a replacement After. With effects, nil After/Output
+// request calculation and non-nil maps are independent observations.
 type Trace struct {
 	Initial map[string]string `json:"initial" yaml:"initial"`
 	Steps   []Step            `json:"steps" yaml:"steps"`
 }
 type Step struct {
-	Event  string            `json:"event" yaml:"event"`
-	Input  map[string]string `json:"input,omitempty" yaml:"input,omitempty"`
-	Output map[string]string `json:"output,omitempty" yaml:"output,omitempty"`
-	After  map[string]string `json:"after" yaml:"after"`
+	Rejection string            `json:"rejection,omitempty" yaml:"rejection,omitempty"`
+	Event     string            `json:"event" yaml:"event"`
+	Input     map[string]string `json:"input,omitempty" yaml:"input,omitempty"`
+	Output    map[string]string `json:"output,omitempty" yaml:"output,omitempty"`
+	After     map[string]string `json:"after" yaml:"after"`
 }
 
 // TraceCheck records the control-state snapshot, never raw business values.
 // Step zero denotes the initial snapshot; To is a candidate until committed.
 type TraceCheck struct {
+	Effect     string         `json:"effect,omitempty" yaml:"effect,omitempty"`
+	Rejection  string         `json:"rejection,omitempty" yaml:"rejection,omitempty"`
 	Snapshot   *StateSnapshot `json:"snapshot,omitempty" yaml:"snapshot,omitempty"`
 	Result     `yaml:",inline"`
 	Step       int    `json:"step" yaml:"step"`
@@ -48,6 +52,17 @@ type TraceReport struct {
 // VerifyTrace checks a prefix, not terminal reachability or runtime behavior.
 // Only fully supported steps advance the last confirmed state.
 func VerifyTrace(b compiler.Bundle, trace Trace) TraceReport {
+	return verifyTrace(b, trace, nil)
+}
+
+// EvaluateTrace additionally returns detached results of the confirmed prefix.
+func EvaluateTrace(b compiler.Bundle, trace Trace) (TraceReport, []EvaluatedStep) {
+	var results []EvaluatedStep
+	report := verifyTrace(b, trace, &results)
+	return report, results
+}
+
+func verifyTrace(b compiler.Bundle, trace Trace, results *[]EvaluatedStep) TraceReport {
 	report := TraceReport{Diagnostics: compiler.Compile(b), Status: Unverified}
 	machine := b.Design.Behavior
 	if report.Diagnostics.HasErrors() || machine == nil {
@@ -60,6 +75,7 @@ func VerifyTrace(b compiler.Bundle, trace Trace) TraceReport {
 		}
 	}
 	transitions := map[[2]string]m.Transition{}
+	plans := map[string]compiler.EffectPlan{}
 	for _, tr := range machine.Transitions {
 		transitions[[2]string{tr.From, tr.Trigger()}] = tr
 	}
@@ -102,20 +118,44 @@ func VerifyTrace(b compiler.Bundle, trace Trace) TraceReport {
 			scopes[tr.Operation] = compiler.BehaviorFields(b.Design, tr.Operation)
 		}
 		obs := observation{types: scopes[tr.Operation], before: before, state: before, input: step.Input}
-		report.rules(ctx, "guard", tr.Guards, obs)
-		report.rules(ctx, "precondition", tr.Preconditions, obs)
+		var plan compiler.EffectPlan
+		if len(tr.Effects) > 0 {
+			plan = plans[tr.ID]
+			if plan.Fields == nil {
+				plan = compiler.AnalyzeEffects(b.Design, tr)
+				plans[tr.ID] = plan
+			}
+			report.checkInputs(ctx, plan, obs)
+		}
+		denied := report.entry(ctx, tr, obs)
 		if report.Status != Passed {
 			report.attachSnapshot(b, before, nil)
 			break
 		}
-		obs.state, obs.output = step.After, step.Output
-		report.rules(ctx, "postcondition", tr.Postconditions, obs)
-		report.invariants(machine, links, ctx, obs)
+		next := EvaluatedStep{State: tr.To, After: step.After, Output: step.Output}
+		if len(tr.Effects) > 0 {
+			next = report.compute(ctx, plan, tr, obs, step, denied)
+		} else if step.Rejection != "" {
+			ctx.Status, ctx.Check, ctx.Message = Unverified, "reject", "转移未声明拒绝语义"
+			report.record(ctx)
+		}
+		if report.Status == Passed && denied == nil {
+			obs.state, obs.output = next.After, next.Output
+			report.rules(ctx, "postcondition", tr.Postconditions, obs)
+			report.invariants(machine, links, ctx, obs)
+		}
 		if report.Status != Passed {
+			if step.After == nil {
+				step.After = next.After
+			}
 			report.attachSnapshot(b, before, &step)
 			break
 		}
-		before, report.State = step.After, tr.To
+		before, report.State = next.After, next.State
+		if results != nil {
+			next.After, next.Output = maps.Clone(next.After), maps.Clone(next.Output)
+			*results = append(*results, next)
+		}
 		report.Completed++
 	}
 	return report
@@ -155,11 +195,15 @@ func (r *TraceReport) invariants(machine *m.Behavior, links t.Links, ctx TraceCh
 
 func (r *TraceReport) rules(ctx TraceCheck, phase string, rules []m.Constraint, obs observation) {
 	for _, rule := range rules {
-		ctx.Check, ctx.Rule = phase, rule.ID
-		ctx.Status, ctx.Message = obs.evaluate(rule.Condition)
-		ctx.Message = rule.Rule + "：" + ctx.Message
-		r.record(ctx)
+		r.record(obs.check(ctx, phase, rule))
 	}
+}
+
+func (o observation) check(ctx TraceCheck, phase string, rule m.Constraint) TraceCheck {
+	ctx.Check, ctx.Rule = phase, rule.ID
+	ctx.Status, ctx.Message = o.evaluate(rule.Condition)
+	ctx.Message = rule.Rule + "：" + ctx.Message
+	return ctx
 }
 
 type observation struct {
