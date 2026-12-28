@@ -5,12 +5,14 @@ import (
 
 	"github.com/reuien/aetherflow/internal/codegen"
 	"github.com/reuien/aetherflow/internal/compiler"
+	"github.com/reuien/aetherflow/internal/lowering"
 	t "github.com/reuien/aetherflow/internal/traceability"
 	"github.com/reuien/aetherflow/internal/transform"
 )
 
 // InspectionInput supplies observations, not an executable implementation.
 type InspectionInput struct {
+	Plan    *lowering.Plan
 	Bundle  compiler.Bundle
 	Reviews []t.Review
 	Go      *codegen.Artifact
@@ -84,6 +86,7 @@ type BehaviorInspection struct {
 }
 
 type StepInspection struct {
+	PlanStep  string `json:"plan_step,omitempty"`
 	Effect    string `json:"effect,omitempty"`
 	Rejection string `json:"rejection,omitempty"`
 	InspectionCheck
@@ -133,6 +136,9 @@ func Inspect(in InspectionInput) Inspection {
 	r := Inspection{DesignID: b.Design.ID, Version: b.Design.Version, Stages: map[string]Verdict{
 		"compile": Pass, "structure": Blocked, "contract": Blocked, "artifact": Blocked, "lineage": Blocked, "behavior": Blocked,
 	}, Boundary: "仅检查给定设计、场景、观测轨迹和投影一致性。未执行生成代码或工作流，有限样例不证明全部需求满足。"}
+	if in.Plan != nil {
+		r.Stages["plan"] = Blocked
+	}
 	x, ds := BuildLineage(b, in.Reviews, in.Go, in.Views, in.Facts)
 	r.Diagnostics = ds
 	if x == nil {
@@ -145,6 +151,16 @@ func Inspect(in InspectionInput) Inspection {
 	} else {
 		r.collect(x, in)
 	}
+	if in.Plan != nil {
+		r.Stages["plan"] = Pass
+		for _, d := range lowering.Validate(b, *in.Plan) {
+			if d.Level != compiler.Error {
+				continue
+			} // Compile warnings are already in Diagnostics.
+			r.Stages["plan"] = Fail
+			r.Diagnostics = append(r.Diagnostics, d)
+		}
+	}
 	r.Stages["behavior"] = NotVerified
 	if in.Trace != nil {
 		tr := VerifyTrace(b, *in.Trace)
@@ -156,6 +172,9 @@ func Inspect(in InspectionInput) Inspection {
 		if tr.Counterexample != nil {
 			ce := inspectStep(x, *tr.Counterexample)
 			h.Counterexample = &ce
+		}
+		if r.Stages["plan"] == Pass {
+			h.locatePlan(in.Plan)
 		}
 		r.Behavior = h
 	}
@@ -193,5 +212,54 @@ func (r *Inspection) collect(x *Lineage, in InspectionInput) {
 	for _, drift := range x.viewDrifts {
 		drift.Requirements = in.Bundle.TraceLinks().RequirementsFor(drift.Element)
 		r.add(x, "views", drift)
+	}
+}
+
+// locatePlan projects only checks for this exact transition. In particular,
+// a state-machine loop may visit the same transition more than once.
+func (h *BehaviorInspection) locatePlan(p *lowering.Plan) {
+	locate := func(c *StepInspection) {
+		if c.Transition != p.Transition {
+			return
+		}
+		kind := c.Check
+		switch kind {
+		case "transition":
+			kind = "snapshot"
+		case "effect_input":
+			kind = "input_contract"
+		case "frame":
+			if c.Rejection != "" {
+				kind = "reject_frame"
+			}
+		case "effect_result":
+			if c.Rejection != "" {
+				kind = "reject_contract"
+			} else if c.Effect == "" {
+				kind = "result_contract"
+			}
+		case "rejection_mismatch":
+			if c.Rejection != "" {
+				kind = "reject_contract"
+			} else {
+				kind = "authorize"
+			}
+		}
+		for _, s := range p.Steps {
+			if s.Kind == kind && (s.Rule == nil || s.Rule.ID == c.Rule) && (s.Effect == nil || s.Kind == "authorize" || s.Effect.ID == c.Effect) {
+				c.PlanStep = s.ID
+				return
+			}
+			if (s.Kind == "assign" || s.Kind == "emit") && s.Effect.ID == c.Effect {
+				c.PlanStep = s.ID
+				return
+			}
+		}
+	}
+	for i := range h.Checks {
+		locate(&h.Checks[i])
+	}
+	if h.Counterexample != nil {
+		locate(h.Counterexample)
 	}
 }
