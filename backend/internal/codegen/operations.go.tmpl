@@ -1,0 +1,164 @@
+import (
+	"fmt"
+	"maps"
+	"math"
+	"strconv"
+	"strings"
+)
+
+// BusinessResult.After is the committed snapshot, including on rollback.
+type BusinessResult struct {
+	Event, Transition, From, To, Status, Outcome, Rejection, PlanStep string
+	After, Output                                                     map[string]string
+}
+
+type domain struct {
+	kind     string
+	required bool
+	enum     []string
+	min, max float64
+}
+
+func scalar(kind, raw string) (any, bool) {
+	switch kind {
+	case "boolean":
+		return raw == "true", raw == "true" || raw == "false"
+	case "integer":
+		n, e := strconv.ParseInt(raw, 10, 64)
+		return n, e == nil
+	case "number":
+		n, e := strconv.ParseFloat(raw, 64)
+		return n, e == nil && !math.IsInf(n, 0) && !math.IsNaN(n)
+	default:
+		return raw, strings.TrimSpace(raw) != ""
+	}
+}
+
+func (d domain) check(raw string) string {
+	v, ok := scalar(d.kind, raw)
+	if !ok {
+		return "unknown"
+	}
+	switch n := v.(type) {
+	case int64:
+		if float64(n) < d.min || float64(n) > d.max {
+			return "fail"
+		}
+	case float64:
+		if n < d.min || n > d.max {
+			return "fail"
+		}
+	}
+	for _, item := range d.enum {
+		if x, _ := scalar(d.kind, item); x == v {
+			return "pass"
+		}
+	}
+	if len(d.enum) > 0 {
+		return "fail"
+	}
+	return "pass"
+}
+
+type evaluation struct {
+	fields map[string]domain
+	values map[string]map[string]string
+	result BusinessResult
+	denied string
+}
+
+func severity(s string) int {
+	switch s {
+	case "fail":
+		return 3
+	case "unknown":
+		return 2
+	case "unverified":
+		return 1
+	}
+	return 0
+}
+func (e *evaluation) record(id, status string) {
+	if severity(status) > severity(e.result.Status) {
+		e.result.Status = status
+		e.result.PlanStep = id
+	}
+}
+
+func (e *evaluation) validate(scope string) string {
+	status := "pass"
+	for key, d := range e.fields {
+		name, match := strings.CutPrefix(key, scope+".")
+		if !match {
+			continue
+		}
+		raw, ok := e.values[scope][name]
+		if !ok && !d.required {
+			continue
+		}
+		if s := d.check(raw); severity(s) > severity(status) {
+			status = s
+		}
+	}
+	return status
+}
+
+func (e *evaluation) raw(key string) string {
+	scope, name, _ := strings.Cut(key, ".")
+	return e.values[scope][name]
+}
+func (e *evaluation) condition(left, other, literal string, equal bool, reject string) string {
+	kind := e.fields[left].kind
+	a, ok := scalar(kind, e.raw(left))
+	if other != "" {
+		literal = e.raw(other)
+	}
+	b, valid := scalar(kind, literal)
+	if !ok || !valid {
+		return "unknown"
+	}
+	if (a == b) != equal {
+		if reject == "" {
+			return "fail"
+		}
+		e.denied = reject
+	}
+	return "pass"
+}
+func (e *evaluation) write(target, source, literal string) string {
+	if source != "" {
+		literal = e.raw(source)
+		if s := e.fields[source].check(literal); s != "pass" {
+			return s
+		}
+	}
+	d := e.fields[target]
+	if s := d.check(literal); s != "pass" {
+		return s
+	}
+	v, _ := scalar(d.kind, literal)
+	scope, name, _ := strings.Cut(target, ".")
+	e.values[scope][name] = fmt.Sprint(v)
+	return "pass"
+}
+
+type Command struct {
+	Event string
+	Input map[string]string
+}
+
+// ExecuteTrace stops at the first unresolved or failed command.
+// A handled business rejection leaves the controller available for the next event.
+func ExecuteTrace(initial map[string]string, commands []Command) []BusinessResult {
+	control, state := InitialControl, initial
+	var results []BusinessResult
+	for _, cmd := range commands {
+		result := ApplyEvent(control, cmd.Event, state, cmd.Input)
+		results = append(results, result)
+		if result.Status != "pass" {
+			break
+		}
+		control, state = result.To, result.After
+	}
+	return results
+}
