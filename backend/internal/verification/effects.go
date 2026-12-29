@@ -94,33 +94,7 @@ func (r *TraceReport) compute(ctx TraceCheck, p compiler.EffectPlan, tr m.Transi
 			continue
 		}
 		writers[e.Target] = e.ID
-		field := p.Fields[e.Target]
-		var value any
-		if e.Source.Field != "" {
-			v, ok := obs.read(e.Source.Field)
-			if !ok {
-				record("effect_read", e.ID, Unknown, "缺失或不可解析的快照字段："+e.Source.Field)
-				continue
-			}
-			if !compiler.AcceptsScalar(p.Fields[e.Source.Field], v) {
-				record("effect_read", e.ID, Failed, "读取值违反源字段约束："+e.Source.Field)
-				continue
-			}
-			value = v
-		} else {
-			value, _ = field.Type.Scalar(e.Source.Value)
-		}
-		if !compiler.AcceptsScalar(field, value) {
-			record("effect_domain", e.ID, Failed, "计算值违反目标字段约束："+e.Target)
-			continue
-		}
-		_, key, _ := strings.Cut(e.Target, ".")
-		dst := next.After
-		if e.Kind == m.Emit {
-			dst = next.Output
-		}
-		dst[key] = fmt.Sprint(value)
-		record(string(e.Kind), e.ID, Passed, "已求值："+e.Target)
+		applyEffect(p, obs, e, &next, record)
 	}
 	if r.Status != Passed {
 		return next
@@ -134,6 +108,38 @@ func (r *TraceReport) compute(ctx TraceCheck, p compiler.EffectPlan, tr m.Transi
 	}
 	compareCandidate(p, step, next, writers, record)
 	return next
+}
+
+// Both the design evaluator and the plan interpreter read the immutable
+// observation, never a value produced by a sibling assignment.
+func applyEffect(p compiler.EffectPlan, obs observation, e m.Effect, next *EvaluatedStep, record func(string, string, Status, string)) {
+	field := p.Fields[e.Target]
+	var value any
+	if e.Source.Field != "" {
+		v, ok := obs.read(e.Source.Field)
+		if !ok {
+			record("effect_read", e.ID, Unknown, "缺失或不可解析的快照字段："+e.Source.Field)
+			return
+		}
+		if !compiler.AcceptsScalar(p.Fields[e.Source.Field], v) {
+			record("effect_read", e.ID, Failed, "读取值违反源字段约束："+e.Source.Field)
+			return
+		}
+		value = v
+	} else {
+		value, _ = field.Type.Scalar(e.Source.Value)
+	}
+	if !compiler.AcceptsScalar(field, value) {
+		record("effect_domain", e.ID, Failed, "计算值违反目标字段约束："+e.Target)
+		return
+	}
+	_, key, _ := strings.Cut(e.Target, ".")
+	dst := next.After
+	if e.Kind == m.Emit {
+		dst = next.Output
+	}
+	dst[key] = fmt.Sprint(value)
+	record(string(e.Kind), e.ID, Passed, "已求值："+e.Target)
 }
 
 // A supplied map is an observation, never an override of the candidate.

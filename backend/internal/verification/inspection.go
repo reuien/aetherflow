@@ -12,6 +12,9 @@ import (
 
 // InspectionInput supplies observations, not an executable implementation.
 type InspectionInput struct {
+	// Plans opts into event-by-event evaluation. Plan alone retains the
+	// original static inspection of one projection.
+	Plans   []lowering.Plan
 	Plan    *lowering.Plan
 	Bundle  compiler.Bundle
 	Reviews []t.Review
@@ -56,6 +59,7 @@ func combine(a, b Verdict) Verdict {
 }
 
 type Inspection struct {
+	Execution   *PlanRun             `json:"execution,omitempty"`
 	DesignID    string               `json:"design_id"`
 	Version     int                  `json:"version"`
 	Verdict     Verdict              `json:"verdict"`
@@ -136,7 +140,12 @@ func Inspect(in InspectionInput) Inspection {
 	r := Inspection{DesignID: b.Design.ID, Version: b.Design.Version, Stages: map[string]Verdict{
 		"compile": Pass, "structure": Blocked, "contract": Blocked, "artifact": Blocked, "lineage": Blocked, "behavior": Blocked,
 	}, Boundary: "仅检查给定设计、场景、观测轨迹和投影一致性。未执行生成代码或工作流，有限样例不证明全部需求满足。"}
-	if in.Plan != nil {
+	if in.Plans != nil {
+		r.Stages["execution"] = Blocked
+		r.Stages["replay"] = Blocked
+		r.Boundary = "仅在内存求值设计计划并回放观测，未运行工作流或生成代码。两条路径共享标量和约束原语，有限样例不证明全部需求满足。"
+	}
+	if in.Plan != nil || in.Plans != nil {
 		r.Stages["plan"] = Blocked
 	}
 	x, ds := BuildLineage(b, in.Reviews, in.Go, in.Views, in.Facts)
@@ -161,6 +170,34 @@ func Inspect(in InspectionInput) Inspection {
 			r.Diagnostics = append(r.Diagnostics, d)
 		}
 	}
+	replaying := false
+	if in.Plans != nil {
+		var input Trace
+		if in.Trace != nil {
+			input = *in.Trace
+		}
+		run := RunPlans(b, in.Plans, input)
+		r.Execution = &run
+		if run.Status == NotVerified {
+			r.Stages["replay"] = NotVerified
+		}
+		r.Stages["execution"] = run.Status
+		if len(in.Plans) > 0 {
+			r.Stages["plan"] = combine(r.Stages["plan"], Pass)
+		} else if in.Plan == nil {
+			r.Stages["plan"] = NotVerified
+		}
+		for _, d := range run.Diagnostics {
+			if d.Level == compiler.Error {
+				r.Stages["plan"] = Fail
+				r.Diagnostics = append(r.Diagnostics, d)
+			}
+		}
+		if in.Trace != nil && run.replayable(len(input.Steps)) {
+			in.Trace = &r.Execution.Trace
+			replaying = true
+		}
+	}
 	r.Stages["behavior"] = NotVerified
 	if in.Trace != nil {
 		tr := VerifyTrace(b, *in.Trace)
@@ -174,9 +211,18 @@ func Inspect(in InspectionInput) Inspection {
 			h.Counterexample = &ce
 		}
 		if r.Stages["plan"] == Pass {
-			h.locatePlan(in.Plan)
+			if in.Plan != nil {
+				h.locatePlan(in.Plan)
+			}
+			for i := range in.Plans {
+				h.locatePlan(&in.Plans[i])
+			}
 		}
 		r.Behavior = h
+		if replaying {
+			r.checkReplay(r.Execution, tr)
+			h.locateInitial(r.Execution.Events[0])
+		}
 	}
 	r.Verdict = Pass
 	for _, s := range r.Stages {
@@ -252,6 +298,28 @@ func (h *BehaviorInspection) locatePlan(p *lowering.Plan) {
 			}
 			if (s.Kind == "assign" || s.Kind == "emit") && s.Effect.ID == c.Effect {
 				c.PlanStep = s.ID
+				return
+			}
+		}
+	}
+	for i := range h.Checks {
+		locate(&h.Checks[i])
+	}
+	if h.Counterexample != nil {
+		locate(h.Counterexample)
+	}
+}
+
+// An initial invariant is checked before VerifyTrace selects a transition.
+// Only a recorded first event can identify its actual source check.
+func (h *BehaviorInspection) locateInitial(first PlanEvent) {
+	locate := func(c *StepInspection) {
+		if c.Step != 0 || c.Check != "invariant" {
+			return
+		}
+		for _, n := range first.Steps {
+			if n.ID == "source_invariant:"+c.Rule && !n.Skipped {
+				c.PlanStep = n.ID
 				return
 			}
 		}
