@@ -244,12 +244,18 @@ func (o observation) evaluate(c *m.Condition) (Status, string) {
 	} else {
 		right, _ = compiler.BehaviorScalar(o.types[c.Field], c.Value)
 	}
-	if c.Operator == m.LessEqual {
+	if c.Operator.IsIntegerBound() {
 		// Compiler validation restricts both operands to signed integers.
 		value, validValue := left.(int64)
 		limit, validLimit := right.(int64)
 		if !validValue || !validLimit {
-			return Unknown, "无法读取整数或其上限"
+			return Unknown, "无法读取整数或比较边界"
+		}
+		if c.Operator == m.GreaterEqual {
+			if value < limit {
+				return Failed, "字段 " + c.Field + " 低于允许下限"
+			}
+			return Passed, "字段 " + c.Field + " 达到允许下限"
 		}
 		if value > limit {
 			return Failed, "字段 " + c.Field + " 超过允许上限"

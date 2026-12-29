@@ -45,7 +45,7 @@ func GenerateOperations(b compiler.Bundle, plans []lowering.Plan) (Artifact, com
 			return Artifact{}, d
 		}
 		for _, s := range p.Steps {
-			if s.Rule != nil && s.Rule.Condition != nil && s.Rule.Condition.Operator == m.LessEqual {
+			if s.Rule != nil && s.Rule.Condition != nil && s.Rule.Condition.Operator.IsIntegerBound() {
 				needsLimit = true
 				break
 			}
@@ -161,8 +161,8 @@ func emitOperation(src *strings.Builder, fn string, p lowering.Plan, fields map[
 			if deny != nil && deny.OnFailure == s.Rule.ID && (s.Kind == "guard" || s.Kind == "precondition") {
 				code = deny.Code
 			}
-			if c.Operator == m.LessEqual {
-				out("e.record(%q,e.atMost(%q,%q,%q,%q))", s.ID, c.Field, c.OtherField, c.Value, code)
+			if c.Operator.IsIntegerBound() {
+				out("e.record(%q,e.integerBound(%q,%q,%q,%q,%t))", s.ID, c.Field, c.OtherField, c.Value, code, c.Operator == m.GreaterEqual)
 				continue
 			}
 			out("e.record(%q,e.condition(%q,%q,%q,%t,%q))", s.ID, c.Field, c.OtherField, c.Value, c.Operator == m.Equal, code)
@@ -204,12 +204,12 @@ func emitOperation(src *strings.Builder, fn string, p lowering.Plan, fields map[
 // Only emit the integer comparator for models that use it, preserving
 // existing generated sources and declaration offsets.
 const integerLimitHelper = `
-func (e *evaluation) atMost(left, other, literal, reject string) string {
+func (e *evaluation) integerBound(left, other, literal, reject string, minimum bool) string {
     if other != "" { literal = e.raw(other) }
     value, err := strconv.ParseInt(e.raw(left),10,64)
     limit, invalid := strconv.ParseInt(literal,10,64)
     if err != nil || invalid != nil { return "unknown" }
-    if value > limit {
+    if (minimum && value < limit) || (!minimum && value > limit) {
         if reject == "" {return "fail"}
         e.denied = reject
     }
