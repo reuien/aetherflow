@@ -174,7 +174,14 @@ func emitOperation(src *strings.Builder, fn string, p lowering.Plan, fields map[
 		case "result_contract":
 			out(`e.record(%q,e.validate("output"))`, s.ID)
 		case "commit":
-			out(`if e.result.Status=="pass"{e.result.To=%q;e.result.Outcome="commit";e.result.After=state;e.result.Output=e.values["output"]}`, p.To)
+			// Capture only declared writes after all actions succeeded. Entry
+			// failures and rejected branches return before this point.
+			out(`if e.result.Status!="pass"{e.result.candidateWrites=map[string]string{}`)
+			for _, target := range p.Writes {
+				out("e.result.candidateWrites[%q]=e.raw(%q)", target, target)
+			}
+			out("return e.result}")
+			out(`e.result.To=%q;e.result.Outcome="commit";e.result.After=state;e.result.Output=e.values["output"]`, p.To)
 		}
 	}
 	out("return e.result\n}")

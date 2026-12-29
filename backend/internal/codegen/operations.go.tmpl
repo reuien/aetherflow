@@ -8,6 +8,7 @@ import (
 
 // BusinessResult.After is the committed snapshot, including on rollback.
 type BusinessResult struct {
+	candidateWrites                                                   map[string]string
 	Step                                                              int `json:"step,omitempty"`
 	Event, Transition, From, To, Status, Outcome, Rejection, PlanStep string
 	After, Output                                                     map[string]string
@@ -163,4 +164,15 @@ func ExecuteTrace(initial map[string]string, commands []Command) []BusinessResul
 		control, state = result.To, result.After
 	}
 	return results
+}
+
+// DiagnosticResult is for trusted, in-memory inspection only. Unlike the
+// ordinary result it may serialize sensitive uncommitted field values.
+type DiagnosticResult struct {
+	BusinessResult
+	CandidateWrites map[string]string `json:"candidate_writes,omitempty" yaml:"-"`
+}
+
+func (r BusinessResult) Diagnostic() DiagnosticResult {
+	return DiagnosticResult{BusinessResult: r, CandidateWrites: maps.Clone(r.candidateWrites)}
 }
