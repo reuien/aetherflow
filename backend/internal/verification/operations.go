@@ -4,15 +4,14 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
-	"github.com/reuien/aetherflow/internal/compiler"
 	t "github.com/reuien/aetherflow/internal/traceability"
 )
 
 // GoObservation is the JSON boundary of generated BusinessResult values.
 // Raw values are inputs to inspection only, never part of its public report.
 type GoObservation struct {
+	FailedSteps                                                       []string          `json:"failed_steps,omitempty" yaml:"failed_steps,omitempty"`
 	CandidateWrites                                                   map[string]string `json:"candidate_writes,omitempty" yaml:"-"`
 	Step                                                              int               `json:"step,omitempty"`
 	Event, Transition, From, To, Status, Outcome, Rejection, PlanStep string
@@ -50,6 +49,7 @@ func InspectOperations(in InspectionInput, actual []GoObservation) Inspection {
 
 	slots, extras := alignOperations(len(run.Events), actual)
 	var issues []StepInspection
+	var rollback *StepInspection // execution stops at the first rollback
 	for i, ev := range run.Events {
 		check := StepInspection{Step: i + 1, Event: ev.Event, From: ev.From, To: ev.To, Transition: ev.Transition,
 			InspectionCheck: InspectionCheck{Stage: "go_execution", Element: t.Ref{Kind: t.Transition, ID: ev.Transition}}}
@@ -84,6 +84,15 @@ func InspectOperations(in InspectionInput, actual []GoObservation) Inspection {
 			continue
 		}
 		got := *slot.obs
+		sameStop := got.PlanStep == check.PlanStep
+		if got.Event == ev.Event && got.Transition == ev.Transition && got.From == ev.From &&
+			got.Outcome == "rollback" && ev.Outcome == "rollback" && ev.Status == Fail && got.Status == string(Fail) && len(got.FailedSteps) > 0 {
+			detail := check
+			locateRollback(&detail, in, ev, got, nil, nil)
+			check.Attributions = detail.Attributions
+			rollback = &check
+			sameStop = matchesFailures(ev, detail.Attributions)
+		}
 		switch {
 		case got.Event != ev.Event || got.Transition != ev.Transition:
 			check.Message = "收到的事件或状态转移与计划不符，请检查是否把其他轮次的结果放到了这一步。"
@@ -95,7 +104,7 @@ func InspectOperations(in InspectionInput, actual []GoObservation) Inspection {
 			check.Message = "操作结果与计划不符，请核对提交、业务拒绝或回滚分支。"
 		case got.Rejection != ev.Rejection:
 			check.Message = "拒绝码与计划不符，请核对触发拒绝的规则及对应的业务码。"
-		case ev.Status != Pass && got.PlanStep != check.PlanStep || ev.Status == Pass && got.PlanStep != "":
+		case ev.Status != Pass && !sameStop || ev.Status == Pass && got.PlanStep != "":
 			check.Message = "停止位置与计划不符，请检查最先未通过的规则。"
 		default:
 			if ev.Status == Pass {
@@ -124,6 +133,9 @@ func InspectOperations(in InspectionInput, actual []GoObservation) Inspection {
 	r = Inspect(in)
 	evidence := map[int]StepInspection{}
 	if r.Behavior != nil {
+		if ce := r.Behavior.Counterexample; rollback != nil && ce != nil && ce.Step == rollback.Step {
+			ce.Attributions = rollback.Attributions
+		}
 		for _, c := range r.Behavior.Checks {
 			if (c.Check == "frame" || c.Check == "effect_result") && c.Status != Pass {
 				if prev, ok := evidence[c.Step]; !ok || prev.Status != Fail {
@@ -298,93 +310,6 @@ func locateReceipt(c *StepInspection, in InspectionInput, ev PlanEvent, got GoOb
 				}
 				return
 			}
-		}
-	}
-}
-
-// locateRollback separates the first failing check from a possible
-// upstream writer. Only accept IDs on the expected active plan path.
-func locateRollback(c *StepInspection, in InspectionInput, ev PlanEvent, got GoObservation, state, output map[string]string) {
-	c.PlanStep = ""
-	c.Message = "计划应提交，实际却回滚了。请核对生成操作返回的停止步骤。"
-	if !slices.ContainsFunc(ev.Steps, func(n PlanNode) bool { return !n.Skipped && n.ID == got.PlanStep }) {
-		return
-	}
-	for _, p := range in.Plans {
-		if p.Transition != ev.Transition {
-			continue
-		}
-		for _, s := range p.Steps {
-			if s.ID != got.PlanStep || s.Kind == "commit" || s.Kind == "snapshot" || s.Kind == "candidate" || s.Kind == "authorize" {
-				continue
-			}
-			c.Operation = p.Operation
-			c.PlanStep, c.TriggerStep = s.ID, s.ID
-			c.Element, c.Requirements, c.TriggerRequirements = s.Element, s.Requirements, s.Requirements
-			c.Message = fmt.Sprintf("计划应提交，实际在 %s 回滚。请检查该步骤的输入和约束。", s.ID)
-			if s.Effect != nil {
-				c.Effect = s.Effect.ID
-			}
-			if s.Rule == nil {
-				return
-			}
-			c.Rule = s.Rule.ID
-			c.Message = fmt.Sprintf("操作在 %s 回滚。请核对规则“%s”及其输入。", s.ID, s.Rule.Rule)
-			cond := s.Rule.Condition
-			if cond == nil || s.Kind != "postcondition" && s.Kind != "invariant" {
-				return
-			}
-			// Read only fields used by this rule. Multiple differing operands
-			// cannot identify a unique writer.
-			var effects compiler.EffectPlan
-			for _, tr := range in.Bundle.Design.Behavior.Transitions {
-				if tr.ID == p.Transition {
-					effects = compiler.AnalyzeEffects(in.Bundle.Design, tr)
-					break
-				}
-			}
-			writer := -1
-			for j, w := range p.Steps {
-				if w.Kind != "assign" && w.Kind != "emit" {
-					continue
-				}
-				key := w.Effect.Target
-				if key != cond.Field && key != cond.OtherField {
-					continue
-				}
-				// Diagnostic observations may have been re-encoded by an adapter.
-				// Only comparable, in-domain operands can identify an upstream write.
-				field := effects.Fields[key]
-				raw, present := got.CandidateWrites[key]
-				value, valid := compiler.BehaviorScalar(field.Type.Kind, raw)
-				if !present || !valid || !compiler.AcceptsScalar(field, value) {
-					c.Message = fmt.Sprintf("操作在 %s 回滚。字段 %s 的候选值缺失或不符合契约，暂时无法确定写入来源。请核对诊断记录。", s.ID, key)
-					return
-				}
-				expected := state
-				if w.Kind == "emit" {
-					expected = output
-				}
-				_, name, _ := strings.Cut(key, ".")
-				want, ok := compiler.BehaviorScalar(field.Type.Kind, expected[name])
-				if !ok {
-					return
-				}
-				if want == value {
-					continue
-				}
-				if writer >= 0 {
-					c.Message = fmt.Sprintf("操作在 %s 回滚。多个候选值与计划不符，无法确定唯一来源。请分别核对 %s 和 %s 的写入。", s.ID, cond.Field, cond.OtherField)
-					return
-				}
-				writer = j
-			}
-			if writer >= 0 {
-				w := p.Steps[writer]
-				c.PlanStep, c.Element, c.Effect, c.Requirements = w.ID, w.Element, w.Effect.ID, w.Requirements
-				c.Message = fmt.Sprintf("操作在 %s 回滚。此前写入的 %s 与计划不符，请先核对 %s 的赋值来源。", s.ID, w.Effect.Target, w.ID)
-			}
-			return
 		}
 	}
 }

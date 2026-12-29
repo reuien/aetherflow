@@ -90,11 +90,12 @@ type BehaviorInspection struct {
 }
 
 type StepInspection struct {
-	TriggerStep         string   `json:"trigger_step,omitempty"`
-	TriggerRequirements []string `json:"trigger_requirements,omitempty"`
-	PlanStep            string   `json:"plan_step,omitempty"`
-	Effect              string   `json:"effect,omitempty"`
-	Rejection           string   `json:"rejection,omitempty"`
+	Attributions        []Attribution `json:"attributions,omitempty"`
+	TriggerStep         string        `json:"trigger_step,omitempty"`
+	TriggerRequirements []string      `json:"trigger_requirements,omitempty"`
+	PlanStep            string        `json:"plan_step,omitempty"`
+	Effect              string        `json:"effect,omitempty"`
+	Rejection           string        `json:"rejection,omitempty"`
 	InspectionCheck
 	Step       int            `json:"step"`
 	Event      string         `json:"event,omitempty"`

@@ -8,6 +8,8 @@ import (
 
 // BusinessResult.After is the committed snapshot, including on rollback.
 type BusinessResult struct {
+	// PlanStep keeps the first failure. Only ties need the complete list.
+	FailedSteps                                                       []string `json:"failed_steps,omitempty" yaml:"failed_steps,omitempty"`
 	candidateWrites                                                   map[string]string
 	Step                                                              int `json:"step,omitempty"`
 	Event, Transition, From, To, Status, Outcome, Rejection, PlanStep string
@@ -81,6 +83,12 @@ func severity(s string) int {
 	return 0
 }
 func (e *evaluation) record(id, status string) {
+	if status == "fail" && e.result.Status == "fail" {
+		if len(e.result.FailedSteps) == 0 {
+			e.result.FailedSteps = []string{e.result.PlanStep}
+		}
+		e.result.FailedSteps = append(e.result.FailedSteps, id)
+	}
 	if severity(status) > severity(e.result.Status) {
 		e.result.Status = status
 		e.result.PlanStep = id
