@@ -1,6 +1,7 @@
 package verification
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 
@@ -67,26 +68,30 @@ func InspectOperations(in InspectionInput, actual []GoObservation) Inspection {
 		}
 		if slot.problem != "" {
 			problem := check
-			problem.Status, problem.Check, problem.Message = Fail, slot.problem, "生成操作的步号重复或顺序错误"
+			problem.Status, problem.Check = Fail, slot.problem
+			problem.Message = "这一步的结果出现了多次，请检查是否重复上报。"
+			if slot.problem == "event_order" {
+				problem.Message = "这一步的结果到达顺序有误，请按原始执行步号核对事件顺序。"
+			}
 			issues = append(issues, problem)
 		}
 		if slot.obs == nil {
-			check.Status, check.Check, check.Message = Inconclusive, "missing_event", "缺少生成函数的运行观测"
+			check.Status, check.Check, check.Message = Inconclusive, "missing_event", "没有收到这一步的执行结果，暂时无法判断是否一致。请补齐对应步号的记录。"
 			issues = append(issues, check)
 			continue
 		}
 		got := *slot.obs
 		switch {
 		case got.Event != ev.Event || got.Transition != ev.Transition:
-			check.Message = "事件步序或转移标识与计划不一致"
+			check.Message = "收到的事件或状态转移与计划不符，请检查是否把其他轮次的结果放到了这一步。"
 		case got.From != ev.From || got.To != ev.To:
-			check.Message = "操作前后控制状态与计划不一致"
+			check.Message = "操作前后的状态与计划不符，请核对上一步提交的状态和本次转移的目标。"
 		case got.Status != string(ev.Status) || got.Outcome != ev.Outcome:
-			check.Message = "操作判定或提交分支与计划不一致"
+			check.Message = "操作结果与计划不符，请核对提交、业务拒绝或回滚分支。"
 		case got.Rejection != ev.Rejection:
-			check.Message = "业务拒绝码与计划不一致"
+			check.Message = "拒绝码与计划不符，请核对触发拒绝的规则及对应的业务码。"
 		case ev.Status != Pass && got.PlanStep != check.PlanStep || ev.Status == Pass && got.PlanStep != "":
-			check.Message = "操作停止步骤与计划不一致"
+			check.Message = "停止位置与计划不符，请检查最先未通过的规则。"
 		default:
 			if ev.Status == Pass {
 				trace.Steps[i].After, trace.Steps[i].Output, trace.Steps[i].Rejection = got.After, got.Output, got.Rejection
@@ -130,8 +135,18 @@ func InspectOperations(in InspectionInput, actual []GoObservation) Inspection {
 			status = combine(status, issue.Status)
 		}
 		if c, ok := evidence[issue.Step]; ok && c.Status == issue.Status && (issue.Check == "operation_values" || issue.Check == "missing_snapshot") {
+			if c.PlanStep == issue.PlanStep {
+				c.Message = issue.Message
+			}
 			c.Stage, c.Check = "go_execution", issue.Check
 			issue = &c
+		}
+		issue.Message = fmt.Sprintf("第 %d 步：%s", issue.Step, issue.Message)
+		if r.Behavior != nil {
+			ce := r.Behavior.Counterexample
+			if ce != nil && ce.Step == issue.Step && ce.PlanStep == issue.PlanStep && (ce.Check == "frame" || ce.Check == "effect_result") && issue.Check == "operation_values" {
+				ce.Message = issue.Message
+			}
 		}
 		r.Checks = append(r.Checks, issue.InspectionCheck)
 		if r.Behavior == nil {
@@ -152,7 +167,7 @@ func InspectOperations(in InspectionInput, actual []GoObservation) Inspection {
 // value is a definite mismatch even when another observation is absent.
 func compareReceipt(got GoObservation, state, output map[string]string) (Verdict, string, string) {
 	if output == nil && got.Output != nil {
-		return Fail, "operation_values", "未提交的操作产生了成功回执"
+		return Fail, "operation_values", "操作未提交，却返回了成功回执。请检查拒绝或回滚时是否清除了候选输出。"
 	}
 	missing := false
 	for _, pair := range []struct {
@@ -164,7 +179,7 @@ func compareReceipt(got GoObservation, state, output map[string]string) (Verdict
 
 		for k, v := range pair.have {
 			if expected, ok := pair.want[k]; !ok || expected != v {
-				return Fail, "operation_values", pair.label + "与计划不一致"
+				return Fail, "operation_values", pair.label + "与计划不符，请核对字段是否多报或写入了错误的值。"
 			}
 		}
 		if len(pair.have) < len(pair.want) || pair.have == nil && pair.want != nil {
@@ -172,7 +187,7 @@ func compareReceipt(got GoObservation, state, output map[string]string) (Verdict
 		}
 	}
 	if missing {
-		return Inconclusive, "missing_snapshot", "缺少状态或回执观测"
+		return Inconclusive, "missing_snapshot", "状态快照或回执不完整，请补齐缺失字段后重新核对。"
 	}
 	return Pass, "", ""
 }
@@ -198,7 +213,7 @@ func alignOperations(n int, actual []GoObservation) ([]operationSlot, []StepInsp
 			if step < 1 {
 				step = i + 1
 			}
-			extras = append(extras, StepInspection{Step: step, InspectionCheck: InspectionCheck{Stage: "go_execution", Status: Fail, Check: "extra_event", Message: "生成操作步号缺失或超出计划轨迹"}})
+			extras = append(extras, StepInspection{Step: step, InspectionCheck: InspectionCheck{Stage: "go_execution", Status: Fail, Check: "extra_event", Message: "步号缺失或超出计划范围，请检查编号是否从 1 开始，以及操作停止后是否仍在上报。"}})
 			continue
 		}
 		slot := &slots[step-1]
@@ -247,7 +262,24 @@ func locateReceipt(c *StepInspection, in InspectionInput, ev PlanEvent, got GoOb
 				if (c.Status == Inconclusive && ok) || (c.Status == Fail && (!ok || value == field.want[key])) {
 					continue
 				}
+				target := field.scope + "." + key
+				// Only interpolate names declared by the validated model.
+				if !slices.Contains(p.Frame, target) && !slices.Contains(p.Writes, target) {
+					continue
+				}
 				c.PlanStep = field.step
+				switch {
+				case !ok:
+					c.Message = fmt.Sprintf("缺少字段 %s，暂时无法判断结果。请补齐这一步的记录。", target)
+				case ev.Outcome == "reject":
+					c.Message = fmt.Sprintf("操作已被拒绝，%s 应保持原值。请检查是否误用了候选状态。", target)
+				case field.scope == "output":
+					c.Message = fmt.Sprintf("回执字段 %s 与计划计算的结果不符，请核对生成回执时读取的值。", target)
+				case slices.Contains(p.Frame, target):
+					c.Message = fmt.Sprintf("本次操作不应修改 %s，请检查是否覆盖了上一步保留的值。", target)
+				default:
+					c.Message = fmt.Sprintf("写入 %s 的值与计划不符，请核对赋值来源和操作前的快照。", target)
+				}
 				if ev.Outcome == "reject" {
 					c.PlanStep = "reject_frame"
 					return

@@ -27,14 +27,36 @@ func (r *TraceReport) checkInputs(ctx TraceCheck, p compiler.EffectPlan, obs obs
 			continue
 		}
 		f := p.Fields[key]
-		if _, ok := obs.input[name]; !ok && !f.Required {
+		_, supplied := obs.input[name]
+		if !supplied && !f.Required {
 			continue
 		}
 		ctx.Check = "effect_input"
 		if v, ok := obs.read(key); !ok {
-			ctx.Status, ctx.Message = Unknown, "缺失或不可解析的输入："+key
+			ctx.Status = Unknown
+			if !supplied {
+				ctx.Message = fmt.Sprintf("第 %d 步：缺少必填字段 %s，请补齐输入后再验证。", ctx.Step, key)
+			} else {
+				kind := map[m.TypeKind]string{m.String: "非空文本", m.Integer: "64 位整数", m.Number: "有限数值", m.Boolean: "true 或 false"}[f.Type.Kind]
+				ctx.Message = fmt.Sprintf("第 %d 步：无法解析 %s，请提供%s。", ctx.Step, key, kind)
+			}
 		} else if !compiler.AcceptsScalar(f, v) {
-			ctx.Status, ctx.Message = Failed, "输入违反枚举或范围："+key
+			ctx.Status = Failed
+			hint := "请使用契约中列出的可选值"
+			if bounds := f.Range; bounds != nil {
+				switch {
+				case bounds.Min != nil && bounds.Max != nil:
+					hint = fmt.Sprintf("允许范围为 %g 到 %g（含边界）", *bounds.Min, *bounds.Max)
+				case bounds.Min != nil:
+					hint = fmt.Sprintf("不能小于 %g", *bounds.Min)
+				case bounds.Max != nil:
+					hint = fmt.Sprintf("不能大于 %g", *bounds.Max)
+				}
+				if len(f.Enum) > 0 {
+					hint += "，并且必须符合枚举约束"
+				}
+			}
+			ctx.Message = fmt.Sprintf("第 %d 步：%s 不符合输入要求，%s。", ctx.Step, key, hint)
 		} else {
 			continue
 		}
