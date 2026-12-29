@@ -181,6 +181,8 @@ func (c *checker) operands(ref t.Ref, rules []m.Constraint, fields map[string]m.
 		kind, ok := fields[cond.Field]
 		if !ok || !allowed(cond.Field) {
 			c.fail(ref, "invalid_operand", phase+" "+rule.ID+" 无法读取 "+cond.Field, "检查字段声明和作用域；不变量仅读取 state，output 仅在后置阶段可用")
+		} else if cond.Operator == m.LessEqual && kind != m.Integer {
+			c.fail(ref, "invalid_operand", phase+" "+rule.ID+" 的 "+cond.Field+" 不是整数", "上限比较 lte 需要整数类型的字段和上限")
 		} else if cond.OtherField != "" {
 			if !allowed(cond.OtherField) || fields[cond.OtherField] != kind {
 				c.fail(ref, "invalid_operand", phase+" "+rule.ID+" 比较字段不可用或类型不同："+cond.OtherField, "使用本阶段同类型标量字段")

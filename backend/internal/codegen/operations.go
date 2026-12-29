@@ -39,9 +39,16 @@ func GenerateOperations(b compiler.Bundle, plans []lowering.Plan) (Artifact, com
 	var src, dispatch strings.Builder
 	fmt.Fprintf(&src, "package %s\n%s\n", pkg, helpers)
 	refs := map[string]t.Ref{}
+	needsLimit := false
 	for _, p := range plans {
 		if d := lowering.Validate(b, p); d.HasErrors() {
 			return Artifact{}, d
+		}
+		for _, s := range p.Steps {
+			if s.Rule != nil && s.Rule.Condition != nil && s.Rule.Condition.Operator == m.LessEqual {
+				needsLimit = true
+				break
+			}
 		}
 		fn := "Apply_" + escape(p.Transition)
 		if _, ok := refs[fn]; ok {
@@ -74,6 +81,9 @@ func GenerateOperations(b compiler.Bundle, plans []lowering.Plan) (Artifact, com
 		if state.Initial {
 			fmt.Fprintf(&src, "\nconst InitialControl = %q\n", state.ID)
 		}
+	}
+	if needsLimit {
+		src.WriteString(integerLimitHelper)
 	}
 	data, err := format.Source([]byte(src.String()))
 	if err != nil {
@@ -151,6 +161,10 @@ func emitOperation(src *strings.Builder, fn string, p lowering.Plan, fields map[
 			if deny != nil && deny.OnFailure == s.Rule.ID && (s.Kind == "guard" || s.Kind == "precondition") {
 				code = deny.Code
 			}
+			if c.Operator == m.LessEqual {
+				out("e.record(%q,e.atMost(%q,%q,%q,%q))", s.ID, c.Field, c.OtherField, c.Value, code)
+				continue
+			}
 			out("e.record(%q,e.condition(%q,%q,%q,%t,%q))", s.ID, c.Field, c.OtherField, c.Value, c.Operator == m.Equal, code)
 		case "authorize", "candidate":
 			out(`if e.result.Status!="pass"{return e.result}`)
@@ -186,3 +200,19 @@ func emitOperation(src *strings.Builder, fn string, p lowering.Plan, fields map[
 	}
 	out("return e.result\n}")
 }
+
+// Only emit the integer comparator for models that use it, preserving
+// existing generated sources and declaration offsets.
+const integerLimitHelper = `
+func (e *evaluation) atMost(left, other, literal, reject string) string {
+    if other != "" { literal = e.raw(other) }
+    value, err := strconv.ParseInt(e.raw(left),10,64)
+    limit, invalid := strconv.ParseInt(literal,10,64)
+    if err != nil || invalid != nil { return "unknown" }
+    if value > limit {
+        if reject == "" {return "fail"}
+        e.denied = reject
+    }
+    return "pass"
+}
+`

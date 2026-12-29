@@ -156,7 +156,9 @@ func (c *checker) constraints(ref t.Ref, rules []m.Constraint) {
 			c.fail(ref, "invalid_constraint", "无效约束："+r.ID, "在元素内使用唯一约束 ID 并填写规则")
 		}
 		if r.Condition != nil {
-			if err := r.Condition.Validate(); err != nil {
+			if r.Condition.Operator == m.LessEqual && (ref.Kind == t.Node || ref.Kind == t.Edge) {
+				c.fail(ref, "invalid_condition", "约束 "+r.ID+" 缺少整数类型信息", "请将 lte 用于有类型声明的行为规则")
+			} else if err := r.Condition.Validate(); err != nil {
 				c.fail(ref, "invalid_condition", "约束条件无效："+r.ID, err.Error())
 			}
 		}

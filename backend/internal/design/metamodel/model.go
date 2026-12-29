@@ -64,8 +64,9 @@ type Contract struct {
 type Operator string
 
 const (
-	Equal    Operator = "eq"
-	NotEqual Operator = "ne"
+	Equal     Operator = "eq"
+	NotEqual  Operator = "ne"
+	LessEqual Operator = "lte" // Integer behavior constraints only.
 )
 
 // Condition declares a comparison, never executable code. The right side
@@ -81,8 +82,8 @@ func (c Condition) Validate() error {
 	if strings.TrimSpace(c.Field) == "" || c.Field != strings.TrimSpace(c.Field) {
 		return errors.New("请填写无首尾空格的比较字段")
 	}
-	if c.Operator != Equal && c.Operator != NotEqual {
-		return errors.New("比较操作符须为 eq 或 ne")
+	if c.Operator != Equal && c.Operator != NotEqual && c.Operator != LessEqual {
+		return errors.New("比较操作符须为 eq、ne 或 lte")
 	}
 	if (c.Value == "") == (c.OtherField == "") || (c.Value != "" && strings.TrimSpace(c.Value) == "") {
 		return errors.New("请在 value 和 other_field 中指定且仅指定一个非空值")
