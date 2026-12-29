@@ -1,6 +1,8 @@
 package verification
 
 import (
+	"context"
+	"fmt"
 	"maps"
 	"slices"
 
@@ -47,9 +49,21 @@ type planKey struct{ state, event string }
 // RunPlans evaluates a sequence from the design's initial state. Plans may be
 // reused across events. Supplied observations are assertions, never writes.
 func RunPlans(b compiler.Bundle, plans []lowering.Plan, input Trace) PlanRun {
+	run, _ := RunPlansWithCompiler(context.Background(), b, plans, input, nil)
+	return run
+}
+
+// PlanDriver must invoke callbacks serially, in dependency order, within this call.
+// The compiled driver may be reused, but the callbacks are local to one event.
+type PlanDriver = func(ctx context.Context, enabled func(string) bool, apply func(string) error) error
+
+// RunPlansWithCompiler compiles each reached, validated transition once per trace.
+// A nil compiler selects the reference walk. Infrastructure errors block the event.
+func RunPlansWithCompiler(ctx context.Context, b compiler.Bundle, plans []lowering.Plan, input Trace, compile func(lowering.Plan) (PlanDriver, error)) (PlanRun, error) {
+	drivers := map[planKey]PlanDriver{}
 	run := PlanRun{Status: Blocked, Diagnostics: compiler.Compile(b)}
 	if run.Diagnostics.HasErrors() {
-		return run
+		return run, nil
 	}
 	index := map[planKey]lowering.Plan{}
 	for _, p := range plans {
@@ -65,12 +79,12 @@ func RunPlans(b compiler.Bundle, plans []lowering.Plan, input Trace) PlanRun {
 		index[k] = p
 	}
 	if run.Diagnostics.HasErrors() {
-		return run
+		return run, nil
 	}
 	run.Status = NotVerified
 	machine := b.Design.Behavior
 	if machine == nil {
-		return run
+		return run, nil
 	}
 	for _, s := range machine.States {
 		if s.Initial {
@@ -102,7 +116,28 @@ func RunPlans(b compiler.Bundle, plans []lowering.Plan, input Trace) PlanRun {
 			}
 			break
 		}
-		event, next := executePlan(b, p, tr, run.Committed, step, i+1)
+		if err := ctx.Err(); err != nil {
+			run.Status = Blocked
+			return run, err
+		}
+		driver := drivers[k]
+		if compile != nil && driver == nil {
+			var err error
+			driver, err = compile(p)
+			if err != nil || driver == nil {
+				run.Status = Blocked
+				if err == nil {
+					err = fmt.Errorf("missing plan driver")
+				}
+				return run, fmt.Errorf("compile %s: %w", p.Transition, err)
+			}
+			drivers[k] = driver
+		}
+		event, next, err := executePlan(ctx, driver, b, p, tr, run.Committed, step, i+1)
+		if err != nil {
+			run.Status = Blocked
+			return run, fmt.Errorf("event %d (%s): %w", i+1, p.Transition, err)
+		}
 		run.Events = append(run.Events, event)
 		run.Status = event.Status
 		// Fill only omitted observations. Keep discrepancies for Inspect, including
@@ -124,7 +159,7 @@ func RunPlans(b compiler.Bundle, plans []lowering.Plan, input Trace) PlanRun {
 		run.Committed = next.After
 		run.Completed++
 	}
-	return run
+	return run, nil
 }
 
 // An inactive branch contributes neither a success nor a failure. The gate
@@ -153,7 +188,7 @@ func enabled(s lowering.Step, done map[string]Verdict, rejected bool) bool {
 	return true
 }
 
-func executePlan(b compiler.Bundle, p lowering.Plan, tr m.Transition, before map[string]string, step Step, n int) (PlanEvent, EvaluatedStep) {
+func executePlan(ctx context.Context, driver PlanDriver, b compiler.Bundle, p lowering.Plan, tr m.Transition, before map[string]string, step Step, n int) (PlanEvent, EvaluatedStep, error) {
 	ev := PlanEvent{Step: n, Event: p.Event, Transition: p.Transition, From: p.From, To: p.From, Status: Pass}
 	obs := observation{types: compiler.BehaviorFields(b.Design, p.Operation), before: before, state: before, input: step.Input}
 	fields := compiler.AnalyzeEffects(b.Design, tr)
@@ -170,13 +205,20 @@ func executePlan(b compiler.Bundle, p lowering.Plan, tr m.Transition, before map
 		}
 	}
 	denied := deny != nil && deny.OnFailure == ""
-	for _, s := range p.Steps {
-		node := PlanNode{ID: s.ID, Element: s.Element, Requirements: slices.Clone(s.Requirements)}
-		if !enabled(s, done, denied) {
-			node.Skipped = true
-			ev.Steps = append(ev.Steps, node)
-			continue
+	index := make(map[string]int, len(p.Steps))
+	for i, s := range p.Steps {
+		index[s.ID] = i
+		ev.Steps = append(ev.Steps, PlanNode{ID: s.ID, Element: s.Element, Requirements: slices.Clone(s.Requirements), Skipped: true})
+	}
+	ready := func(id string) bool { i, ok := index[id]; return ok && enabled(p.Steps[i], done, denied) }
+	apply := func(id string) error {
+		if !ready(id) || done[id] != "" {
+			return fmt.Errorf("unexpected plan step %q", id)
 		}
+		i := index[id]
+		s := p.Steps[i]
+		node := &ev.Steps[i]
+		node.Skipped = false
 		node.Status = Pass
 		record := func(_, _ string, status Status, _ string) {
 			node.Status = combine(node.Status, verdict(status))
@@ -229,13 +271,34 @@ func executePlan(b compiler.Bundle, p lowering.Plan, tr m.Transition, before map
 		}
 		done[s.ID] = node.Status
 		ev.Status = combine(ev.Status, node.Status)
-		ev.Steps = append(ev.Steps, node)
+		return nil
+	}
+	if driver == nil {
+		for _, s := range p.Steps {
+			if ready(s.ID) {
+				if err := apply(s.ID); err != nil {
+					return PlanEvent{}, EvaluatedStep{}, err
+				}
+			}
+		}
+	} else {
+		if err := driver(ctx, ready, apply); err != nil {
+			return PlanEvent{}, EvaluatedStep{}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return PlanEvent{}, EvaluatedStep{}, err
+		}
+		for _, s := range p.Steps {
+			if ready(s.ID) != (done[s.ID] != "") {
+				return PlanEvent{}, EvaluatedStep{}, fmt.Errorf("inconsistent execution of %q", s.ID)
+			}
+		}
 	}
 	// No candidate exists if authorization or a right-hand side failed.
 	if done["candidate"] != Pass && next.Rejection == "" {
 		next.After, next.Output = nil, nil
 	}
-	return ev, next
+	return ev, next, nil
 }
 
 // A legacy transition without effects has no computed event. In that case
