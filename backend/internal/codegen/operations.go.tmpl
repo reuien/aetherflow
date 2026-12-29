@@ -8,6 +8,7 @@ import (
 
 // BusinessResult.After is the committed snapshot, including on rollback.
 type BusinessResult struct {
+	Step                                                              int `json:"step,omitempty"`
 	Event, Transition, From, To, Status, Outcome, Rejection, PlanStep string
 	After, Output                                                     map[string]string
 }
@@ -152,8 +153,9 @@ type Command struct {
 func ExecuteTrace(initial map[string]string, commands []Command) []BusinessResult {
 	control, state := InitialControl, initial
 	var results []BusinessResult
-	for _, cmd := range commands {
+	for i, cmd := range commands {
 		result := ApplyEvent(control, cmd.Event, state, cmd.Input)
+		result.Step = i + 1
 		results = append(results, result)
 		if result.Status != "pass" {
 			break

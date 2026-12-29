@@ -10,6 +10,7 @@ import (
 // GoObservation is the JSON boundary of generated BusinessResult values.
 // Raw values are inputs to inspection only, never part of its public report.
 type GoObservation struct {
+	Step                                                              int `json:"step,omitempty"`
 	Event, Transition, From, To, Status, Outcome, Rejection, PlanStep string
 	After, Output                                                     map[string]string
 }
@@ -35,7 +36,16 @@ func InspectOperations(in InspectionInput, actual []GoObservation) Inspection {
 	trace := Trace{Initial: in.Trace.Initial, Steps: slices.Clone(in.Trace.Steps)}
 	status := run.Status
 	committed := trace.Initial
-	var issue *StepInspection
+	// RunPlans stops before an observation-only legacy transition.
+	if run.Status == NotVerified && len(run.Events) < len(trace.Steps) && len(actual) == len(run.Events)+1 {
+		last := actual[len(run.Events)]
+		if last.Status == string(NotVerified) && (last.Step == 0 || last.Step == len(actual)) && last.Outcome == "not_executed" && last.Event == trace.Steps[len(run.Events)].Event && last.From == run.State && last.To == run.State && maps.Equal(last.After, run.Committed) && last.Output == nil && last.Rejection == "" {
+			actual = actual[:len(run.Events)]
+		}
+	}
+
+	slots, extras := alignOperations(len(run.Events), actual)
+	var issues []StepInspection
 	for i, ev := range run.Events {
 		check := StepInspection{Step: i + 1, Event: ev.Event, From: ev.From, To: ev.To, Transition: ev.Transition,
 			InspectionCheck: InspectionCheck{Stage: "go_execution", Element: t.Ref{Kind: t.Transition, ID: ev.Transition}}}
@@ -49,19 +59,23 @@ func InspectOperations(in InspectionInput, actual []GoObservation) Inspection {
 				}
 			}
 		}
-		if i >= len(actual) {
-			check.Status, check.Check, check.Message = Inconclusive, "missing_event", "缺少生成函数的运行观测"
-			status = Inconclusive
-			issue = &check
-			break
-		}
-		got := actual[i]
+		slot := slots[i]
 		var output map[string]string
 		if ev.Status == Pass {
 			expected := run.Trace.Steps[i]
 			committed, output = expected.After, expected.Output
-			trace.Steps[i].After, trace.Steps[i].Output, trace.Steps[i].Rejection = got.After, got.Output, got.Rejection
 		}
+		if slot.problem != "" {
+			problem := check
+			problem.Status, problem.Check, problem.Message = Fail, slot.problem, "生成操作的步号重复或顺序错误"
+			issues = append(issues, problem)
+		}
+		if slot.obs == nil {
+			check.Status, check.Check, check.Message = Inconclusive, "missing_event", "缺少生成函数的运行观测"
+			issues = append(issues, check)
+			continue
+		}
+		got := *slot.obs
 		switch {
 		case got.Event != ev.Event || got.Transition != ev.Transition:
 			check.Message = "事件步序或转移标识与计划不一致"
@@ -74,6 +88,9 @@ func InspectOperations(in InspectionInput, actual []GoObservation) Inspection {
 		case ev.Status != Pass && got.PlanStep != check.PlanStep || ev.Status == Pass && got.PlanStep != "":
 			check.Message = "操作停止步骤与计划不一致"
 		default:
+			if ev.Status == Pass {
+				trace.Steps[i].After, trace.Steps[i].Output, trace.Steps[i].Rejection = got.After, got.Output, got.Rejection
+			}
 			check.Status, check.Check, check.Message = compareReceipt(got, committed, output)
 			if check.Status == Pass {
 				continue
@@ -82,43 +99,46 @@ func InspectOperations(in InspectionInput, actual []GoObservation) Inspection {
 		if check.Check == "" {
 			check.Status, check.Check = Fail, "operation_control"
 		}
-		issue = &check
-		status = check.Status
-		break
-	}
-	// RunPlans stops before an observation-only legacy transition.
-	if run.Status == NotVerified && len(run.Events) < len(trace.Steps) && len(actual) == len(run.Events)+1 {
-		last := actual[len(run.Events)]
-		if last.Status == string(NotVerified) && last.Outcome == "not_executed" && last.Event == trace.Steps[len(run.Events)].Event && last.From == run.State && last.To == run.State && maps.Equal(last.After, committed) && last.Output == nil && last.Rejection == "" {
-			actual = actual[:len(run.Events)]
+		if check.Check == "operation_values" || check.Check == "missing_snapshot" {
+			locateReceipt(&check, in, ev, got, committed, output)
 		}
+		issues = append(issues, check)
 	}
-	if issue == nil && len(actual) > len(run.Events) {
-		status = Fail
-		issue = &StepInspection{Step: len(run.Events) + 1, InspectionCheck: InspectionCheck{Stage: "go_execution", Status: Fail, Check: "extra_event", Message: "生成操作存在多余事件", Element: t.Ref{Kind: t.Design, ID: r.DesignID}}}
+	for i := range extras {
+		extras[i].Element = t.Ref{Kind: t.Design, ID: r.DesignID}
 	}
-	if issue == nil || (issue.Check == "operation_values" || issue.Check == "missing_snapshot") && run.Events[issue.Step-1].Status == Pass {
-		in.Trace = &trace
-		r = Inspect(in)
-		// Reuse the model's attribution, including frame vs. reject_frame.
-		// Only use evidence from this event, never a later failing rule.
-		if issue != nil && r.Behavior != nil {
-			for _, c := range r.Behavior.Checks {
-				if c.Step == issue.Step && c.Status == status && (c.Check == "frame" || c.Check == "effect_result") {
-					c.Stage, c.Check = "go_execution", issue.Check
-					issue = &c
-					break
+	issues = append(issues, extras...)
+	// Replay once. Later differences remain attributable even if the model
+	// stops at the first invalid observation.
+	in.Trace = &trace
+	r = Inspect(in)
+	evidence := map[int]StepInspection{}
+	if r.Behavior != nil {
+		for _, c := range r.Behavior.Checks {
+			if (c.Check == "frame" || c.Check == "effect_result") && c.Status != Pass {
+				if prev, ok := evidence[c.Step]; !ok || prev.Status != Fail {
+					evidence[c.Step] = c
 				}
 			}
 		}
 	}
-	if issue != nil {
+	for i := range issues {
+		issue := &issues[i]
+		if i == 0 {
+			status = issue.Status
+		} else {
+			status = combine(status, issue.Status)
+		}
+		if c, ok := evidence[issue.Step]; ok && c.Status == issue.Status && (issue.Check == "operation_values" || issue.Check == "missing_snapshot") {
+			c.Stage, c.Check = "go_execution", issue.Check
+			issue = &c
+		}
 		r.Checks = append(r.Checks, issue.InspectionCheck)
 		if r.Behavior == nil {
 			r.Behavior = &BehaviorInspection{}
 		}
 		r.Behavior.Checks = append(r.Behavior.Checks, *issue)
-		if status == Fail && (r.Behavior.Counterexample == nil || r.Behavior.Counterexample.Step > issue.Step) {
+		if issue.Status == Fail && (r.Behavior.Counterexample == nil || r.Behavior.Counterexample.Step > issue.Step) {
 			r.Behavior.Counterexample = issue
 		}
 	}
@@ -155,4 +175,92 @@ func compareReceipt(got GoObservation, state, output map[string]string) (Verdict
 		return Inconclusive, "missing_snapshot", "缺少状态或回执观测"
 	}
 	return Pass, "", ""
+}
+
+// Sequence numbers identify occurrences, not transition definitions. Never
+// allocate by a supplied step number or silently sort an out-of-order trace.
+type operationSlot struct {
+	obs     *GoObservation
+	problem string
+}
+
+func alignOperations(n int, actual []GoObservation) ([]operationSlot, []StepInspection) {
+	slots := make([]operationSlot, n)
+	var extras []StepInspection
+	numbered := slices.ContainsFunc(actual, func(o GoObservation) bool { return o.Step != 0 })
+	var order []int
+	for i := range actual {
+		step := i + 1
+		if numbered {
+			step = actual[i].Step
+		}
+		if step < 1 || step > n {
+			if step < 1 {
+				step = i + 1
+			}
+			extras = append(extras, StepInspection{Step: step, InspectionCheck: InspectionCheck{Stage: "go_execution", Status: Fail, Check: "extra_event", Message: "生成操作步号缺失或超出计划轨迹"}})
+			continue
+		}
+		slot := &slots[step-1]
+		if slot.obs != nil {
+			slot.problem = "duplicate_event"
+			continue
+		}
+		order = append(order, step)
+		slot.obs = &actual[i]
+	}
+	// Compare ranks only among present, unique observations. A gap must
+	// not shift later events. Report the earlier displaced occurrence.
+	rank := 0
+	for i, slot := range slots {
+		if slot.obs == nil {
+			continue
+		}
+		if order[rank] > i+1 && slot.problem == "" {
+			slots[i].problem = "event_order"
+		}
+		rank++
+	}
+	return slots, extras
+}
+
+// After replay stops, attribute later writes directly from the validated
+// plan. Do not include untrusted observation keys or values in the report.
+func locateReceipt(c *StepInspection, in InspectionInput, ev PlanEvent, got GoObservation, state, output map[string]string) {
+	if ev.Status != Pass {
+		return
+	}
+	for _, p := range in.Plans {
+		if p.Transition != ev.Transition {
+			continue
+		}
+		c.Operation = p.Operation
+		c.Rejection = ev.Rejection
+		for _, field := range []struct {
+			scope, step string
+			want, have  map[string]string
+		}{
+			{"state", "frame", state, got.After}, {"output", "result_contract", output, got.Output},
+		} {
+			for _, key := range slices.Sorted(maps.Keys(field.want)) {
+				value, ok := field.have[key]
+				if (c.Status == Inconclusive && ok) || (c.Status == Fail && (!ok || value == field.want[key])) {
+					continue
+				}
+				c.PlanStep = field.step
+				if ev.Outcome == "reject" {
+					c.PlanStep = "reject_frame"
+					return
+				}
+				for _, s := range p.Steps {
+					if s.Effect != nil && s.Effect.Target == field.scope+"."+key {
+						c.PlanStep, c.Effect = s.ID, s.Effect.ID
+						c.Requirements = s.Requirements
+						return
+					}
+				}
+				return
+			}
+		}
+	}
 }
