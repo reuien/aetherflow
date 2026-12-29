@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/reuien/aetherflow/internal/compiler"
 	t "github.com/reuien/aetherflow/internal/traceability"
 )
 
@@ -335,6 +336,13 @@ func locateRollback(c *StepInspection, in InspectionInput, ev PlanEvent, got GoO
 			}
 			// Read only fields used by this rule. Multiple differing operands
 			// cannot identify a unique writer.
+			var effects compiler.EffectPlan
+			for _, tr := range in.Bundle.Design.Behavior.Transitions {
+				if tr.ID == p.Transition {
+					effects = compiler.AnalyzeEffects(in.Bundle.Design, tr)
+					break
+				}
+			}
 			writer := -1
 			for j, w := range p.Steps {
 				if w.Kind != "assign" && w.Kind != "emit" {
@@ -344,8 +352,13 @@ func locateRollback(c *StepInspection, in InspectionInput, ev PlanEvent, got GoO
 				if key != cond.Field && key != cond.OtherField {
 					continue
 				}
-				value, ok := got.CandidateWrites[key]
-				if !ok {
+				// Diagnostic observations may have been re-encoded by an adapter.
+				// Only comparable, in-domain operands can identify an upstream write.
+				field := effects.Fields[key]
+				raw, present := got.CandidateWrites[key]
+				value, valid := compiler.BehaviorScalar(field.Type.Kind, raw)
+				if !present || !valid || !compiler.AcceptsScalar(field, value) {
+					c.Message = fmt.Sprintf("操作在 %s 回滚。字段 %s 的候选值缺失或不符合契约，暂时无法确定写入来源。请核对诊断记录。", s.ID, key)
 					return
 				}
 				expected := state
@@ -353,10 +366,15 @@ func locateRollback(c *StepInspection, in InspectionInput, ev PlanEvent, got GoO
 					expected = output
 				}
 				_, name, _ := strings.Cut(key, ".")
-				if expected[name] == value {
+				want, ok := compiler.BehaviorScalar(field.Type.Kind, expected[name])
+				if !ok {
+					return
+				}
+				if want == value {
 					continue
 				}
 				if writer >= 0 {
+					c.Message = fmt.Sprintf("操作在 %s 回滚。多个候选值与计划不符，无法确定唯一来源。请分别核对 %s 和 %s 的写入。", s.ID, cond.Field, cond.OtherField)
 					return
 				}
 				writer = j
