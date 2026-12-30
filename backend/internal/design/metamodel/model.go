@@ -66,12 +66,13 @@ type Operator string
 const (
 	Equal        Operator = "eq"
 	NotEqual     Operator = "ne"
+	Less         Operator = "lt"
 	LessEqual    Operator = "lte"
 	GreaterEqual Operator = "gte"
 )
 
-// IsIntegerBound identifies inclusive comparisons for typed behavior rules.
-func (op Operator) IsIntegerBound() bool { return op == LessEqual || op == GreaterEqual }
+// IsIntegerBound identifies integer comparisons for typed behavior rules.
+func (op Operator) IsIntegerBound() bool { return op == Less || op == LessEqual || op == GreaterEqual }
 
 // Condition declares a comparison, never executable code. The right side
 // is either a literal or a field reference, never both.
@@ -87,7 +88,7 @@ func (c Condition) Validate() error {
 		return errors.New("请填写无首尾空格的比较字段")
 	}
 	if c.Operator != Equal && c.Operator != NotEqual && !c.Operator.IsIntegerBound() {
-		return errors.New("比较操作符须为 eq、ne、lte 或 gte")
+		return errors.New("比较操作符须为 eq、ne、lt、lte 或 gte")
 	}
 	if (c.Value == "") == (c.OtherField == "") || (c.Value != "" && strings.TrimSpace(c.Value) == "") {
 		return errors.New("请在 value 和 other_field 中指定且仅指定一个非空值")

@@ -157,7 +157,7 @@ func (c *checker) constraints(ref t.Ref, rules []m.Constraint) {
 		}
 		if r.Condition != nil {
 			if r.Condition.Operator.IsIntegerBound() && (ref.Kind == t.Node || ref.Kind == t.Edge) {
-				c.fail(ref, "invalid_condition", "约束 "+r.ID+" 缺少整数类型信息", "请将 lte 和 gte 用于有类型声明的行为规则")
+				c.fail(ref, "invalid_condition", "约束 "+r.ID+" 缺少整数类型信息", "请将 lt、lte 和 gte 用于有类型声明的行为规则")
 			} else if err := r.Condition.Validate(); err != nil {
 				c.fail(ref, "invalid_condition", "约束条件无效："+r.ID, err.Error())
 			}

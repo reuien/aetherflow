@@ -162,7 +162,7 @@ func emitOperation(src *strings.Builder, fn string, p lowering.Plan, fields map[
 				code = deny.Code
 			}
 			if c.Operator.IsIntegerBound() {
-				out("e.record(%q,e.integerBound(%q,%q,%q,%q,%t))", s.ID, c.Field, c.OtherField, c.Value, code, c.Operator == m.GreaterEqual)
+				out("e.record(%q,e.integerBound(%q,%q,%q,%q,%q))", s.ID, c.Field, c.OtherField, c.Value, code, c.Operator)
 				continue
 			}
 			out("e.record(%q,e.condition(%q,%q,%q,%t,%q))", s.ID, c.Field, c.OtherField, c.Value, c.Operator == m.Equal, code)
@@ -204,12 +204,19 @@ func emitOperation(src *strings.Builder, fn string, p lowering.Plan, fields map[
 // Only emit the integer comparator for models that use it, preserving
 // existing generated sources and declaration offsets.
 const integerLimitHelper = `
-func (e *evaluation) integerBound(left, other, literal, reject string, minimum bool) string {
+func (e *evaluation) integerBound(left, other, literal, reject, operator string) string {
     if other != "" { literal = e.raw(other) }
     value, err := strconv.ParseInt(e.raw(left),10,64)
     limit, invalid := strconv.ParseInt(literal,10,64)
     if err != nil || invalid != nil { return "unknown" }
-    if (minimum && value < limit) || (!minimum && value > limit) {
+    var satisfied bool
+    switch operator {
+    case "lt": satisfied = value < limit
+    case "lte": satisfied = value <= limit
+    case "gte": satisfied = value >= limit
+    default: return "unverified"
+    }
+    if !satisfied {
         if reject == "" {return "fail"}
         e.denied = reject
     }
