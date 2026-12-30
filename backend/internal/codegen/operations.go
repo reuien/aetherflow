@@ -211,6 +211,7 @@ func (e *evaluation) integerBound(left, other, literal, reject, operator string)
     if err != nil || invalid != nil { return "unknown" }
     var satisfied bool
     switch operator {
+    case "gt": satisfied = value > limit
     case "lt": satisfied = value < limit
     case "lte": satisfied = value <= limit
     case "gte": satisfied = value >= limit

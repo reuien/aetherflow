@@ -251,6 +251,12 @@ func (o observation) evaluate(c *m.Condition) (Status, string) {
 		if !validValue || !validLimit {
 			return Unknown, "无法读取整数或比较边界"
 		}
+		if c.Operator == m.Greater {
+			if value <= limit {
+				return Failed, "字段 " + c.Field + " 必须严格大于下限"
+			}
+			return Passed, "字段 " + c.Field + " 大于下限"
+		}
 		if c.Operator == m.Less {
 			if value >= limit {
 				return Failed, "字段 " + c.Field + " 必须严格小于上限"
