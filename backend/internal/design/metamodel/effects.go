@@ -18,6 +18,7 @@ type ArithmeticOperator string
 const (
 	Add ArithmeticOperator = "add"
 	Sub ArithmeticOperator = "sub"
+	Mul ArithmeticOperator = "mul"
 )
 
 // Expression reads two integer fields from the immutable event snapshot.

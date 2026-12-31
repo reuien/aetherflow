@@ -136,6 +136,23 @@ func (r *TraceReport) compute(ctx TraceCheck, p compiler.EffectPlan, tr m.Transi
 // Test bounds before computing, without negating MinInt64.
 func checkedInteger(op m.ArithmeticOperator, a, b int64) (int64, bool) {
 	switch op {
+	case m.Mul:
+		// Divide MinInt64 only by a positive operand, never by -1.
+		switch {
+		case b > 0:
+			if a > math.MaxInt64/b || a < math.MinInt64/b {
+				return 0, false
+			}
+		case b < 0 && a > 0:
+			if b < math.MinInt64/a {
+				return 0, false
+			}
+		case b < 0 && a < 0:
+			if b < math.MaxInt64/a {
+				return 0, false
+			}
+		}
+		return a * b, true
 	case m.Add:
 		if (b > 0 && a > math.MaxInt64-b) || (b < 0 && a < math.MinInt64-b) {
 			return 0, false

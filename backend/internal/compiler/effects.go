@@ -119,8 +119,8 @@ func (c *checker) effects(g design.IR, ref t.Ref, tr m.Transition) {
 		}
 		written[e.Target] = true
 		if x := e.Expression; x != nil {
-			if e.Kind != m.Assign || e.Source != nil || target.Type.Kind != m.Integer || (x.Operator != m.Add && x.Operator != m.Sub) {
-				fail("invalid_expression", "整数赋值只能单独使用 add 或 sub 表达式，不能同时指定 source")
+			if e.Kind != m.Assign || e.Source != nil || target.Type.Kind != m.Integer || (x.Operator != m.Add && x.Operator != m.Sub && x.Operator != m.Mul) {
+				fail("invalid_expression", "整数赋值只能单独使用 add、sub 或 mul 表达式，不能同时指定 source")
 				continue
 			}
 			for _, key := range []string{x.Left, x.Right} {
