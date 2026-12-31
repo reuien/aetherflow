@@ -3,6 +3,7 @@ package verification
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 
@@ -132,12 +133,49 @@ func (r *TraceReport) compute(ctx TraceCheck, p compiler.EffectPlan, tr m.Transi
 	return next
 }
 
+// Test bounds before computing, without negating MinInt64.
+func checkedInteger(op m.ArithmeticOperator, a, b int64) (int64, bool) {
+	switch op {
+	case m.Add:
+		if (b > 0 && a > math.MaxInt64-b) || (b < 0 && a < math.MinInt64-b) {
+			return 0, false
+		}
+		return a + b, true
+	case m.Sub:
+		if (b > 0 && a < math.MinInt64+b) || (b < 0 && a > math.MaxInt64+b) {
+			return 0, false
+		}
+		return a - b, true
+	}
+	return 0, false
+}
+
 // Both the design evaluator and the plan interpreter read the immutable
 // observation, never a value produced by a sibling assignment.
 func applyEffect(p compiler.EffectPlan, obs observation, e m.Effect, next *EvaluatedStep, record func(string, string, Status, string)) {
 	field := p.Fields[e.Target]
 	var value any
-	if e.Source.Field != "" {
+	if x := e.Expression; x != nil {
+		var args [2]int64
+		for i, key := range []string{x.Left, x.Right} {
+			v, ok := obs.read(key)
+			if !ok {
+				record("effect_read", e.ID, Unknown, "缺失或不可解析的整数："+key)
+				return
+			}
+			if !compiler.AcceptsScalar(p.Fields[key], v) {
+				record("effect_read", e.ID, Failed, "读取值违反源字段约束："+key)
+				return
+			}
+			args[i] = v.(int64)
+		}
+		result, ok := checkedInteger(x.Operator, args[0], args[1])
+		if !ok {
+			record("effect_overflow", e.ID, Failed, "整数运算超出 int64 范围，未写入 "+e.Target)
+			return
+		}
+		value = result
+	} else if e.Source.Field != "" {
 		v, ok := obs.read(e.Source.Field)
 		if !ok {
 			record("effect_read", e.ID, Unknown, "缺失或不可解析的快照字段："+e.Source.Field)

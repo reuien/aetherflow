@@ -39,7 +39,7 @@ func GenerateOperations(b compiler.Bundle, plans []lowering.Plan) (Artifact, com
 	var src, dispatch strings.Builder
 	fmt.Fprintf(&src, "package %s\n%s\n", pkg, helpers)
 	refs := map[string]t.Ref{}
-	needsLimit := false
+	needsLimit, needsArithmetic := false, false
 	for _, p := range plans {
 		if d := lowering.Validate(b, p); d.HasErrors() {
 			return Artifact{}, d
@@ -47,7 +47,9 @@ func GenerateOperations(b compiler.Bundle, plans []lowering.Plan) (Artifact, com
 		for _, s := range p.Steps {
 			if s.Rule != nil && s.Rule.Condition != nil && s.Rule.Condition.Operator.IsIntegerBound() {
 				needsLimit = true
-				break
+			}
+			if s.Effect != nil && s.Effect.Expression != nil {
+				needsArithmetic = true
 			}
 		}
 		fn := "Apply_" + escape(p.Transition)
@@ -81,6 +83,9 @@ func GenerateOperations(b compiler.Bundle, plans []lowering.Plan) (Artifact, com
 		if state.Initial {
 			fmt.Fprintf(&src, "\nconst InitialControl = %q\n", state.ID)
 		}
+	}
+	if needsArithmetic {
+		src.WriteString(arithmeticHelper)
 	}
 	if needsLimit {
 		src.WriteString(integerLimitHelper)
@@ -177,6 +182,10 @@ func emitOperation(src *strings.Builder, fn string, p lowering.Plan, fields map[
 			out(`if e.result.Status=="pass"{e.result.Outcome="reject";e.result.Rejection=e.denied};return e.result}`)
 		case "assign", "emit":
 			effect := s.Effect
+			if x := effect.Expression; x != nil {
+				out("e.record(%q,e.calculate(%q,%q,%q,%q))", s.ID, effect.Target, x.Operator, x.Left, x.Right)
+				continue
+			}
 			literal := ""
 			if effect.Source.Field == "" {
 				v, _ := fields[effect.Target].Type.Scalar(effect.Source.Value)
@@ -222,5 +231,31 @@ func (e *evaluation) integerBound(left, other, literal, reject, operator string)
         e.denied = reject
     }
     return "pass"
+}
+`
+
+// Go defines signed overflow. Detect a reversal before any candidate write.
+const arithmeticHelper = `
+func (e *evaluation) calculate(target, op, left, right string) string {
+ var args [2]int64
+ for i,key:=range []string{left,right}{
+    raw:=e.raw(key)
+    if status:=e.fields[key].check(raw);status!="pass"{return status}
+    n,err:=strconv.ParseInt(raw,10,64)
+    if err!=nil{return "unknown"}
+    args[i]=n
+ }
+ a,b:=args[0],args[1]
+ var result int64
+ switch op {
+ case "add":
+    result=a+b
+    if (b>0 && result<a)||(b<0 && result>a){return "fail"}
+ case "sub":
+    result=a-b
+    if (b>0 && result>a)||(b<0 && result<a){return "fail"}
+ default:return "unverified"
+ }
+ return e.write(target,"",strconv.FormatInt(result,10))
 }
 `

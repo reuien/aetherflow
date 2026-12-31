@@ -24,6 +24,10 @@ func AnalyzeEffects(g design.IR, tr m.Transition) EffectPlan {
 			continue
 		}
 		writes[e.Target] = true
+		if x := e.Expression; x != nil {
+			reads[x.Left] = true
+			reads[x.Right] = true
+		}
 		if e.Source != nil && e.Source.Field != "" {
 			reads[e.Source.Field] = true
 		}
@@ -83,7 +87,7 @@ func (c *checker) effects(g design.IR, ref t.Ref, tr m.Transition) {
 		}
 		ids[e.ID] = true
 		if e.Kind == m.Reject {
-			if rejected || e.Source != nil || e.Target != "" || !identifier.MatchString(e.Code) {
+			if rejected || e.Expression != nil || e.Source != nil || e.Target != "" || !identifier.MatchString(e.Code) {
 				fail("invalid_reject", "仅允许一个带业务码且无写入的拒绝分支")
 			}
 			rejected = true
@@ -114,6 +118,18 @@ func (c *checker) effects(g design.IR, ref t.Ref, tr m.Transition) {
 			fail("duplicate_effect_write", "目标重复写入："+e.Target)
 		}
 		written[e.Target] = true
+		if x := e.Expression; x != nil {
+			if e.Kind != m.Assign || e.Source != nil || target.Type.Kind != m.Integer || (x.Operator != m.Add && x.Operator != m.Sub) {
+				fail("invalid_expression", "整数赋值只能单独使用 add 或 sub 表达式，不能同时指定 source")
+				continue
+			}
+			for _, key := range []string{x.Left, x.Right} {
+				if p.Fields[key].Type.Kind != m.Integer || !(strings.HasPrefix(key, "before.") || strings.HasPrefix(key, "input.")) {
+					fail("invalid_expression_operand", "运算字段 "+key+" 必须是 before 或 input 中声明的整数")
+				}
+			}
+			continue
+		}
 		src := e.Source
 		if src == nil || (src.Field == "") == (src.Value == nil) {
 			fail("invalid_effect_source", "必须且只能提供 field 或 value")

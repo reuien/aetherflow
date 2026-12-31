@@ -13,13 +13,28 @@ const (
 	Reject EffectKind = "reject"
 )
 
+type ArithmeticOperator string
+
+const (
+	Add ArithmeticOperator = "add"
+	Sub ArithmeticOperator = "sub"
+)
+
+// Expression reads two integer fields from the immutable event snapshot.
+type Expression struct {
+	Operator ArithmeticOperator `json:"operator" yaml:"operator"`
+	Left     string             `json:"left" yaml:"left"`
+	Right    string             `json:"right" yaml:"right"`
+}
+
 type Effect struct {
-	ID        string        `json:"id" yaml:"id"`
-	Kind      EffectKind    `json:"kind" yaml:"kind"`
-	Target    string        `json:"target,omitempty" yaml:"target,omitempty"`
-	Source    *EffectSource `json:"source,omitempty" yaml:"source,omitempty"`
-	Code      string        `json:"code,omitempty" yaml:"code,omitempty"`
-	OnFailure string        `json:"on_failure,omitempty" yaml:"on_failure,omitempty"`
+	Expression *Expression   `json:"expression,omitempty" yaml:"expression,omitempty"`
+	ID         string        `json:"id" yaml:"id"`
+	Kind       EffectKind    `json:"kind" yaml:"kind"`
+	Target     string        `json:"target,omitempty" yaml:"target,omitempty"`
+	Source     *EffectSource `json:"source,omitempty" yaml:"source,omitempty"`
+	Code       string        `json:"code,omitempty" yaml:"code,omitempty"`
+	OnFailure  string        `json:"on_failure,omitempty" yaml:"on_failure,omitempty"`
 }
 
 type EffectSource struct {
