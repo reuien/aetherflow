@@ -36,9 +36,19 @@ func IntegerLiteral(raw string) (int64, bool) {
 
 // Expression operands are snapshot field references or decimal integer strings.
 type Expression struct {
-	Operator ArithmeticOperator `json:"operator" yaml:"operator"`
-	Left     string             `json:"left" yaml:"left"`
-	Right    string             `json:"right" yaml:"right"`
+	// LeftExpression replaces Left and must itself be flat.
+	LeftExpression *Expression        `json:"left_expression,omitempty" yaml:"left_expression,omitempty"`
+	Operator       ArithmeticOperator `json:"operator" yaml:"operator"`
+	Left           string             `json:"left,omitempty" yaml:"left,omitempty"`
+	Right          string             `json:"right" yaml:"right"`
+}
+
+// Operations returns the bounded evaluation order. The compiler rejects deeper trees.
+func (x *Expression) Operations() []*Expression {
+	if x.LeftExpression != nil {
+		return []*Expression{x.LeftExpression, x}
+	}
+	return []*Expression{x}
 }
 
 type Effect struct {

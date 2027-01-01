@@ -185,31 +185,39 @@ func applyEffect(p compiler.EffectPlan, obs observation, e m.Effect, next *Evalu
 	field := p.Fields[e.Target]
 	var value any
 	if x := e.Expression; x != nil {
-		var args [2]int64
-		for i, key := range []string{x.Left, x.Right} {
-			if n, literal := m.IntegerLiteral(key); literal {
-				args[i] = n
-				continue
+		var result int64
+		for _, op := range x.Operations() {
+			var args [2]int64
+			for i, key := range []string{op.Left, op.Right} {
+				if i == 0 && op.LeftExpression != nil {
+					args[i] = result
+					continue
+				}
+				if n, literal := m.IntegerLiteral(key); literal {
+					args[i] = n
+					continue
+				}
+				v, ok := obs.read(key)
+				if !ok {
+					record("effect_read", e.ID, Unknown, "缺失或不可解析的整数："+key)
+					return
+				}
+				if !compiler.AcceptsScalar(p.Fields[key], v) {
+					record("effect_read", e.ID, Failed, "读取值违反源字段约束："+key)
+					return
+				}
+				args[i] = v.(int64)
 			}
-			v, ok := obs.read(key)
+			var ok bool
+			result, ok = checkedInteger(op.Operator, args[0], args[1])
 			if !ok {
-				record("effect_read", e.ID, Unknown, "缺失或不可解析的整数："+key)
+				if (op.Operator == m.Div || op.Operator == m.Mod) && args[1] == 0 {
+					record("effect_division_by_zero", e.ID, Failed, "除数不能为零，未写入 "+e.Target)
+					return
+				}
+				record("effect_overflow", e.ID, Failed, "整数运算超出 int64 范围，未写入 "+e.Target)
 				return
 			}
-			if !compiler.AcceptsScalar(p.Fields[key], v) {
-				record("effect_read", e.ID, Failed, "读取值违反源字段约束："+key)
-				return
-			}
-			args[i] = v.(int64)
-		}
-		result, ok := checkedInteger(x.Operator, args[0], args[1])
-		if !ok {
-			if (x.Operator == m.Div || x.Operator == m.Mod) && args[1] == 0 {
-				record("effect_division_by_zero", e.ID, Failed, "除数不能为零，未写入 "+e.Target)
-				return
-			}
-			record("effect_overflow", e.ID, Failed, "整数运算超出 int64 范围，未写入 "+e.Target)
-			return
 		}
 		value = result
 	} else if e.Source.Field != "" {

@@ -183,7 +183,11 @@ func emitOperation(src *strings.Builder, fn string, p lowering.Plan, fields map[
 		case "assign", "emit":
 			effect := s.Effect
 			if x := effect.Expression; x != nil {
-				out("e.record(%q,e.calculate(%q,%q,%q,%q))", s.ID, effect.Target, x.Operator, x.Left, x.Right)
+				if inner := x.LeftExpression; inner != nil {
+					out("{ v,status:=e.arithmetic(%q,%q,%q); if status==%q {status=e.calculate(%q,%q,v,%q)}; e.record(%q,status) }", inner.Operator, inner.Left, inner.Right, "pass", effect.Target, x.Operator, x.Right, s.ID)
+				} else {
+					out("e.record(%q,e.calculate(%q,%q,%q,%q))", s.ID, effect.Target, x.Operator, x.Left, x.Right)
+				}
 				continue
 			}
 			literal := ""
@@ -237,38 +241,43 @@ func (e *evaluation) integerBound(left, other, literal, reject, operator string)
 // Go defines signed overflow. Detect a reversal before any candidate write.
 const arithmeticHelper = `
 func (e *evaluation) calculate(target, op, left, right string) string {
+ value,status:=e.arithmetic(op,left,right)
+ if status!="pass"{return status}
+ return e.write(target,"",value)
+}
+func (e *evaluation) arithmetic(op,left,right string) (string,string) {
  var args [2]int64
  for i,key:=range []string{left,right}{
     raw:=key
     if field,ok:=e.fields[key];ok{
         raw=e.raw(key)
-        if status:=field.check(raw);status!="pass"{return status}
+        if status:=field.check(raw);status!="pass"{return "",status}
     }
     n,err:=strconv.ParseInt(raw,10,64)
-    if err!=nil{return "unknown"}
+    if err!=nil{return "", "unknown"}
     args[i]=n
  }
  a,b:=args[0],args[1]
  var result int64
  switch op {
  case "mod":
-    if b == 0 {return "fail"}
+    if b == 0 {return "", "fail"}
     result = a % b
  case "div":
-    if b == 0 || (a == math.MinInt64 && b == -1) {return "fail"}
+    if b == 0 || (a == math.MinInt64 && b == -1) {return "", "fail"}
     result = a / b
  case "mul":
     result=a*b
     // MinInt64 / -1 wraps in Go and would mask this overflow.
-    if (b == -1 && a == math.MinInt64) || (b != 0 && result/b != a) {return "fail"}
+    if (b == -1 && a == math.MinInt64) || (b != 0 && result/b != a) {return "", "fail"}
  case "add":
     result=a+b
-    if (b>0 && result<a)||(b<0 && result>a){return "fail"}
+    if (b>0 && result<a)||(b<0 && result>a){return "", "fail"}
  case "sub":
     result=a-b
-    if (b>0 && result>a)||(b<0 && result<a){return "fail"}
- default:return "unverified"
+    if (b>0 && result>a)||(b<0 && result<a){return "", "fail"}
+ default:return "", "unverified"
  }
- return e.write(target,"",strconv.FormatInt(result,10))
+ return strconv.FormatInt(result,10),"pass"
 }
 `

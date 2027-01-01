@@ -25,9 +25,14 @@ func AnalyzeEffects(g design.IR, tr m.Transition) EffectPlan {
 		}
 		writes[e.Target] = true
 		if x := e.Expression; x != nil {
-			for _, key := range []string{x.Left, x.Right} {
-				if _, literal := m.IntegerLiteral(key); !literal {
-					reads[key] = true
+			for _, op := range x.Operations() {
+				for _, key := range []string{op.Left, op.Right} {
+					if key == "" {
+						continue
+					}
+					if _, literal := m.IntegerLiteral(key); !literal {
+						reads[key] = true
+					}
 				}
 			}
 		}
@@ -122,19 +127,28 @@ func (c *checker) effects(g design.IR, ref t.Ref, tr m.Transition) {
 		}
 		written[e.Target] = true
 		if x := e.Expression; x != nil {
-			if e.Kind != m.Assign || e.Source != nil || target.Type.Kind != m.Integer || (x.Operator != m.Add && x.Operator != m.Sub && x.Operator != m.Mul && x.Operator != m.Div && x.Operator != m.Mod) {
-				fail("invalid_expression", "整数赋值只能单独使用 add、sub、mul、div 或 mod 表达式，不能同时指定 source")
+			if inner := x.LeftExpression; inner != nil && (x.Left != "" || inner.LeftExpression != nil) {
+				fail("invalid_expression_shape", "left_expression 只能嵌套一层，且不能同时填写 left")
 				continue
 			}
-			for i, key := range []string{x.Left, x.Right} {
-				if n, literal := m.IntegerLiteral(key); literal {
-					if i == 1 && n == 0 && (x.Operator == m.Div || x.Operator == m.Mod) {
-						c.fail(ref, "zero_expression_divisor", e.ID+" 的常量除数不能为零", "将右操作数改为非零整数或有效的整数字段")
-					}
+			for _, op := range x.Operations() {
+				if e.Kind != m.Assign || e.Source != nil || target.Type.Kind != m.Integer || (op.Operator != m.Add && op.Operator != m.Sub && op.Operator != m.Mul && op.Operator != m.Div && op.Operator != m.Mod) {
+					fail("invalid_expression", "整数赋值只能单独使用 add、sub、mul、div 或 mod 表达式，不能同时指定 source")
 					continue
 				}
-				if p.Fields[key].Type.Kind != m.Integer || !(strings.HasPrefix(key, "before.") || strings.HasPrefix(key, "input.")) {
-					fail("invalid_expression_operand", "操作数必须是十进制 int64 常量或已声明的 before、input 整数字段")
+				for i, key := range []string{op.Left, op.Right} {
+					if i == 0 && op.LeftExpression != nil {
+						continue
+					}
+					if n, literal := m.IntegerLiteral(key); literal {
+						if i == 1 && n == 0 && (op.Operator == m.Div || op.Operator == m.Mod) {
+							c.fail(ref, "zero_expression_divisor", e.ID+" 的常量除数不能为零", "将右操作数改为非零整数或有效的整数字段")
+						}
+						continue
+					}
+					if p.Fields[key].Type.Kind != m.Integer || !(strings.HasPrefix(key, "before.") || strings.HasPrefix(key, "input.")) {
+						fail("invalid_expression_operand", "操作数必须是十进制 int64 常量或已声明的 before、input 整数字段")
+					}
 				}
 			}
 			continue
