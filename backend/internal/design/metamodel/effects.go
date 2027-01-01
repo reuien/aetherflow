@@ -3,6 +3,7 @@ package metamodel
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 )
 
 type EffectKind string
@@ -23,7 +24,17 @@ const (
 	Div ArithmeticOperator = "div" // Signed integer quotient truncated toward zero.
 )
 
-// Expression reads two integer fields from the immutable event snapshot.
+// IntegerLiteral recognizes signed decimal int64 operands without converting
+// through floating point. Scoped field references always start with a letter.
+func IntegerLiteral(raw string) (int64, bool) {
+	if raw == "" || (raw[0] != '+' && raw[0] != '-' && (raw[0] < '0' || raw[0] > '9')) {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	return n, err == nil
+}
+
+// Expression operands are snapshot field references or decimal integer strings.
 type Expression struct {
 	Operator ArithmeticOperator `json:"operator" yaml:"operator"`
 	Left     string             `json:"left" yaml:"left"`

@@ -239,8 +239,11 @@ const arithmeticHelper = `
 func (e *evaluation) calculate(target, op, left, right string) string {
  var args [2]int64
  for i,key:=range []string{left,right}{
-    raw:=e.raw(key)
-    if status:=e.fields[key].check(raw);status!="pass"{return status}
+    raw:=key
+    if field,ok:=e.fields[key];ok{
+        raw=e.raw(key)
+        if status:=field.check(raw);status!="pass"{return status}
+    }
     n,err:=strconv.ParseInt(raw,10,64)
     if err!=nil{return "unknown"}
     args[i]=n

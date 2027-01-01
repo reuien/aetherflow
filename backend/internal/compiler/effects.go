@@ -25,8 +25,11 @@ func AnalyzeEffects(g design.IR, tr m.Transition) EffectPlan {
 		}
 		writes[e.Target] = true
 		if x := e.Expression; x != nil {
-			reads[x.Left] = true
-			reads[x.Right] = true
+			for _, key := range []string{x.Left, x.Right} {
+				if _, literal := m.IntegerLiteral(key); !literal {
+					reads[key] = true
+				}
+			}
 		}
 		if e.Source != nil && e.Source.Field != "" {
 			reads[e.Source.Field] = true
@@ -123,9 +126,15 @@ func (c *checker) effects(g design.IR, ref t.Ref, tr m.Transition) {
 				fail("invalid_expression", "整数赋值只能单独使用 add、sub、mul、div 或 mod 表达式，不能同时指定 source")
 				continue
 			}
-			for _, key := range []string{x.Left, x.Right} {
+			for i, key := range []string{x.Left, x.Right} {
+				if n, literal := m.IntegerLiteral(key); literal {
+					if i == 1 && n == 0 && (x.Operator == m.Div || x.Operator == m.Mod) {
+						c.fail(ref, "zero_expression_divisor", e.ID+" 的常量除数不能为零", "将右操作数改为非零整数或有效的整数字段")
+					}
+					continue
+				}
 				if p.Fields[key].Type.Kind != m.Integer || !(strings.HasPrefix(key, "before.") || strings.HasPrefix(key, "input.")) {
-					fail("invalid_expression_operand", "运算字段 "+key+" 必须是 before 或 input 中声明的整数")
+					fail("invalid_expression_operand", "操作数必须是十进制 int64 常量或已声明的 before、input 整数字段")
 				}
 			}
 			continue

@@ -187,6 +187,10 @@ func applyEffect(p compiler.EffectPlan, obs observation, e m.Effect, next *Evalu
 	if x := e.Expression; x != nil {
 		var args [2]int64
 		for i, key := range []string{x.Left, x.Right} {
+			if n, literal := m.IntegerLiteral(key); literal {
+				args[i] = n
+				continue
+			}
 			v, ok := obs.read(key)
 			if !ok {
 				record("effect_read", e.ID, Unknown, "缺失或不可解析的整数："+key)
