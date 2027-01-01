@@ -136,6 +136,12 @@ func (r *TraceReport) compute(ctx TraceCheck, p compiler.EffectPlan, tr m.Transi
 // Test bounds before computing, without negating MinInt64.
 func checkedInteger(op m.ArithmeticOperator, a, b int64) (int64, bool) {
 	switch op {
+	case m.Div:
+		// Go truncates toward zero but wraps the unrepresentable quotient.
+		if b == 0 || (a == math.MinInt64 && b == -1) {
+			return 0, false
+		}
+		return a / b, true
 	case m.Mul:
 		// Divide MinInt64 only by a positive operand, never by -1.
 		switch {
@@ -188,6 +194,10 @@ func applyEffect(p compiler.EffectPlan, obs observation, e m.Effect, next *Evalu
 		}
 		result, ok := checkedInteger(x.Operator, args[0], args[1])
 		if !ok {
+			if x.Operator == m.Div && args[1] == 0 {
+				record("effect_division_by_zero", e.ID, Failed, "除数不能为零，未写入 "+e.Target)
+				return
+			}
 			record("effect_overflow", e.ID, Failed, "整数运算超出 int64 范围，未写入 "+e.Target)
 			return
 		}

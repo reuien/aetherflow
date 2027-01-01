@@ -248,6 +248,9 @@ func (e *evaluation) calculate(target, op, left, right string) string {
  a,b:=args[0],args[1]
  var result int64
  switch op {
+ case "div":
+    if b == 0 || (a == math.MinInt64 && b == -1) {return "fail"}
+    result = a / b
  case "mul":
     result=a*b
     // MinInt64 / -1 wraps in Go and would mask this overflow.

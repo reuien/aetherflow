@@ -19,6 +19,7 @@ const (
 	Add ArithmeticOperator = "add"
 	Sub ArithmeticOperator = "sub"
 	Mul ArithmeticOperator = "mul"
+	Div ArithmeticOperator = "div" // Signed integer quotient truncated toward zero.
 )
 
 // Expression reads two integer fields from the immutable event snapshot.
