@@ -248,6 +248,9 @@ func (e *evaluation) calculate(target, op, left, right string) string {
  a,b:=args[0],args[1]
  var result int64
  switch op {
+ case "mod":
+    if b == 0 {return "fail"}
+    result = a % b
  case "div":
     if b == 0 || (a == math.MinInt64 && b == -1) {return "fail"}
     result = a / b

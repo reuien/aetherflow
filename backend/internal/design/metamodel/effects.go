@@ -19,6 +19,7 @@ const (
 	Add ArithmeticOperator = "add"
 	Sub ArithmeticOperator = "sub"
 	Mul ArithmeticOperator = "mul"
+	Mod ArithmeticOperator = "mod" // Nonzero remainder has the dividend's sign.
 	Div ArithmeticOperator = "div" // Signed integer quotient truncated toward zero.
 )
 
